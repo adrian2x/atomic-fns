@@ -18,8 +18,8 @@ const nativeFromHex = (Uint8Array as NativeFromHex).fromHex;
  * @returns Two hex digits per byte.
  * @example
  * ```ts
- * toHex(new Uint8Array([0, 255])) // '00ff'
- * toHex('hi') // '6869'
+ * toHex(new Uint8Array([0, 255])); // "00ff"
+ * toHex("hi"); // "6869"
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
@@ -36,7 +36,7 @@ export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
  * @returns The decoded bytes.
  * @example
  * ```ts
- * fromHex('00ff') // Uint8Array [0, 255]
+ * fromHex("00ff"); // Uint8Array [0, 255]
  * ```
  */
 export function fromHex(text: string): Uint8Array {

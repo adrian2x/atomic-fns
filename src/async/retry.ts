@@ -40,7 +40,9 @@ export interface RetryOptions {
  * @throws {RangeError} when an option is out of range, or `maxDelay` is below `minDelay`.
  * @example
  * ```ts
- * const data = await retry(() => fetch('/api').then((r) => r.json()), { retries: 5 })
+ * const data = await retry(() => fetch("/api").then((r) => r.json()), {
+ * 	retries: 5,
+ * });
  * ```
  */
 export function retry<T>(

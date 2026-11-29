@@ -170,7 +170,7 @@ function mergeInto(
  * copied past 500000 units of work.
  * @example
  * ```ts
- * merge({ a: [{ b: 2 }], d: 1 }, { a: [{ c: 3 }] }) // { a: [{ b: 2, c: 3 }], d: 1 }
+ * merge({ a: [{ b: 2 }], d: 1 }, { a: [{ c: 3 }] }); // { a: [{ b: 2, c: 3 }], d: 1 }
  * ```
  */
 export function merge<T extends object>(target: T, ...sources: unknown[]): T {
@@ -252,7 +252,7 @@ function writeDefault(target: object, key: PropertyKey, value: unknown): void {
  * @throws {RangeError} for an array index past the end of an array `target`.
  * @example
  * ```ts
- * defaults({ a: 1 }, { a: 3, b: 2 }) // { a: 1, b: 2 }
+ * defaults({ a: 1 }, { a: 3, b: 2 }); // { a: 1, b: 2 }
  * ```
  */
 export function defaults<T extends object>(
@@ -337,7 +337,7 @@ function fillInto(
  * huge sparse source array, or when shared objects would be copied past 500000 units of work.
  * @example
  * ```ts
- * defaultsDeep({ a: { b: 2 } }, { a: { b: 1, c: 3 } }) // { a: { b: 2, c: 3 } }
+ * defaultsDeep({ a: { b: 2 } }, { a: { b: 1, c: 3 } }); // { a: { b: 2, c: 3 } }
  * ```
  */
 export function defaultsDeep<T extends object>(

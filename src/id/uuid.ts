@@ -12,7 +12,7 @@ function format(bytes: Uint8Array): string {
  * @returns A lowercase UUID string.
  * @example
  * ```ts
- * uuid() // '0b5e1f9c-8a5d-4f8e-9b8a-2a8f6a1c3d4e'
+ * uuid(); // "0b5e1f9c-8a5d-4f8e-9b8a-2a8f6a1c3d4e"
  * ```
  */
 export function uuid(): string {
@@ -37,8 +37,8 @@ let sequence = 0;
  * @returns A lowercase UUID string.
  * @example
  * ```ts
- * const [a, b] = [uuidv7(), uuidv7()]
- * a < b // true
+ * const [a, b] = [uuidv7(), uuidv7()];
+ * a < b; // true
  * ```
  */
 export function uuidv7(): string {

@@ -70,7 +70,7 @@ function uniqueWith<T>(
  * @returns A new array of the first element for each key.
  * @example
  * ```ts
- * uniqBy([2.1, 1.2, 2.3], Math.floor) // [2.1, 1.2]
+ * uniqBy([2.1, 1.2, 2.3], Math.floor); // [2.1, 1.2]
  * ```
  */
 export function uniqBy<T>(
@@ -89,7 +89,7 @@ export function uniqBy<T>(
  * @returns A new array of the first element of each group.
  * @example
  * ```ts
- * uniqWith([{ x: 1 }, { x: 1 }], (a, b) => a.x === b.x) // [{ x: 1 }]
+ * uniqWith([{ x: 1 }, { x: 1 }], (a, b) => a.x === b.x); // [{ x: 1 }]
  * ```
  */
 export function uniqWith<T>(
@@ -106,7 +106,7 @@ export function uniqWith<T>(
  * @returns A new array, in the order of `array`.
  * @example
  * ```ts
- * difference([2, 1, 2, 3], [2]) // [1, 3]
+ * difference([2, 1, 2, 3], [2]); // [1, 3]
  * ```
  */
 export function difference<T>(
@@ -124,7 +124,7 @@ export function difference<T>(
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
- * differenceBy([2.1, 1.2], [2.3], Math.floor) // [1.2]
+ * differenceBy([2.1, 1.2], [2.3], Math.floor); // [1.2]
  * ```
  */
 export function differenceBy<T>(
@@ -147,7 +147,7 @@ export function differenceBy<T>(
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
- * differenceWith([{ x: 1 }, { x: 2 }], [{ x: 1 }], (a, b) => a.x === b.x) // [{ x: 2 }]
+ * differenceWith([{ x: 1 }, { x: 2 }], [{ x: 1 }], (a, b) => a.x === b.x); // [{ x: 2 }]
  * ```
  */
 export function differenceWith<T>(
@@ -172,7 +172,7 @@ export function differenceWith<T>(
  * @returns A new array, in the order of the first array; `[]` with no arrays.
  * @example
  * ```ts
- * intersection([2, 1, 2], [2, 3], [4, 2]) // [2]
+ * intersection([2, 1, 2], [2, 3], [4, 2]); // [2]
  * ```
  */
 export function intersection<T>(...arrays: Iterable<T>[]): T[] {
@@ -186,7 +186,7 @@ export function intersection<T>(...arrays: Iterable<T>[]): T[] {
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
- * intersectionBy([2.1, 1.2], [2.3], Math.floor) // [2.1]
+ * intersectionBy([2.1, 1.2], [2.3], Math.floor); // [2.1]
  * ```
  */
 export function intersectionBy<T>(
@@ -206,7 +206,7 @@ export function intersectionBy<T>(
  * @returns A new array.
  * @example
  * ```ts
- * union([2], [1, 2], [3]) // [2, 1, 3]
+ * union([2], [1, 2], [3]); // [2, 1, 3]
  * ```
  */
 export function union<T>(...arrays: Iterable<T>[]): T[] {
@@ -220,7 +220,7 @@ export function union<T>(...arrays: Iterable<T>[]): T[] {
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
- * unionBy([2.1], [1.2, 2.3], Math.floor) // [2.1, 1.2]
+ * unionBy([2.1], [1.2, 2.3], Math.floor); // [2.1, 1.2]
  * ```
  */
 export function unionBy<T>(
@@ -237,8 +237,8 @@ export function unionBy<T>(
  * @returns A new array.
  * @example
  * ```ts
- * xor([2, 1], [2, 3]) // [1, 3]
- * xor([1], [1], [1]) // []
+ * xor([2, 1], [2, 3]); // [1, 3]
+ * xor([1], [1], [1]); // []
  * ```
  */
 export function xor<T>(...arrays: Iterable<T>[]): T[] {
@@ -252,7 +252,7 @@ export function xor<T>(...arrays: Iterable<T>[]): T[] {
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
- * xorBy([2.1, 1.2], [2.3], Math.floor) // [1.2]
+ * xorBy([2.1, 1.2], [2.3], Math.floor); // [1.2]
  * ```
  */
 export function xorBy<T>(

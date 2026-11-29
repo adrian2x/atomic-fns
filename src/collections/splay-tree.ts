@@ -39,12 +39,12 @@ class Node<K, V> {
  * @example
  * ```ts
  * const tree = new SplayTree([
- *   [3, 'c'],
- *   [1, 'a']
- * ])
- * tree.set(2, 'b')
- * ;[...tree.keys()] // [1, 2, 3]
- * tree.lower(2) // [1, 'a']
+ * 	[3, "c"],
+ * 	[1, "a"],
+ * ]);
+ * tree.set(2, "b");
+ * [...tree.keys()]; // [1, 2, 3]
+ * tree.lower(2); // [1, "a"]
  * ```
  */
 export class SplayTree<K, V = unknown> {

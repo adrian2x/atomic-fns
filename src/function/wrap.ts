@@ -32,9 +32,9 @@ export type LooseFunction = (...args: unknown[]) => LooseFunction;
  * @returns The curried function.
  * @example
  * ```ts
- * const add = curry((a: number, b: number, c: number) => a + b + c)
- * add(1)(2)(3) // 6
- * add(1, 2, 3) // 6
+ * const add = curry((a: number, b: number, c: number) => a + b + c);
+ * add(1)(2)(3); // 6
+ * add(1, 2, 3); // 6
  * ```
  */
 export function curry<A extends unknown[], R>(
@@ -97,8 +97,11 @@ function pipeThrough(
  * @returns The composed function.
  * @example
  * ```ts
- * const shout = flow((s: string) => s.trim(), (s: string) => s.toUpperCase())
- * shout(' hi ') // 'HI'
+ * const shout = flow(
+ * 	(s: string) => s.trim(),
+ * 	(s: string) => s.toUpperCase(),
+ * );
+ * shout(" hi "); // "HI"
  * ```
  */
 export function flow(): <T>(value: T) => T;
@@ -161,8 +164,11 @@ export function flow(
  * @returns The composed function.
  * @example
  * ```ts
- * const shout = compose((s: string) => s.toUpperCase(), (s: string) => s.trim())
- * shout(' hi ') // 'HI'
+ * const shout = compose(
+ * 	(s: string) => s.toUpperCase(),
+ * 	(s: string) => s.trim(),
+ * );
+ * shout(" hi "); // "HI"
  * ```
  */
 export function compose(): <T>(value: T) => T;
@@ -254,9 +260,9 @@ export type Memoized<F extends (...args: never[]) => unknown> = ((
  * @returns The memoized function.
  * @example
  * ```ts
- * const square = memoize((n: number) => n * n)
- * square(4) // 16, computed
- * square(4) // 16, from square.cache
+ * const square = memoize((n: number) => n * n);
+ * square(4); // 16, computed
+ * square(4); // 16, from square.cache
  * ```
  */
 export function memoize<F extends (...args: never[]) => unknown>(
@@ -292,9 +298,9 @@ export function memoize<F extends (...args: never[]) => unknown>(
  * @returns The restricted function.
  * @example
  * ```ts
- * const init = once(() => console.log('ready'))
- * init() // logs 'ready'
- * init() // does nothing
+ * const init = once(() => console.log("ready"));
+ * init(); // logs 'ready'
+ * init(); // does nothing
  * ```
  */
 export function once<A extends unknown[], R>(

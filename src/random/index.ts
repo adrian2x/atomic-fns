@@ -125,7 +125,7 @@ function drawIndices(
  *   number outside `[0, 1)`.
  * @example
  * ```ts
- * randomInt(1, 6) // a die roll
+ * randomInt(1, 6); // a die roll
  * ```
  */
 export function randomInt(
@@ -157,9 +157,9 @@ export function randomInt(
  *   outside `[0, 1)`.
  * @example
  * ```ts
- * random(5) // an integer from 0 to 5
- * random(1.5, 2.5) // a float in [1.5, 2.5)
- * random(0, 1, { float: true }) // a float in [0, 1)
+ * random(5); // an integer from 0 to 5
+ * random(1.5, 2.5); // a float in [1.5, 2.5)
+ * random(0, 1, { float: true }); // a float in [0, 1)
  * ```
  */
 export function random(options?: RandomNumberOptions): number;
@@ -221,8 +221,8 @@ export function random(
  * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
  * @example
  * ```ts
- * sample([1, 2, 3]) // 1, 2 or 3
- * sample({ a: 1, b: 2 }) // 1 or 2
+ * sample([1, 2, 3]); // 1, 2 or 3
+ * sample({ a: 1, b: 2 }); // 1 or 2
  * ```
  */
 export function sample<C extends Collection>(
@@ -259,8 +259,8 @@ export function sample<C extends Collection>(
  *   `[0, 1)`.
  * @example
  * ```ts
- * sampleSize([1, 2, 3], 2) // two of them, such as [3, 1]
- * sampleSize([1, 2, 3], 4) // all three, shuffled
+ * sampleSize([1, 2, 3], 2); // two of them, such as [3, 1]
+ * sampleSize([1, 2, 3], 4); // all three, shuffled
  * ```
  */
 export function sampleSize<C extends Collection>(
@@ -300,7 +300,7 @@ export function sampleSize<C extends Collection>(
  * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
  * @example
  * ```ts
- * shuffle([1, 2, 3, 4]) // such as [3, 1, 4, 2]
+ * shuffle([1, 2, 3, 4]); // such as [3, 1, 4, 2]
  * ```
  */
 export function shuffle<C extends Collection>(

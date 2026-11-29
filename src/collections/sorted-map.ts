@@ -140,13 +140,13 @@ function resolveLimit(limit: number | undefined): number {
  * @example
  * ```ts
  * const scores = new SortedMap([
- *   ['carol', 7],
- *   ['alice', 9]
- * ])
- * scores.set('bob', 8)
- * ;[...scores.keys()] // ['alice', 'bob', 'carol']
- * scores.at(-1) // ['carol', 7]
- * scores.rank('bob') // 1
+ * 	["carol", 7],
+ * 	["alice", 9],
+ * ]);
+ * scores.set("bob", 8);
+ * [...scores.keys()]; // ["alice", "bob", "carol"]
+ * scores.at(-1); // ["carol", 7]
+ * scores.rank("bob"); // 1
  * ```
  */
 export class SortedMap<K = unknown, V = unknown> {
@@ -407,7 +407,11 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @throws {RangeError} when `limit` is negative or not an integer.
 	 * @example
 	 * ```ts
-	 * new SortedMap([[1, 'a'], [2, 'b'], [3, 'c']]).entriesBetween(1, 3) // [[1, 'a'], [2, 'b']]
+	 * new SortedMap([
+	 * 	[1, "a"],
+	 * 	[2, "b"],
+	 * 	[3, "c"],
+	 * ]).entriesBetween(1, 3); // [[1, "a"], [2, "b"]]
 	 * ```
 	 */
 	entriesBetween(
@@ -437,9 +441,14 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * `remove` and `stop`, or both `replace` and a truthy `remove`.
 	 * @example
 	 * ```ts
-	 * const stock = new SortedMap([['apple', 3], ['pear', 0]])
-	 * stock.updateRange('a', 'z', (n) => (n === 0 ? { remove: true } : { replace: n - 1 }))
-	 * ;[...stock] // [['apple', 2]]
+	 * const stock = new SortedMap([
+	 * 	["apple", 3],
+	 * 	["pear", 0],
+	 * ]);
+	 * stock.updateRange("a", "z", (n) =>
+	 * 	n === 0 ? { remove: true } : { replace: n - 1 },
+	 * );
+	 * [...stock]; // [["apple", 2]]
 	 * ```
 	 */
 	updateRange(
@@ -497,8 +506,12 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @returns The number of entries removed.
 	 * @example
 	 * ```ts
-	 * const log = new SortedMap([[1, 'a'], [5, 'b'], [9, 'c']])
-	 * log.removeRange(0, 5, { inclusiveEnd: true }) // 2
+	 * const log = new SortedMap([
+	 * 	[1, "a"],
+	 * 	[5, "b"],
+	 * 	[9, "c"],
+	 * ]);
+	 * log.removeRange(0, 5, { inclusiveEnd: true }); // 2
 	 * ```
 	 */
 	removeRange(from: K, to: K, options?: { inclusiveEnd?: boolean }): number {

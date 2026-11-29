@@ -3,9 +3,9 @@
  *
  * @example
  * ```ts
- * import { Decimal } from 'atomic-fns/decimal'
+ * import { Decimal } from "atomic-fns/decimal";
  *
- * new Decimal('0.1').add('0.2').toString() // '0.3'
+ * new Decimal("0.1").add("0.2").toString(); // "0.3"
  * ```
  * @module
  */

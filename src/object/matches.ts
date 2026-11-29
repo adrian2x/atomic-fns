@@ -314,10 +314,10 @@ function matchValue(
  * @throws {RangeError} past 1000 levels of nesting, or past 33554432 steps of work.
  * @example
  * ```ts
- * isMatch({ a: 1, b: { c: 2, d: 3 } }, { b: { c: 2 } }) // true
- * isMatch({ tags: ['a', 'b', 'c'] }, { tags: ['c', 'a'] }) // true
- * isMatch({ a: 1 }, { a: undefined }) // false
- * isMatch({}, { a: {} }) // false
+ * isMatch({ a: 1, b: { c: 2, d: 3 } }, { b: { c: 2 } }); // true
+ * isMatch({ tags: ["a", "b", "c"] }, { tags: ["c", "a"] }); // true
+ * isMatch({ a: 1 }, { a: undefined }); // false
+ * isMatch({}, { a: {} }); // false
  * ```
  */
 export function isMatch(obj: unknown, source: unknown): boolean {
@@ -346,8 +346,11 @@ export function isMatch(obj: unknown, source: unknown): boolean {
  * @returns `(obj) => isMatch(obj, source)`.
  * @example
  * ```ts
- * const users = [{ name: 'a', active: true }, { name: 'b', active: false }]
- * users.filter(matches({ active: true })) // [{ name: 'a', active: true }]
+ * const users = [
+ * 	{ name: "a", active: true },
+ * 	{ name: "b", active: false },
+ * ];
+ * users.filter(matches({ active: true })); // [{ name: "a", active: true }]
  * ```
  */
 export function matches(source: unknown): (obj: unknown) => boolean {

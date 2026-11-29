@@ -28,7 +28,7 @@ type Reducer = (
  * @param callback Called once per entry.
  * @example
  * ```ts
- * forEach({ a: 1, b: 2 }, (value, key) => console.log(key, value))
+ * forEach({ a: 1, b: 2 }, (value, key) => console.log(key, value));
  * // a 1
  * // b 2
  * ```
@@ -49,7 +49,7 @@ export function forEach<C extends Collection>(
  * @param callback Called once per entry.
  * @example
  * ```ts
- * forEachRight([1, 2], (value) => console.log(value))
+ * forEachRight([1, 2], (value) => console.log(value));
  * // 2
  * // 1
  * ```
@@ -71,8 +71,8 @@ export function forEachRight<C extends Collection>(
  * @returns A new array with one result per entry.
  * @example
  * ```ts
- * map({ a: 1, b: 2 }, (value) => value * 2) // [2, 4]
- * map(new Map([['x', 1]]), (value, key) => `${key}=${value}`) // ['x=1']
+ * map({ a: 1, b: 2 }, (value) => value * 2); // [2, 4]
+ * map(new Map([["x", 1]]), (value, key) => `${key}=${value}`); // ["x=1"]
  * ```
  */
 export function map<C extends Collection, R>(
@@ -95,7 +95,7 @@ export function map<C extends Collection, R>(
  * @returns A new flat array.
  * @example
  * ```ts
- * flatMap({ a: 1, b: 2 }, (value, key) => [key, value]) // ['a', 1, 'b', 2]
+ * flatMap({ a: 1, b: 2 }, (value, key) => [key, value]); // ["a", 1, "b", 2]
  * ```
  */
 export function flatMap<C extends Collection, R>(
@@ -124,8 +124,8 @@ export function flatMap<C extends Collection, R>(
  * @returns A new array of values.
  * @example
  * ```ts
- * filter({ a: 1, b: 2, c: 3 }, (value) => value % 2 === 1) // [1, 3]
- * filter(new Set(['x', 'yy']), (value) => value.length > 1) // ['yy']
+ * filter({ a: 1, b: 2, c: 3 }, (value) => value % 2 === 1); // [1, 3]
+ * filter(new Set(["x", "yy"]), (value) => value.length > 1); // ["yy"]
  * ```
  */
 export function filter<C extends Collection, S extends CollectionValue<C>>(
@@ -160,7 +160,7 @@ export function filter<C extends Collection>(
  * @returns A new array of values.
  * @example
  * ```ts
- * reject([1, 2, 3], (value) => value > 1) // [1]
+ * reject([1, 2, 3], (value) => value > 1); // [1]
  * ```
  */
 export function reject<C extends Collection>(
@@ -178,7 +178,7 @@ export function reject<C extends Collection>(
  * @returns The value found, or `undefined`.
  * @example
  * ```ts
- * find({ a: 1, b: 2 }, (value) => value > 1) // 2
+ * find({ a: 1, b: 2 }, (value) => value > 1); // 2
  * ```
  */
 export function find<C extends Collection, S extends CollectionValue<C>>(
@@ -215,7 +215,7 @@ export function find<C extends Collection>(
  * @returns The value found, or `undefined`.
  * @example
  * ```ts
- * findLast([1, 2, 3], (value) => value < 3) // 2
+ * findLast([1, 2, 3], (value) => value < 3); // 2
  * ```
  */
 export function findLast<C extends Collection, S extends CollectionValue<C>>(
@@ -251,7 +251,7 @@ export function findLast<C extends Collection>(
  * @returns Whether any entry passes. `false` for an empty collection.
  * @example
  * ```ts
- * some({ a: 1, b: -1 }, (value) => value < 0) // true
+ * some({ a: 1, b: -1 }, (value) => value < 0); // true
  * ```
  */
 export function some<C extends Collection>(
@@ -271,7 +271,7 @@ export function some<C extends Collection>(
  * @returns Whether every entry passes. `true` for an empty collection.
  * @example
  * ```ts
- * every(new Set([2, 4]), (value) => value % 2 === 0) // true
+ * every(new Set([2, 4]), (value) => value % 2 === 0); // true
  * ```
  */
 export function every<C extends Collection>(
@@ -304,8 +304,8 @@ function emptyReduceError(): TypeError {
  * @throws {TypeError} when `collection` is empty and no `initial` is given, as the native method does.
  * @example
  * ```ts
- * reduce({ a: 1, b: 2 }, (sum, value) => sum + value, 0) // 3
- * reduce(new Map([['x', 1]]), (out, value, key) => `${out}${key}${value}`, '') // 'x1'
+ * reduce({ a: 1, b: 2 }, (sum, value) => sum + value, 0); // 3
+ * reduce(new Map([["x", 1]]), (out, value, key) => `${out}${key}${value}`, ""); // "x1"
  * ```
  */
 export function reduce<C extends Collection, A>(
@@ -347,7 +347,7 @@ export function reduce<C extends Collection, A>(
  * @throws {TypeError} when `collection` is empty and no `initial` is given.
  * @example
  * ```ts
- * reduceRight(['a', 'b', 'c'], (out, value) => out + value, '') // 'cba'
+ * reduceRight(["a", "b", "c"], (out, value) => out + value, ""); // "cba"
  * ```
  */
 export function reduceRight<C extends Collection, A>(

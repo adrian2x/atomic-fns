@@ -56,8 +56,8 @@ export interface DivideOptions {
  * A value {@link Decimal} reads: a Decimal, a decimal string, a bigint or a finite number.
  * @example
  * ```ts
- * const inputs: DecimalInput[] = [new Decimal('1.5'), '2.5', 3n, 4.5]
- * inputs.map((value) => new Decimal(value).toString()) // ['1.5', '2.5', '3', '4.5']
+ * const inputs: DecimalInput[] = [new Decimal("1.5"), "2.5", 3n, 4.5];
+ * inputs.map((value) => new Decimal(value).toString()); // ["1.5", "2.5", "3", "4.5"]
  * ```
  */
 export type DecimalInput = Decimal | string | bigint | number;
@@ -244,9 +244,9 @@ function assertExponent(e: number): void {
  *
  * @example
  * ```ts
- * const total = new Decimal('0.1').add('0.2')
- * total.toString() // '0.3'
- * total.equals('0.3') // true
+ * const total = new Decimal("0.1").add("0.2");
+ * total.toString(); // "0.3"
+ * total.equals("0.3"); // true
  * ```
  */
 export class Decimal {
@@ -269,8 +269,11 @@ export class Decimal {
 	 * Orders two values, for `toSorted` and sorted collections.
 	 * @example
 	 * ```ts
-	 * ['10', '9', '9.5'].map((s) => new Decimal(s)).toSorted(Decimal.compare).map(String)
-	 * // ['9', '9.5', '10']
+	 * ["10", "9", "9.5"]
+	 * 	.map((s) => new Decimal(s))
+	 * 	.toSorted(Decimal.compare)
+	 * 	.map(String);
+	 * // ["9", "9.5", "10"]
 	 * ```
 	 */
 	static compare(a: DecimalInput, b: DecimalInput): -1 | 0 | 1 {
@@ -289,8 +292,8 @@ export class Decimal {
 	 * @throws {RangeError} for a malformed string, a non-finite number, or a value past the bounds.
 	 * @example
 	 * ```ts
-	 * new Decimal('1.50').toString() // '1.5'
-	 * new Decimal(2n ** 64n).toString() // '18446744073709551616'
+	 * new Decimal("1.50").toString(); // "1.5"
+	 * new Decimal(2n ** 64n).toString(); // "18446744073709551616"
 	 * ```
 	 */
 	constructor(value: DecimalInput) {
@@ -411,7 +414,7 @@ export class Decimal {
 	 * The exact sum.
 	 * @example
 	 * ```ts
-	 * new Decimal('0.1').add('0.2').toString() // '0.3'
+	 * new Decimal("0.1").add("0.2").toString(); // "0.3"
 	 * ```
 	 */
 	add(other: DecimalInput): Decimal {
@@ -429,7 +432,7 @@ export class Decimal {
 	 * The exact difference.
 	 * @example
 	 * ```ts
-	 * new Decimal('1').subtract('0.9').toString() // '0.1'
+	 * new Decimal("1").subtract("0.9").toString(); // "0.1"
 	 * ```
 	 */
 	subtract(other: DecimalInput): Decimal {
@@ -440,7 +443,7 @@ export class Decimal {
 	 * The exact product.
 	 * @example
 	 * ```ts
-	 * new Decimal('1.5').multiply('-2').toString() // '-3'
+	 * new Decimal("1.5").multiply("-2").toString(); // "-3"
 	 * ```
 	 */
 	multiply(other: DecimalInput): Decimal {
@@ -458,9 +461,9 @@ export class Decimal {
 	 * `10^-Decimal.MAX_EXPONENT`, as `new Decimal('1e-9990').divide(3)` does at 34 digits.
 	 * @example
 	 * ```ts
-	 * new Decimal(1).divide(3).toString() // '0.3333333333333333333333333333333333'
-	 * new Decimal(2).divide(3, { precision: 2, roundingMode: 'trunc' }).toString() // '0.66'
-	 * new Decimal(1).divide(8).toString() // '0.125'
+	 * new Decimal(1).divide(3).toString(); // "0.3333333333333333333333333333333333"
+	 * new Decimal(2).divide(3, { precision: 2, roundingMode: "trunc" }).toString(); // "0.66"
+	 * new Decimal(1).divide(8).toString(); // "0.125"
 	 * ```
 	 */
 	divide(other: DecimalInput, options?: DivideOptions): Decimal {
@@ -493,8 +496,8 @@ export class Decimal {
 	 * @throws {RangeError} for a zero divisor.
 	 * @example
 	 * ```ts
-	 * new Decimal('7.5').remainder(2).toString() // '1.5'
-	 * new Decimal('-7.5').remainder(2).toString() // '-1.5'
+	 * new Decimal("7.5").remainder(2).toString(); // "1.5"
+	 * new Decimal("-7.5").remainder(2).toString(); // "-1.5"
 	 * ```
 	 */
 	remainder(other: DecimalInput): Decimal {
@@ -511,7 +514,7 @@ export class Decimal {
 	 * This value with the opposite sign.
 	 * @example
 	 * ```ts
-	 * new Decimal('5').negate().toString() // '-5'
+	 * new Decimal("5").negate().toString(); // "-5"
 	 * ```
 	 */
 	negate(): Decimal {
@@ -522,7 +525,7 @@ export class Decimal {
 	 * The absolute value.
 	 * @example
 	 * ```ts
-	 * new Decimal('-1.5').abs().toString() // '1.5'
+	 * new Decimal("-1.5").abs().toString(); // "1.5"
 	 * ```
 	 */
 	abs(): Decimal {
@@ -538,9 +541,9 @@ export class Decimal {
 	 * exponent bound.
 	 * @example
 	 * ```ts
-	 * new Decimal('2.5').round().toString() // '2'
-	 * new Decimal('2.5').round(0, 'halfExpand').toString() // '3'
-	 * new Decimal('1234').round(-2).toString() // '1200'
+	 * new Decimal("2.5").round().toString(); // "2"
+	 * new Decimal("2.5").round(0, "halfExpand").toString(); // "3"
+	 * new Decimal("1234").round(-2).toString(); // "1200"
 	 * ```
 	 */
 	round(digits = 0, roundingMode: RoundingMode = "halfEven"): Decimal {
@@ -558,9 +561,9 @@ export class Decimal {
 	 * rounded root whose last digit falls below `10^-Decimal.MAX_EXPONENT`.
 	 * @example
 	 * ```ts
-	 * new Decimal(2).sqrt().toString() // '1.414213562373095048801688724209698'
-	 * new Decimal('6.25').sqrt().toString() // '2.5'
-	 * new Decimal(2).sqrt({ precision: 5 }).toString() // '1.4142'
+	 * new Decimal(2).sqrt().toString(); // "1.414213562373095048801688724209698"
+	 * new Decimal("6.25").sqrt().toString(); // "2.5"
+	 * new Decimal(2).sqrt({ precision: 5 }).toString(); // "1.4142"
 	 * ```
 	 */
 	sqrt(options?: DivideOptions): Decimal {
@@ -595,8 +598,8 @@ export class Decimal {
 	 * Orders this value against `other`: -1, 0 or 1.
 	 * @example
 	 * ```ts
-	 * new Decimal('1.10').compare('1.1') // 0
-	 * new Decimal('-2').compare(1) // -1
+	 * new Decimal("1.10").compare("1.1"); // 0
+	 * new Decimal("-2").compare(1); // -1
 	 * ```
 	 */
 	compare(other: DecimalInput): -1 | 0 | 1 {
@@ -610,7 +613,7 @@ export class Decimal {
 	 * True when both are the same number, whatever their written form.
 	 * @example
 	 * ```ts
-	 * new Decimal('2.50').equals('2.5') // true
+	 * new Decimal("2.50").equals("2.5"); // true
 	 * ```
 	 */
 	equals(other: DecimalInput): boolean {
@@ -621,7 +624,7 @@ export class Decimal {
 	 * True when this value is less than `other`.
 	 * @example
 	 * ```ts
-	 * new Decimal('0.1').lessThan('0.2') // true
+	 * new Decimal("0.1").lessThan("0.2"); // true
 	 * ```
 	 */
 	lessThan(other: DecimalInput): boolean {
@@ -632,7 +635,7 @@ export class Decimal {
 	 * True when this value is less than or equal to `other`.
 	 * @example
 	 * ```ts
-	 * new Decimal('0.2').lessThanOrEqual('0.20') // true
+	 * new Decimal("0.2").lessThanOrEqual("0.20"); // true
 	 * ```
 	 */
 	lessThanOrEqual(other: DecimalInput): boolean {
@@ -643,7 +646,7 @@ export class Decimal {
 	 * True when this value is greater than `other`.
 	 * @example
 	 * ```ts
-	 * new Decimal('1e3').greaterThan(999) // true
+	 * new Decimal("1e3").greaterThan(999); // true
 	 * ```
 	 */
 	greaterThan(other: DecimalInput): boolean {
@@ -654,7 +657,7 @@ export class Decimal {
 	 * True when this value is greater than or equal to `other`.
 	 * @example
 	 * ```ts
-	 * new Decimal('-0').greaterThanOrEqual(0) // true
+	 * new Decimal("-0").greaterThanOrEqual(0); // true
 	 * ```
 	 */
 	greaterThanOrEqual(other: DecimalInput): boolean {
@@ -667,8 +670,8 @@ export class Decimal {
 	 * The constructor reads both forms back.
 	 * @example
 	 * ```ts
-	 * new Decimal('1.50').toString() // '1.5'
-	 * new Decimal('1e100').toString() // '1e+100'
+	 * new Decimal("1.50").toString(); // "1.5"
+	 * new Decimal("1e100").toString(); // "1e+100"
 	 * ```
 	 */
 	toString(): string {
@@ -686,8 +689,8 @@ export class Decimal {
 	 * characters, so prefer {@link Decimal.toString} for untrusted values.
 	 * @example
 	 * ```ts
-	 * new Decimal('1e5').toPlainString() // '100000'
-	 * new Decimal('-1.5e-3').toPlainString() // '-0.0015'
+	 * new Decimal("1e5").toPlainString(); // "100000"
+	 * new Decimal("-1.5e-3").toPlainString(); // "-0.0015"
 	 * ```
 	 */
 	toPlainString(): string {
@@ -709,9 +712,9 @@ export class Decimal {
 	 * @throws {RangeError} for `digits` out of range or an unknown mode.
 	 * @example
 	 * ```ts
-	 * new Decimal('2.5').toFixed() // '3'
-	 * new Decimal('1.005').toFixed(2) // '1.01'
-	 * new Decimal('3').toFixed(2) // '3.00'
+	 * new Decimal("2.5").toFixed(); // "3"
+	 * new Decimal("1.005").toFixed(2); // "1.01"
+	 * new Decimal("3").toFixed(2); // "3.00"
 	 * ```
 	 */
 	toFixed(digits = 0, roundingMode: RoundingMode = "halfExpand"): string {
@@ -737,8 +740,10 @@ export class Decimal {
 	 * @throws {TypeError} for a locale that is neither a string nor an `Intl.Locale`.
 	 * @example
 	 * ```ts
-	 * new Decimal('12345678901234567.25').toLocaleString('en-US', { maximumFractionDigits: 2 })
-	 * // '12,345,678,901,234,567.25'
+	 * new Decimal("12345678901234567.25").toLocaleString("en-US", {
+	 * 	maximumFractionDigits: 2,
+	 * });
+	 * // "12,345,678,901,234,567.25"
 	 * ```
 	 */
 	toLocaleString(
@@ -760,8 +765,8 @@ export class Decimal {
 	 * The nearest `Number`, read from the coefficient and exponent, so extreme exponents stay cheap.
 	 * @example
 	 * ```ts
-	 * new Decimal('0.1').toNumber() // 0.1
-	 * new Decimal('1e400').toNumber() // Infinity
+	 * new Decimal("0.1").toNumber(); // 0.1
+	 * new Decimal("1e400").toNumber(); // Infinity
 	 * ```
 	 */
 	toNumber(): number {
@@ -773,7 +778,7 @@ export class Decimal {
 	 * @throws {RangeError} when the value has a fractional part.
 	 * @example
 	 * ```ts
-	 * new Decimal('1.2e3').toBigInt() // 1200n
+	 * new Decimal("1.2e3").toBigInt(); // 1200n
 	 * ```
 	 */
 	toBigInt(): bigint {
@@ -790,7 +795,7 @@ export class Decimal {
 	 * this package.
 	 * @example
 	 * ```ts
-	 * console.log(new Decimal('1.50')) // Decimal { 1.5 }
+	 * console.log(new Decimal("1.50")); // Decimal { 1.5 }
 	 * ```
 	 */
 	[Symbol.for("nodejs.util.inspect.custom")](): string {

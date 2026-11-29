@@ -57,9 +57,9 @@ interface HeldCall<F extends (...args: never[]) => unknown> {
  * @returns The debounced function with `cancel`, `flush` and `pending`.
  * @example
  * ```ts
- * const save = debounce((text: string) => console.log(text), 100)
- * save('h')
- * save('hi') // logs 'hi' once, 100 ms later
+ * const save = debounce((text: string) => console.log(text), 100);
+ * save("h");
+ * save("hi"); // logs 'hi' once, 100 ms later
  * ```
  */
 export function debounce<F extends (...args: never[]) => unknown>(
@@ -187,8 +187,8 @@ export function debounce<F extends (...args: never[]) => unknown>(
  * @returns The throttled function with `cancel`, `flush` and `pending`.
  * @example
  * ```ts
- * const onScroll = throttle(() => console.log(window.scrollY), 100)
- * addEventListener('scroll', onScroll)
+ * const onScroll = throttle(() => console.log(window.scrollY), 100);
+ * addEventListener("scroll", onScroll);
  * ```
  */
 export function throttle<F extends (...args: never[]) => unknown>(

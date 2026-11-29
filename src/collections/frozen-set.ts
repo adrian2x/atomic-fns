@@ -11,9 +11,9 @@ import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
  *
  * @example
  * ```ts
- * const primaries = new FrozenSet(['red', 'green', 'blue'])
- * primaries.has('red') // true
- * primaries.add('pink') // throws TypeError
+ * const primaries = new FrozenSet(["red", "green", "blue"]);
+ * primaries.has("red"); // true
+ * primaries.add("pink"); // throws TypeError
  * ```
  */
 export class FrozenSet<T> extends Set<T> {

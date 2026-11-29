@@ -42,8 +42,8 @@ function symbolsOf(alphabet: string): string[] {
  * @returns The id.
  * @example
  * ```ts
- * nanoid() // 'V1StGXR8_Z5jdHi6B-myT'
- * nanoid(8, '0123456789') // '48105763'
+ * nanoid(); // "V1StGXR8_Z5jdHi6B-myT"
+ * nanoid(8, "0123456789"); // "48105763"
  * ```
  */
 export function nanoid(size = 21, alphabet: string = URL_ALPHABET): string {

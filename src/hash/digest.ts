@@ -14,8 +14,8 @@ export type DigestAlgorithm = "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512";
  * @returns A promise of the hex digest.
  * @example
  * ```ts
- * await digest('SHA-256', 'abc')
- * // 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+ * await digest("SHA-256", "abc");
+ * // "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
  * ```
  */
 export async function digest(

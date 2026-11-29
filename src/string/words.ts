@@ -254,9 +254,9 @@ export { fromSegments as segmenterWords };
  * @returns The words, in order.
  * @example
  * ```ts
- * words('fooBar_baz qux') // ['foo', 'Bar', 'baz', 'qux']
- * words('HTTPServer2xx') // ['HTTP', 'Server', '2', 'xx']
- * words('fred, barney, & pebbles', /[^, ]+/g) // ['fred', 'barney', '&', 'pebbles']
+ * words("fooBar_baz qux"); // ["foo", "Bar", "baz", "qux"]
+ * words("HTTPServer2xx"); // ["HTTP", "Server", "2", "xx"]
+ * words("fred, barney, & pebbles", /[^, ]+/g); // ["fred", "barney", "&", "pebbles"]
  * ```
  */
 export function words(s: unknown, pattern?: RegExp | null): string[] {

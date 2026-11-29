@@ -12,10 +12,10 @@ const MIN_CAPACITY = 8;
  *
  * @example
  * ```ts
- * const recent = new Deque<number>([], { maxlen: 3 })
- * recent.push(1, 2, 3, 4)
- * ;[...recent] // [2, 3, 4]
- * recent.shift() // 2
+ * const recent = new Deque<number>([], { maxlen: 3 });
+ * recent.push(1, 2, 3, 4);
+ * [...recent]; // [2, 3, 4]
+ * recent.shift(); // 2
  * ```
  */
 export class Deque<T> {

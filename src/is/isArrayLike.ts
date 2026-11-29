@@ -8,11 +8,11 @@
  * @returns Whether `value` is array-like.
  * @example
  * ```ts
- * isArrayLike([1, 2]) // true
- * isArrayLike('abc') // true
- * isArrayLike({ length: 1, 0: 'a' }) // true
- * isArrayLike({ length: -1 }) // false
- * isArrayLike(() => {}) // false
+ * isArrayLike([1, 2]); // true
+ * isArrayLike("abc"); // true
+ * isArrayLike({ length: 1, 0: "a" }); // true
+ * isArrayLike({ length: -1 }); // false
+ * isArrayLike(() => {}); // false
  * ```
  */
 export function isArrayLike(value: unknown): value is ArrayLike<unknown> {

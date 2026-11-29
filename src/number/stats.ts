@@ -31,8 +31,8 @@ function total(
  * sums those to `0`), or holds a non-number.
  * @example
  * ```ts
- * sum([4, 2, 8, 6]) // 20
- * sum(new Set([1, 2])) // 3
+ * sum([4, 2, 8, 6]); // 20
+ * sum(new Set([1, 2])); // 3
  * ```
  */
 export function sum(values: Iterable<number>): number {
@@ -47,8 +47,8 @@ export function sum(values: Iterable<number>): number {
  * averages those to `NaN`), or holds a non-number.
  * @example
  * ```ts
- * mean([4, 2, 8, 6]) // 5
- * mean([]) // NaN
+ * mean([4, 2, 8, 6]); // 5
+ * mean([]); // NaN
  * ```
  */
 export function mean(values: Iterable<number>): number {
@@ -131,9 +131,9 @@ function numberFormat(
  * @throws {RangeError} when `n` is not finite.
  * @example
  * ```ts
- * formatBytes(1536) // '1.54 kB'
- * formatBytes(1536, { binary: true }) // '1.5 KiB'
- * formatBytes(1234567, { locale: 'de' }) // '1,23 MB'
+ * formatBytes(1536); // "1.54 kB"
+ * formatBytes(1536, { binary: true }); // "1.5 KiB"
+ * formatBytes(1234567, { locale: "de" }); // "1,23 MB"
  * ```
  */
 export function formatBytes(n: number, options?: FormatBytesOptions): string {

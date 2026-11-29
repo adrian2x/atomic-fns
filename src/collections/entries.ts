@@ -25,9 +25,9 @@ import {
  * @returns A new array of keys, in iteration order.
  * @example
  * ```ts
- * keys({ a: 1, b: 2 }) // ['a', 'b']
- * keys(new Map([['x', 1]])) // ['x']
- * keys('héllo') // [0, 1, 2, 3, 4]
+ * keys({ a: 1, b: 2 }); // ["a", "b"]
+ * keys(new Map([["x", 1]])); // ["x"]
+ * keys("héllo"); // [0, 1, 2, 3, 4]
  * ```
  */
 export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
@@ -44,9 +44,9 @@ export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
  * @returns A new array of values.
  * @example
  * ```ts
- * values({ a: 1, b: 2 }) // [1, 2]
- * values(new Map([['x', 1]])) // [1]
- * values('👍🏽!') // ['👍', '🏽', '!']
+ * values({ a: 1, b: 2 }); // [1, 2]
+ * values(new Map([["x", 1]])); // [1]
+ * values("👍🏽!"); // ["👍", "🏽", "!"]
  * ```
  */
 export function values<C extends Collection>(
@@ -65,9 +65,9 @@ export function values<C extends Collection>(
  * @returns A new array of pairs.
  * @example
  * ```ts
- * entries({ a: 1 }) // [['a', 1]]
- * entries(['x', 'y']) // [[0, 'x'], [1, 'y']]
- * entries(new Set(['s'])) // [['s', 's']]
+ * entries({ a: 1 }); // [["a", 1]]
+ * entries(["x", "y"]); // [[0, "x"], [1, "y"]]
+ * entries(new Set(["s"])); // [["s", "s"]]
  * ```
  */
 export function entries<C extends Collection>(
@@ -89,9 +89,9 @@ export function entries<C extends Collection>(
  * @returns The number of entries.
  * @example
  * ```ts
- * size({ a: 1, b: 2 }) // 2
- * size([1, , 3]) // 2
- * size('👍🏽') // 2
+ * size({ a: 1, b: 2 }); // 2
+ * size([1, , 3]); // 2
+ * size("👍🏽"); // 2
  * ```
  */
 export function size(collection: Collection): number {
@@ -116,10 +116,10 @@ export function size(collection: Collection): number {
  * @returns Whether it has no entries.
  * @example
  * ```ts
- * isEmpty({}) // true
- * isEmpty([, ,]) // true
- * isEmpty(new Map([[1, 2]])) // false
- * isEmpty(null) // true
+ * isEmpty({}); // true
+ * isEmpty([, ,]); // true
+ * isEmpty(new Map([[1, 2]])); // false
+ * isEmpty(null); // true
  * ```
  */
 export function isEmpty(collection: Collection): boolean {
@@ -136,9 +136,9 @@ export function isEmpty(collection: Collection): boolean {
  * @returns Whether it is there.
  * @example
  * ```ts
- * includes({ a: 1 }, 1) // true
- * includes(new Map([['k', NaN]]), NaN) // true
- * includes('hello', 'ell') // true
+ * includes({ a: 1 }, 1); // true
+ * includes(new Map([["k", NaN]]), NaN); // true
+ * includes("hello", "ell"); // true
  * ```
  */
 export function includes<C extends Collection>(

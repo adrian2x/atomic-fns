@@ -38,7 +38,10 @@ function checkExamples(block: string): void {
 		const expected = onlyComment
 			? line.trimStart().slice(3)
 			: line.slice(comment + 4);
-		const expression = [...pending, code].join("\n").trim().replace(/^;/, "");
+		const expression = [...pending, code]
+			.join("\n")
+			.trim()
+			.replace(/^;|;$/g, "");
 		pending = [];
 		examples.push(
 			`expect((${expression}), ${JSON.stringify(expression)}).toEqual((${expected}))`,

@@ -14,8 +14,8 @@ function step(state: number, byte: number): number {
  * @returns An unsigned 32-bit integer.
  * @example
  * ```ts
- * hashString('') // 2166136261
- * hashString('a') // 3826002220
+ * hashString(""); // 2166136261
+ * hashString("a"); // 3826002220
  * ```
  */
 export function hashString(str: string): number {

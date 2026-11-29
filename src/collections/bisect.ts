@@ -62,7 +62,7 @@ function search<T>(
  * integer.
  * @example
  * ```ts
- * bisectLeft([1, 2, 2, 3], 2) // 1
+ * bisectLeft([1, 2, 2, 3], 2); // 1
  * ```
  */
 export function bisectLeft<T>(
@@ -100,8 +100,8 @@ export function bisectLeft<T>(
  * integer.
  * @example
  * ```ts
- * bisectRight([1, 2, 2, 3], 2) // 3
- * bisect(['a', 'c'], 'b') // 1
+ * bisectRight([1, 2, 2, 3], 2); // 3
+ * bisect(["a", "c"], "b"); // 1
  * ```
  */
 export function bisectRight<T>(
@@ -130,7 +130,7 @@ export { bisectRight as bisect };
  * @throws {RangeError} when `lo` is negative or `array` is a huge sparse array.
  * @example
  * ```ts
- * insort([1, 3], 2) // [1, 2, 3]
+ * insort([1, 3], 2); // [1, 2, 3]
  * ```
  */
 export function insort<T>(
@@ -160,7 +160,7 @@ export function insort<T>(
  * @throws {RangeError} when `lo` is negative or `array` is a huge sparse array.
  * @example
  * ```ts
- * insortLeft([1, 3], 2) // [1, 2, 3]
+ * insortLeft([1, 3], 2); // [1, 2, 3]
  * ```
  */
 export function insortLeft<T>(
@@ -193,8 +193,8 @@ export function insortLeft<T>(
  * integer.
  * @example
  * ```ts
- * binarySearch([1, 3, 5], 3) // 1
- * binarySearch([1, 3, 5], 4) // -3
+ * binarySearch([1, 3, 5], 3); // 1
+ * binarySearch([1, 3, 5], 4); // -3
  * ```
  */
 export function binarySearch<T>(

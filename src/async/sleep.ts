@@ -21,11 +21,11 @@ export interface TimeoutOptions {
  * @returns A promise that resolves to `undefined`.
  * @example
  * ```ts
- * await sleep(100)
- * const controller = new AbortController()
- * const nap = sleep(1000, { signal: controller.signal })
- * controller.abort()
- * await nap.catch((reason) => console.log(reason)) // the abort reason
+ * await sleep(100);
+ * const controller = new AbortController();
+ * const nap = sleep(1000, { signal: controller.signal });
+ * controller.abort();
+ * await nap.catch((reason) => console.log(reason)); // the abort reason
  * ```
  */
 export function sleep(ms: number, options?: SleepOptions): Promise<void> {
@@ -59,7 +59,7 @@ export function sleep(ms: number, options?: SleepOptions): Promise<void> {
  * @returns A promise that settles with `promise`, or rejects on timeout or abort.
  * @example
  * ```ts
- * const response = await timeout(fetch('/api'), 5000)
+ * const response = await timeout(fetch("/api"), 5000);
  * ```
  */
 export function timeout<T>(

@@ -9,8 +9,8 @@ const nativeIsError = (Error as { isError?: (value: unknown) => boolean })
  * @returns Whether `value` is an error.
  * @example
  * ```ts
- * isError(new TypeError('x')) // true
- * isError({ name: 'Error', message: 'x' }) // false
+ * isError(new TypeError("x")); // true
+ * isError({ name: "Error", message: "x" }); // false
  * ```
  */
 export function isError(value: unknown): value is Error {

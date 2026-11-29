@@ -41,8 +41,8 @@ interface Frame {
  * of work, or for output keys over 2^27 characters in all.
  * @example
  * ```ts
- * flattenObject({ a: { b: 1, c: [2, { d: 3 }] } }) // { 'a.b': 1, 'a.c[0]': 2, 'a.c[1].d': 3 }
- * flattenObject({ a: { b: 1 } }, { delimiter: '/' }) // { 'a/b': 1 }
+ * flattenObject({ a: { b: 1, c: [2, { d: 3 }] } }); // { "a.b": 1, "a.c[0]": 2, "a.c[1].d": 3 }
+ * flattenObject({ a: { b: 1 } }, { delimiter: "/" }); // { "a/b": 1 }
  * ```
  */
 export function flattenObject(
@@ -132,7 +132,7 @@ export function flattenObject(
  * would call its own `toString`.
  * @example
  * ```ts
- * invert({ a: 'x', b: 'y' }) // { x: 'a', y: 'b' }
+ * invert({ a: "x", b: "y" }); // { x: "a", y: "b" }
  * ```
  */
 export function invert(
@@ -161,7 +161,7 @@ export function invert(
  * @returns A new plain object; a later entry wins when two keys are the same.
  * @example
  * ```ts
- * mapKeys({ a: 1, b: 2 }, (_value, key) => key.toUpperCase()) // { A: 1, B: 2 }
+ * mapKeys({ a: 1, b: 2 }, (_value, key) => key.toUpperCase()); // { A: 1, B: 2 }
  * ```
  */
 export function mapKeys<V, K extends PropertyKey>(
@@ -200,7 +200,7 @@ export function mapKeys(
  * @returns A new plain object.
  * @example
  * ```ts
- * mapValues({ a: 1, b: 2 }, (value) => value * 10) // { a: 10, b: 20 }
+ * mapValues({ a: 1, b: 2 }, (value) => value * 10); // { a: 10, b: 20 }
  * ```
  */
 export function mapValues<V, R>(

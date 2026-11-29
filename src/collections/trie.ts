@@ -50,10 +50,10 @@ function prune(node: TrieNode): void {
  * @see {@link https://en.wikipedia.org/wiki/Radix_tree Radix tree}
  * @example
  * ```ts
- * const words = new Trie(['car', 'cart', 'cat'])
- * ;[...words.withPrefix('car')] // ['car', 'cart']
- * words.withPrefix('ca').take(1).toArray() // ['car']
- * words.has('ca') // false
+ * const words = new Trie(["car", "cart", "cat"]);
+ * [...words.withPrefix("car")]; // ["car", "cart"]
+ * words.withPrefix("ca").take(1).toArray(); // ["car"]
+ * words.has("ca"); // false
  * ```
  */
 export class Trie {

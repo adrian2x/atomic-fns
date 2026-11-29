@@ -271,9 +271,9 @@ class Unfolding {
  * @returns An unsigned 32-bit integer.
  * @example
  * ```ts
- * hash({ a: [1, 2], b: 'x' }) === hash({ b: 'x', a: [1, 2] }) // true
- * hash(new Map([[1, NaN]])) === hash(new Map([[1, NaN]])) // true
- * hash(0) === hash(-0) // true
+ * hash({ a: [1, 2], b: "x" }) === hash({ b: "x", a: [1, 2] }); // true
+ * hash(new Map([[1, NaN]])) === hash(new Map([[1, NaN]])); // true
+ * hash(0) === hash(-0); // true
  * ```
  */
 export function hash(value: unknown): number {

@@ -329,12 +329,15 @@ function equalValues(
  * @example
  * ```ts
  * class Point {
- *   constructor(public x: number, public y: number) {}
+ * 	constructor(
+ * 		public x: number,
+ * 		public y: number,
+ * 	) {}
  * }
- * isEqual({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }) // true
- * isEqual(new Map([[1, NaN]]), new Map([[1, NaN]])) // true
- * isEqual(new Set([{}]), new Set([{}])) // false: members are matched by SameValueZero
- * isEqual(new Point(1, 2), new Point(1, 2)) // false: class instances compare by identity
+ * isEqual({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }); // true
+ * isEqual(new Map([[1, NaN]]), new Map([[1, NaN]])); // true
+ * isEqual(new Set([{}]), new Set([{}])); // false: members are matched by SameValueZero
+ * isEqual(new Point(1, 2), new Point(1, 2)); // false: class instances compare by identity
  * ```
  */
 export function isEqual(a: unknown, b: unknown): boolean {
@@ -361,11 +364,16 @@ export function isEqual(a: unknown, b: unknown): boolean {
  * @example
  * ```ts
  * class Point {
- *   constructor(public x: number, public y: number) {}
+ * 	constructor(
+ * 		public x: number,
+ * 		public y: number,
+ * 	) {}
  * }
  * const byFields = (a: unknown, b: unknown) =>
- *   a instanceof Point && b instanceof Point ? a.x === b.x && a.y === b.y : undefined
- * isEqualWith([new Point(1, 2)], [new Point(1, 2)], byFields) // true
+ * 	a instanceof Point && b instanceof Point
+ * 		? a.x === b.x && a.y === b.y
+ * 		: undefined;
+ * isEqualWith([new Point(1, 2)], [new Point(1, 2)], byFields); // true
  * ```
  */
 export function isEqualWith(

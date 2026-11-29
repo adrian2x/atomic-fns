@@ -51,10 +51,10 @@ function refuse(key: PropertyKey): TypeError {
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts
- * get({ a: [{ b: 1 }] }, 'a[0].b') // 1
- * get({ 'a.b': 1 }, "['a.b']") // 1
- * get({ 'a.b': 1 }, ['a.b']) // 1
- * get({}, 'a.b', 'none') // 'none'
+ * get({ a: [{ b: 1 }] }, "a[0].b"); // 1
+ * get({ "a.b": 1 }, "['a.b']"); // 1
+ * get({ "a.b": 1 }, ["a.b"]); // 1
+ * get({}, "a.b", "none"); // "none"
  * ```
  */
 export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
@@ -81,9 +81,9 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts
- * has({ a: { b: undefined } }, 'a.b') // true
- * has({ a: [1] }, ['a', 0]) // true
- * has(Object.create({ a: 1 }), 'a') // false: inherited
+ * has({ a: { b: undefined } }, "a.b"); // true
+ * has({ a: [1] }, ["a", 0]); // true
+ * has(Object.create({ a: 1 }), "a"); // false: inherited
  * ```
  */
 export function has(obj: unknown, path: Path): boolean {
@@ -156,8 +156,8 @@ function write(
  * so a short path cannot allocate a huge array.
  * @example
  * ```ts
- * set({}, 'a.b', 1) // { a: { b: 1 } }
- * set({}, ['list', '0'], 'x') // { list: ['x'] }
+ * set({}, "a.b", 1); // { a: { b: 1 } }
+ * set({}, ["list", "0"], "x"); // { list: ["x"] }
  * ```
  */
 export function set<T>(obj: T, path: Path, value: unknown): T {
@@ -201,9 +201,9 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts
- * const obj = { a: { b: 1, c: 2 } }
- * unset(obj, 'a.b') // true
- * obj // { a: { c: 2 } }
+ * const obj = { a: { b: 1, c: 2 } };
+ * unset(obj, "a.b"); // true
+ * obj; // { a: { c: 2 } }
  * ```
  */
 export function unset(obj: unknown, path: Path): boolean {

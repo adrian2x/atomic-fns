@@ -82,10 +82,10 @@ function siftDown<T>(
  *
  * @example
  * ```ts
- * const heap = new Heap([5, 1, 3])
- * heap.push(2)
- * heap.pop() // 1
- * heap.peek() // 2
+ * const heap = new Heap([5, 1, 3]);
+ * heap.push(2);
+ * heap.pop(); // 1
+ * heap.peek(); // 2
  * ```
  */
 export class Heap<T> {

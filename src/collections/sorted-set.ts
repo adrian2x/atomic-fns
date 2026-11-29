@@ -16,10 +16,10 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  *
  * @example
  * ```ts
- * const ids = new SortedSet([30, 10, 20, 10])
- * ;[...ids] // [10, 20, 30]
- * ids.higher(10) // 20
- * ids.rank(25) // 2
+ * const ids = new SortedSet([30, 10, 20, 10]);
+ * [...ids]; // [10, 20, 30]
+ * ids.higher(10); // 20
+ * ids.rank(25); // 2
  * ```
  */
 export class SortedSet<T = unknown> {
@@ -133,7 +133,7 @@ export class SortedSet<T = unknown> {
 	 * @throws {RangeError} when `limit` is a number but not a non-negative integer or `Infinity`.
 	 * @example
 	 * ```ts
-	 * new SortedSet([1, 2, 3, 4]).valuesBetween(2, 4) // [2, 3]
+	 * new SortedSet([1, 2, 3, 4]).valuesBetween(2, 4); // [2, 3]
 	 * ```
 	 */
 	valuesBetween(

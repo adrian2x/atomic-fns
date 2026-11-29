@@ -100,7 +100,7 @@ function write(value: unknown, path: Ancestors, out: string[]): boolean {
  * symbol).
  * @example
  * ```ts
- * stableStringify({ b: 1, a: [true, { d: 2, c: 3 }] }) // '{"a":[true,{"c":3,"d":2}],"b":1}'
+ * stableStringify({ b: 1, a: [true, { d: 2, c: 3 }] }); // '{"a":[true,{"c":3,"d":2}],"b":1}'
  * ```
  */
 export function stableStringify(value: unknown): string | undefined {

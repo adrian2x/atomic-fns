@@ -260,10 +260,10 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * @throws {TypeError} for a typed array kind this runtime has no constructor for.
  * @example
  * ```ts
- * const src = { when: new Date(0), tags: new Set(['a']), list: [{ id: 1 }] }
- * const copy = cloneDeep(src)
- * copy.list[0] === src.list[0] // false
- * copy.when.getTime() // 0
+ * const src = { when: new Date(0), tags: new Set(["a"]), list: [{ id: 1 }] };
+ * const copy = cloneDeep(src);
+ * copy.list[0] === src.list[0]; // false
+ * copy.when.getTime(); // 0
  * ```
  */
 export function cloneDeep<T>(value: T): T {

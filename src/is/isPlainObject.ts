@@ -24,10 +24,10 @@ function isObjectPrototype(proto: object | null): boolean {
  * @returns Whether `value` is a plain object.
  * @example
  * ```ts
- * isPlainObject({ a: 1 }) // true
- * isPlainObject(Object.create(null)) // true
- * isPlainObject(new Date()) // false
- * isPlainObject(new (class Point {})()) // false
+ * isPlainObject({ a: 1 }); // true
+ * isPlainObject(Object.create(null)); // true
+ * isPlainObject(new Date()); // false
+ * isPlainObject(new (class Point {})()); // false
  * ```
  */
 export function isPlainObject(

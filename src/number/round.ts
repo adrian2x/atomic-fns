@@ -54,9 +54,9 @@ function roundTo(n: number, digits: number, mode: Mode): number {
  * @throws {RangeError} when `digits` is not an integer.
  * @example
  * ```ts
- * round(4.006, 2) // 4.01
- * round(4060, -2) // 4100
- * round(-2.5) // -2
+ * round(4.006, 2); // 4.01
+ * round(4060, -2); // 4100
+ * round(-2.5); // -2
  * ```
  */
 export function round(n: number, digits = 0): number {
@@ -73,9 +73,9 @@ export function round(n: number, digits = 0): number {
  * @throws {RangeError} when `digits` is not an integer.
  * @example
  * ```ts
- * floor(4.006, 2) // 4
- * floor(0.29, 2) // 0.29
- * floor(4060, -2) // 4000
+ * floor(4.006, 2); // 4
+ * floor(0.29, 2); // 0.29
+ * floor(4060, -2); // 4000
  * ```
  */
 export function floor(n: number, digits = 0): number {
@@ -92,8 +92,8 @@ export function floor(n: number, digits = 0): number {
  * @throws {RangeError} when `digits` is not an integer.
  * @example
  * ```ts
- * ceil(4.006, 2) // 4.01
- * ceil(6040, -2) // 6100
+ * ceil(4.006, 2); // 4.01
+ * ceil(6040, -2); // 6100
  * ```
  */
 export function ceil(n: number, digits = 0): number {
@@ -110,8 +110,8 @@ export function ceil(n: number, digits = 0): number {
  * @throws {RangeError} when a bound is NaN or `min > max`.
  * @example
  * ```ts
- * clamp(-10, -5, 5) // -5
- * clamp(10, -5, 5) // 5
+ * clamp(-10, -5, 5); // -5
+ * clamp(10, -5, 5); // 5
  * ```
  */
 export function clamp(n: number, min: number, max: number): number {
@@ -134,9 +134,9 @@ export function clamp(n: number, min: number, max: number): number {
  * @throws {RangeError} when a bound is NaN.
  * @example
  * ```ts
- * inRange(3, 2, 4) // true
- * inRange(4, 8) // true
- * inRange(-3, -2, -6) // true
+ * inRange(3, 2, 4); // true
+ * inRange(4, 8); // true
+ * inRange(-3, -2, -6); // true
  * ```
  */
 export function inRange(n: number, start: number, end: number): boolean;

@@ -45,8 +45,11 @@ function alphabetOf(
  * @returns The base64 text.
  * @example
  * ```ts
- * toBase64('hi') // 'aGk='
- * toBase64(new Uint8Array([251, 255]), { alphabet: 'base64url', omitPadding: true }) // '-_8'
+ * toBase64("hi"); // "aGk="
+ * toBase64(new Uint8Array([251, 255]), {
+ * 	alphabet: "base64url",
+ * 	omitPadding: true,
+ * }); // "-_8"
  * ```
  */
 export function toBase64(
@@ -71,8 +74,8 @@ export function toBase64(
  * @returns The decoded bytes.
  * @example
  * ```ts
- * fromBase64('aGk=') // Uint8Array [104, 105]
- * new TextDecoder().decode(fromBase64('aGk')) // 'hi'
+ * fromBase64("aGk="); // Uint8Array [104, 105]
+ * new TextDecoder().decode(fromBase64("aGk")); // "hi"
  * ```
  */
 export function fromBase64(

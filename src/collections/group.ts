@@ -26,7 +26,7 @@ export type SortKey = number | bigint | string | null | undefined;
  * @returns An object from each key to its values, in order of first appearance.
  * @example
  * ```ts
- * groupBy([6.1, 4.2, 6.3], (n) => Math.floor(n)) // { 4: [4.2], 6: [6.1, 6.3] }
+ * groupBy([6.1, 4.2, 6.3], (n) => Math.floor(n)); // { 4: [4.2], 6: [6.1, 6.3] }
  * ```
  */
 export function groupBy<C extends Collection, K extends PropertyKey>(
@@ -50,7 +50,7 @@ export function groupBy<C extends Collection, K extends PropertyKey>(
  * @returns An object from each key to its count.
  * @example
  * ```ts
- * countBy(['one', 'two', 'three'], (s) => s.length) // { 3: 2, 5: 1 }
+ * countBy(["one", "two", "three"], (s) => s.length); // { 3: 2, 5: 1 }
  * ```
  */
 export function countBy<C extends Collection, K extends PropertyKey>(
@@ -74,7 +74,7 @@ export function countBy<C extends Collection, K extends PropertyKey>(
  * @returns An object from each key to the last value with it.
  * @example
  * ```ts
- * keyBy([{ id: 'a', n: 1 }], (row) => row.id) // { a: { id: 'a', n: 1 } }
+ * keyBy([{ id: "a", n: 1 }], (row) => row.id); // { a: { id: "a", n: 1 } }
  * ```
  */
 export function keyBy<C extends Collection, K extends PropertyKey>(
@@ -96,7 +96,7 @@ export function keyBy<C extends Collection, K extends PropertyKey>(
  * @returns `[pass, fail]`, each in order.
  * @example
  * ```ts
- * partition([1, 2, 3, 4], (n) => n % 2 === 0) // [[2, 4], [1, 3]]
+ * partition([1, 2, 3, 4], (n) => n % 2 === 0); // [[2, 4], [1, 3]]
  * ```
  */
 export function partition<C extends Collection, S extends CollectionValue<C>>(
@@ -189,7 +189,7 @@ function sortEntries(
  * @throws {TypeError} when a key is a string against a number, or of any other type.
  * @example
  * ```ts
- * sortBy([{ n: 2 }, { n: 1 }], (row) => row.n) // [{ n: 1 }, { n: 2 }]
+ * sortBy([{ n: 2 }, { n: 1 }], (row) => row.n); // [{ n: 1 }, { n: 2 }]
  * ```
  */
 export function sortBy<C extends Collection>(
@@ -214,9 +214,13 @@ export function sortBy<C extends Collection>(
  * @throws {RangeError} when a key is `NaN`.
  * @example
  * ```ts
- * const users = [{ name: 'b', age: 1 }, { name: 'a', age: 2 }, { name: 'b', age: 3 }]
- * orderBy(users, [(u) => u.name, (u) => u.age], ['asc', 'desc'])
- * // [{ name: 'a', age: 2 }, { name: 'b', age: 3 }, { name: 'b', age: 1 }]
+ * const users = [
+ * 	{ name: "b", age: 1 },
+ * 	{ name: "a", age: 2 },
+ * 	{ name: "b", age: 3 },
+ * ];
+ * orderBy(users, [(u) => u.name, (u) => u.age], ["asc", "desc"]);
+ * // [{ name: "a", age: 2 }, { name: "b", age: 3 }, { name: "b", age: 1 }]
  * ```
  */
 export function orderBy<C extends Collection>(
@@ -257,7 +261,7 @@ function extremum(
  * @throws {RangeError} for a `NaN` key; {@link sortBy} lists the `TypeError` cases.
  * @example
  * ```ts
- * minBy([{ n: 2 }, { n: 1 }], (row) => row.n) // { n: 1 }
+ * minBy([{ n: 2 }, { n: 1 }], (row) => row.n); // { n: 1 }
  * ```
  */
 export function minBy<C extends Collection>(
@@ -278,7 +282,7 @@ export function minBy<C extends Collection>(
  * @throws {RangeError} for a `NaN` key; {@link sortBy} lists the `TypeError` cases.
  * @example
  * ```ts
- * maxBy({ a: 3, b: 7 }, (n) => n) // 7
+ * maxBy({ a: 3, b: 7 }, (n) => n); // 7
  * ```
  */
 export function maxBy<C extends Collection>(
@@ -314,7 +318,7 @@ function total(
  * @throws {TypeError} when `valueOf` returns anything but a number.
  * @example
  * ```ts
- * sumBy([{ n: 4 }, { n: 2 }], (row) => row.n) // 6
+ * sumBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 6
  * ```
  */
 export function sumBy<C extends Collection>(
@@ -332,7 +336,7 @@ export function sumBy<C extends Collection>(
  * @throws {TypeError} when `valueOf` returns anything but a number.
  * @example
  * ```ts
- * meanBy([{ n: 4 }, { n: 2 }], (row) => row.n) // 3
+ * meanBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 3
  * ```
  */
 export function meanBy<C extends Collection>(

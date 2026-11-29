@@ -35,8 +35,8 @@ function getGraphemeSegmenter(): Intl.Segmenter {
  * @throws {RangeError} when `length` is not a non-negative integer.
  * @example
  * ```ts
- * truncate('hi-diddly-ho there, neighborino', { length: 24 }) // 'hi-diddly-ho there, n...'
- * truncate('👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧', { length: 2, omission: '' }) // '👨‍👩‍👧👨‍👩‍👧'
+ * truncate("hi-diddly-ho there, neighborino", { length: 24 }); // "hi-diddly-ho there, n..."
+ * truncate("👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧", { length: 2, omission: "" }); // "👨‍👩‍👧👨‍👩‍👧"
  * ```
  */
 export function truncate(s: unknown, options?: TruncateOptions): string {

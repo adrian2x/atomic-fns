@@ -44,9 +44,9 @@ function assertCurrency(value: unknown): asserts value is Currency {
  *
  * @example
  * ```ts
- * const price = new Currency('19.99', 'USD')
- * price.multiply(3).format('en-US') // '$59.97'
- * price.add(new Currency('0.01', 'USD')).toString() // '20 USD'
+ * const price = new Currency("19.99", "USD");
+ * price.multiply(3).format("en-US"); // "$59.97"
+ * price.add(new Currency("0.01", "USD")).toString(); // "20 USD"
  * ```
  */
 export class Currency {
@@ -56,8 +56,10 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * [new Currency(5, 'EUR'), new Currency(2, 'EUR')].toSorted(Currency.compare).map(String)
-	 * // ['2 EUR', '5 EUR']
+	 * [new Currency(5, "EUR"), new Currency(2, "EUR")]
+	 * 	.toSorted(Currency.compare)
+	 * 	.map(String);
+	 * // ["2 EUR", "5 EUR"]
 	 * ```
 	 */
 	static compare(a: Currency, b: Currency): -1 | 0 | 1 {
@@ -76,7 +78,7 @@ export class Currency {
 	 * @throws {RangeError} when `currency` is not three letters, or `amount` is malformed.
 	 * @example
 	 * ```ts
-	 * new Currency('12.50', 'usd').currency // 'USD'
+	 * new Currency("12.50", "usd").currency; // "USD"
 	 * ```
 	 */
 	constructor(amount: DecimalInput, currency: string) {
@@ -121,7 +123,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency('0.1', 'USD').add(new Currency('0.2', 'USD')).toString() // '0.3 USD'
+	 * new Currency("0.1", "USD").add(new Currency("0.2", "USD")).toString(); // "0.3 USD"
 	 * ```
 	 */
 	add(other: Currency): Currency {
@@ -134,7 +136,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(10, 'EUR').subtract(new Currency('2.5', 'EUR')).toString() // '7.5 EUR'
+	 * new Currency(10, "EUR").subtract(new Currency("2.5", "EUR")).toString(); // "7.5 EUR"
 	 * ```
 	 */
 	subtract(other: Currency): Currency {
@@ -145,7 +147,7 @@ export class Currency {
 	 * This amount times a plain factor.
 	 * @example
 	 * ```ts
-	 * new Currency('19.99', 'USD').multiply(3).toString() // '59.97 USD'
+	 * new Currency("19.99", "USD").multiply(3).toString(); // "59.97 USD"
 	 * ```
 	 */
 	multiply(factor: DecimalInput): Currency {
@@ -158,7 +160,7 @@ export class Currency {
 	 * @throws {RangeError} for a zero divisor.
 	 * @example
 	 * ```ts
-	 * new Currency(10, 'USD').divide(3).round().toString() // '3.33 USD'
+	 * new Currency(10, "USD").divide(3).round().toString(); // "3.33 USD"
 	 * ```
 	 */
 	divide(divisor: DecimalInput, options?: DivideOptions): Currency {
@@ -169,7 +171,7 @@ export class Currency {
 	 * This amount with the opposite sign.
 	 * @example
 	 * ```ts
-	 * new Currency(5, 'USD').negate().toString() // '-5 USD'
+	 * new Currency(5, "USD").negate().toString(); // "-5 USD"
 	 * ```
 	 */
 	negate(): Currency {
@@ -180,7 +182,7 @@ export class Currency {
 	 * The absolute amount.
 	 * @example
 	 * ```ts
-	 * new Currency(-5, 'USD').abs().toString() // '5 USD'
+	 * new Currency(-5, "USD").abs().toString(); // "5 USD"
 	 * ```
 	 */
 	abs(): Currency {
@@ -197,9 +199,9 @@ export class Currency {
 	 * for XAU or a code it does not list.
 	 * @example
 	 * ```ts
-	 * new Currency('2.675', 'USD').round().toString() // '2.68 USD'
-	 * new Currency('1234.5', 'JPY').round().toString() // '1234 JPY'
-	 * new Currency('2.665', 'USD').round(undefined, 'halfExpand').toString() // '2.67 USD'
+	 * new Currency("2.675", "USD").round().toString(); // "2.68 USD"
+	 * new Currency("1234.5", "JPY").round().toString(); // "1234 JPY"
+	 * new Currency("2.665", "USD").round(undefined, "halfExpand").toString(); // "2.67 USD"
 	 * ```
 	 */
 	round(
@@ -215,7 +217,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(1, 'USD').compare(new Currency('1.00', 'USD')) // 0
+	 * new Currency(1, "USD").compare(new Currency("1.00", "USD")); // 0
 	 * ```
 	 */
 	compare(other: Currency): -1 | 0 | 1 {
@@ -227,7 +229,7 @@ export class Currency {
 	 * same amount in another currency.
 	 * @example
 	 * ```ts
-	 * new Currency(1, 'USD').equals(new Currency(1, 'EUR')) // false
+	 * new Currency(1, "USD").equals(new Currency(1, "EUR")); // false
 	 * ```
 	 */
 	equals(other: Currency): boolean {
@@ -244,7 +246,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(1, 'USD').lessThan(new Currency(2, 'USD')) // true
+	 * new Currency(1, "USD").lessThan(new Currency(2, "USD")); // true
 	 * ```
 	 */
 	lessThan(other: Currency): boolean {
@@ -257,7 +259,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(2, 'USD').lessThanOrEqual(new Currency(2, 'USD')) // true
+	 * new Currency(2, "USD").lessThanOrEqual(new Currency(2, "USD")); // true
 	 * ```
 	 */
 	lessThanOrEqual(other: Currency): boolean {
@@ -270,7 +272,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(3, 'USD').greaterThan(new Currency(2, 'USD')) // true
+	 * new Currency(3, "USD").greaterThan(new Currency(2, "USD")); // true
 	 * ```
 	 */
 	greaterThan(other: Currency): boolean {
@@ -283,7 +285,7 @@ export class Currency {
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
 	 * ```ts
-	 * new Currency(2, 'USD').greaterThanOrEqual(new Currency(3, 'USD')) // false
+	 * new Currency(2, "USD").greaterThanOrEqual(new Currency(3, "USD")); // false
 	 * ```
 	 */
 	greaterThanOrEqual(other: Currency): boolean {
@@ -300,8 +302,8 @@ export class Currency {
 	 * or the locale is malformed or longer than 255 characters.
 	 * @example
 	 * ```ts
-	 * new Currency('1234.5', 'EUR').format('de-DE') // '1.234,50 €'
-	 * new Currency('0.125', 'USD').format('en-US', { maximumFractionDigits: 2 }) // '$0.13'
+	 * new Currency("1234.5", "EUR").format("de-DE"); // "1.234,50 €"
+	 * new Currency("0.125", "USD").format("en-US", { maximumFractionDigits: 2 }); // "$0.13"
 	 * ```
 	 */
 	format(
@@ -326,7 +328,7 @@ export class Currency {
 	 * The same as {@link Currency.format}, under the name `Intl` and Temporal use.
 	 * @example
 	 * ```ts
-	 * new Currency(5, 'GBP').toLocaleString('en-GB') // '£5.00'
+	 * new Currency(5, "GBP").toLocaleString("en-GB"); // "£5.00"
 	 * ```
 	 */
 	toLocaleString(
@@ -340,7 +342,7 @@ export class Currency {
 	 * The amount's canonical string and the code, such as `'12.5 USD'`, for logs and keys.
 	 * @example
 	 * ```ts
-	 * new Currency('12.50', 'usd').toString() // '12.5 USD'
+	 * new Currency("12.50", "usd").toString(); // "12.5 USD"
 	 * ```
 	 */
 	toString(): string {
@@ -358,7 +360,7 @@ export class Currency {
 	 * protocol of this package.
 	 * @example
 	 * ```ts
-	 * console.log(new Currency('12.50', 'USD')) // Currency { 12.5 USD }
+	 * console.log(new Currency("12.50", "USD")); // Currency { 12.5 USD }
 	 * ```
 	 */
 	[Symbol.for("nodejs.util.inspect.custom")](): string {

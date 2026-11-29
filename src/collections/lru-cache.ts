@@ -53,11 +53,11 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
  *
  * @example
  * ```ts
- * const cache = new LRUCache<string, number>(2)
- * cache.set('a', 1).set('b', 2)
- * cache.get('a') // 1, so 'b' is now the least recent
- * cache.set('c', 3)
- * cache.has('b') // false
+ * const cache = new LRUCache<string, number>(2);
+ * cache.set("a", 1).set("b", 2);
+ * cache.get("a"); // 1, so 'b' is now the least recent
+ * cache.set("c", 3);
+ * cache.has("b"); // false
  * ```
  */
 export class LRUCache<K = unknown, V = unknown> {

@@ -15,7 +15,7 @@ const MAX_LENGTH = 2 ** 32 - 1;
  * @throws {RangeError} when `size` is not a positive integer, or `array` is a huge sparse array.
  * @example
  * ```ts
- * chunk([1, 2, 3, 4, 5], 2) // [[1, 2], [3, 4], [5]]
+ * chunk([1, 2, 3, 4, 5], 2); // [[1, 2], [3, 4], [5]]
  * ```
  */
 export function chunk<T>(array: readonly T[], size: number): T[][] {
@@ -40,8 +40,13 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
  * @throws {RangeError} when an input is a huge sparse array.
  * @example
  * ```ts
- * zip(['a', 'b'], [1, 2]) // [['a', 1], ['b', 2]]
- * zip(...[['a', 1], ['b', 2]]) // [['a', 'b'], [1, 2]]
+ * zip(["a", "b"], [1, 2]); // [["a", 1], ["b", 2]]
+ * zip(
+ * 	...[
+ * 		["a", 1],
+ * 		["b", 2],
+ * 	],
+ * ); // [["a", "b"], [1, 2]]
  * ```
  */
 export function zip<A extends readonly (readonly unknown[])[]>(
@@ -73,9 +78,9 @@ export function zip<A extends readonly (readonly unknown[])[]>(
  * 2^32 - 1 numbers.
  * @example
  * ```ts
- * range(4) // [0, 1, 2, 3]
- * range(1, 10, 3) // [1, 4, 7]
- * range(3, 0, -1) // [3, 2, 1]
+ * range(4); // [0, 1, 2, 3]
+ * range(1, 10, 3); // [1, 4, 7]
+ * range(3, 0, -1); // [3, 2, 1]
  * ```
  */
 export function range(stop: number): number[];
@@ -113,9 +118,9 @@ export function range(first: number, last?: number, by?: number): number[] {
  * @returns A new array of the removed elements, in order.
  * @example
  * ```ts
- * const xs = [1, 2, 3, 4]
- * remove(xs, (n) => n % 2 === 0) // [2, 4]
- * xs // [1, 3]
+ * const xs = [1, 2, 3, 4];
+ * remove(xs, (n) => n % 2 === 0); // [2, 4]
+ * xs; // [1, 3]
  * ```
  */
 export function remove<T, S extends T>(
@@ -182,7 +187,7 @@ function splitWhile<T>(
  * @returns A new array from the first element that fails.
  * @example
  * ```ts
- * dropWhile([1, 2, 3, 1], (n) => n < 3) // [3, 1]
+ * dropWhile([1, 2, 3, 1], (n) => n < 3); // [3, 1]
  * ```
  */
 export function dropWhile<T>(
@@ -200,7 +205,7 @@ export function dropWhile<T>(
  * @returns A new array up to the first element that fails.
  * @example
  * ```ts
- * takeWhile([1, 2, 3, 1], (n) => n < 3) // [1, 2]
+ * takeWhile([1, 2, 3, 1], (n) => n < 3); // [1, 2]
  * ```
  */
 export function takeWhile<T, S extends T>(

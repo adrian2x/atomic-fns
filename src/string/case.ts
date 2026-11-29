@@ -28,8 +28,8 @@ function upperFirstLowerRest(part: string): string {
  * @returns The camel-cased string.
  * @example
  * ```ts
- * camelCase('Foo Bar') // 'fooBar'
- * camelCase('--foo-bar--') // 'fooBar'
+ * camelCase("Foo Bar"); // "fooBar"
+ * camelCase("--foo-bar--"); // "fooBar"
  * ```
  */
 export function camelCase(s: unknown): string {
@@ -46,7 +46,7 @@ export function camelCase(s: unknown): string {
  * @returns The Pascal-cased string.
  * @example
  * ```ts
- * pascalCase('foo bar') // 'FooBar'
+ * pascalCase("foo bar"); // "FooBar"
  * ```
  */
 export function pascalCase(s: unknown): string {
@@ -59,7 +59,7 @@ export function pascalCase(s: unknown): string {
  * @returns The snake-cased string.
  * @example
  * ```ts
- * snakeCase('fooBar') // 'foo_bar'
+ * snakeCase("fooBar"); // "foo_bar"
  * ```
  */
 export function snakeCase(s: unknown): string {
@@ -72,7 +72,7 @@ export function snakeCase(s: unknown): string {
  * @returns The kebab-cased string.
  * @example
  * ```ts
- * kebabCase('fooBar') // 'foo-bar'
+ * kebabCase("fooBar"); // "foo-bar"
  * ```
  */
 export function kebabCase(s: unknown): string {
@@ -87,9 +87,9 @@ export function kebabCase(s: unknown): string {
  * @returns The start-cased string.
  * @example
  * ```ts
- * startCase('--foo-bar--') // 'Foo Bar'
- * startCase('fooBar') // 'Foo Bar'
- * startCase('__FOO_BAR__') // 'FOO BAR'
+ * startCase("--foo-bar--"); // "Foo Bar"
+ * startCase("fooBar"); // "Foo Bar"
+ * startCase("__FOO_BAR__"); // "FOO BAR"
  * ```
  */
 export function startCase(s: unknown): string {
@@ -156,8 +156,8 @@ function titleCaseFirstChar(ch: string): string {
  * @returns The capitalized string.
  * @example
  * ```ts
- * capitalize('FRED') // 'Fred'
- * capitalize('ǆemal') // 'ǅemal'
+ * capitalize("FRED"); // "Fred"
+ * capitalize("ǆemal"); // "ǅemal"
  * ```
  */
 export function capitalize(s: unknown): string {

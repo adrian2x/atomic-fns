@@ -12,8 +12,8 @@ const realm = globalThis as typeof globalThis & {
  * @returns The next id as a decimal string.
  * @example
  * ```ts
- * uniqueId() // '1'
- * `user_${uniqueId()}` // 'user_2'
+ * uniqueId() // "1"
+ * `user_${uniqueId()}`; // "user_2"
  * ```
  */
 export function uniqueId(): string {

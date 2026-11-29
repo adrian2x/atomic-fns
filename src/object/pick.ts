@@ -87,9 +87,9 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts
- * pick({ a: 1, b: 2, c: 3 }, ['a', 'c']) // { a: 1, c: 3 }
- * pick({ a: { b: 1, c: 2 } }, 'a.b') // { a: { b: 1 } }
- * pick({ list: [{ id: 1, x: 2 }] }, ['list[0].id']) // { list: [{ id: 1 }] }
+ * pick({ a: 1, b: 2, c: 3 }, ["a", "c"]); // { a: 1, c: 3 }
+ * pick({ a: { b: 1, c: 2 } }, "a.b"); // { a: { b: 1 } }
+ * pick({ list: [{ id: 1, x: 2 }] }, ["list[0].id"]); // { list: [{ id: 1 }] }
  * ```
  */
 export function pick<T extends object, const P extends readonly PlainKey<T>[]>(
@@ -243,8 +243,8 @@ function omitStep(value: unknown, trie: Trie): unknown {
  * @throws {RangeError} for a path more than 1000 levels deep.
  * @example
  * ```ts
- * omit({ a: 1, b: 2, c: 3 }, ['a', 'c']) // { b: 2 }
- * omit({ user: { name: 'a', password: 'p' } }, 'user.password') // { user: { name: 'a' } }
+ * omit({ a: 1, b: 2, c: 3 }, ["a", "c"]); // { b: 2 }
+ * omit({ user: { name: "a", password: "p" } }, "user.password"); // { user: { name: "a" } }
  * ```
  */
 export function omit<T extends object, const P extends readonly PlainKey<T>[]>(
@@ -294,7 +294,7 @@ export function omit<T extends object>(
  * @returns A new object.
  * @example
  * ```ts
- * pickBy({ a: 1, b: '2', c: 3 }, (value) => typeof value === 'number') // { a: 1, c: 3 }
+ * pickBy({ a: 1, b: "2", c: 3 }, (value) => typeof value === "number"); // { a: 1, c: 3 }
  * ```
  */
 export function pickBy<T extends object>(
@@ -320,7 +320,7 @@ export function pickBy<T extends object>(
  * @returns A new object.
  * @example
  * ```ts
- * omitBy({ a: 1, b: undefined }, (value) => value === undefined) // { a: 1 }
+ * omitBy({ a: 1, b: undefined }, (value) => value === undefined); // { a: 1 }
  * ```
  */
 export function omitBy<T extends object>(

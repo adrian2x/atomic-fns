@@ -54,8 +54,8 @@ const FOLDABLE_LETTER = /[\u00C6-\u017F\u1E9E]/g;
  * @returns The folded string.
  * @example
  * ```ts
- * deburr('déjà vu') // 'deja vu'
- * deburr('Œuvre ß ø') // 'OEuvre ss o'
+ * deburr("déjà vu"); // "deja vu"
+ * deburr("Œuvre ß ø"); // "OEuvre ss o"
  * ```
  */
 export function deburr(s: unknown): string {
@@ -96,9 +96,9 @@ export interface SlugifyOptions {
  * @returns The slug.
  * @example
  * ```ts
- * slugify('Antoine de Saint-Exupéry') // 'antoine-de-saint-exupery'
- * slugify("Don't Stop", { lower: false }) // 'Dont-Stop'
- * slugify('Café Привет') // 'cafe-привет'
+ * slugify("Antoine de Saint-Exupéry"); // "antoine-de-saint-exupery"
+ * slugify("Don't Stop", { lower: false }); // "Dont-Stop"
+ * slugify("Café Привет"); // "cafe-привет"
  * ```
  */
 export function slugify(s: unknown, options?: SlugifyOptions): string {
