@@ -19,7 +19,7 @@ import { SortedMap } from "atomic-fns/collections";
 import { Decimal } from "atomic-fns/decimal";
 ```
 
-Every export is available from the root and its area subpath. The [API
+Every export is available from both the root and its area subpath. The [API
 design](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) covers the full API and its
 rules.
 
@@ -65,12 +65,12 @@ includes(new Set([NaN]), NaN); // true
 
 `keys`, `values`, `entries`, `size`, `isEmpty` and `includes` inspect a collection. `map`, `filter`,
 `reject`, `flatMap`, `reduce` and `reduceRight` build results from it. `forEach` visits every entry,
-as the native method does. `forEachRight` reads every entry, then visits in reverse. `findLast`
-reads every entry, then searches from the end. `some`, `every` and `find` stop once they have an
-answer.
+as the native method does. Both `forEachRight` and `findLast` read every entry first: `forEachRight`
+then visits in reverse, and `findLast` searches from the end. `some`, `every` and `find` stop once
+they have an answer.
 
 `partition` splits values by a predicate. `sortBy` and `orderBy` sort stably by one or more keys,
-and `minBy`, `maxBy`, `sumBy` and `meanBy` pick or aggregate by a callback.
+while `minBy`, `maxBy`, `sumBy` and `meanBy` pick or aggregate values using a callback.
 
 ```ts
 import { sortBy } from "atomic-fns/collections";
@@ -84,7 +84,7 @@ sortBy(users, [(user) => user.name, (user) => user.age]);
 // [{ name: "Alex", age: 28 }, { name: "Alex", age: 40 }, { name: "Sam", age: 32 }]
 ```
 
-Ordering helpers compare numbers and bigints by value, exactly across the two types, and strings by
+Ordering helpers compare numbers and bigints by value (exactly across the two types) and strings by
 UTF-16 code units. `null` and `undefined` sort last; `minBy` and `maxBy` skip them. Comparing a
 `NaN` key throws `RangeError`. Comparing any other type, or a string against a number or bigint,
 throws `TypeError`.
@@ -109,12 +109,12 @@ unset(settings, "['log.level']"); // true
 ```
 
 A `__proto__`, `constructor` or `prototype` segment reads as missing unless it's an own data
-property of an object that isn't a function.
+property on a non-function object.
 
-For writes through those segments, `set` throws `TypeError` and `unset` returns `false` unless the
-property is own data of a plain object or array. Both also refuse inherited intermediate steps. A
-final `constructor` or `prototype` is an exception for `set`: it writes own data, but refuses an
-existing own accessor or non-writable property.
+When writing through those segments, `set` throws `TypeError` and `unset` returns `false` unless the
+property is an own data property on a plain object or array. Both also refuse inherited intermediate
+segments. A final `constructor` or `prototype` segment is an exception for `set`: it writes an own
+data property, but refuses an existing own accessor or non-writable property.
 
 ### Pick, copy, merge and match
 
@@ -132,17 +132,17 @@ pick(user, "address.city"); // { address: { city: "Oslo" } }
 omit(user, "password"); // { name: "Alex", address: { city: "Oslo", postcode: "0150" } }
 ```
 
-`omit` copies own enumerable string and symbol keys of objects, and elements and own enumerable
-symbol keys of arrays.
+For objects, `omit` copies own enumerable string and symbol keys; for arrays, it copies elements
+along with own enumerable symbol keys.
 
-`pick` and `omit` return exact `Pick` and `Omit` types for a non-null, non-array object with no
-string, numeric or symbol index signature when you pass a literal tuple of individual top-level
-keys without `.`, `[` or `]`. Union keys and non-tuple lists of those keys give partial results.
-Other calls return `Partial<T>`.
+`pick` and `omit` return exact `Pick` and `Omit` types under two conditions: the input is a
+non-null, non-array object with no string, numeric or symbol index signature, and you pass a literal
+tuple of individual top-level keys without `.`, `[` or `]`. Union keys and non-tuple lists of those
+keys give partial results; other calls return `Partial<T>`.
 
 `merge` changes its target, merging plain objects and arrays by key. `defaults` fills missing
-values, and `defaultsDeep` fills them recursively. Both default helpers read own enumerable string
-and symbol keys from each source.
+values, and `defaultsDeep` fills them recursively. Both read own enumerable string and symbol keys
+from each source.
 
 ```ts
 import { merge } from "atomic-fns/object";
@@ -151,14 +151,14 @@ merge({ alerts: [{ channel: "email" }] }, { alerts: [{ enabled: true }] });
 // { alerts: [{ channel: "email", enabled: true }] }
 ```
 
-`merge` copies `__proto__`, `constructor` and `prototype` as own data, and refuses to replace an own
-`constructor` function with an object. `defaults` and `defaultsDeep` fill `constructor` and
-`prototype` as own data, but skip `__proto__` unless the target has a null prototype. `defaultsDeep`
-never descends into inherited values.
+`merge` copies `__proto__`, `constructor` and `prototype` as own data properties, and refuses to
+replace an own `constructor` function with an object. `defaults` and `defaultsDeep` fill
+`constructor` and `prototype` as own data properties, but skip `__proto__` unless the target has a
+null prototype. `defaultsDeep` never descends into inherited values.
 
 `cloneDeep` copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`,
-buffers and boxed primitives, keeping their prototypes and own enumerable symbol keys. It keeps
-class instances, functions, errors and promises by reference.
+buffers and boxed primitives, preserving their prototypes and own enumerable symbol keys. Class
+instances, functions, errors and promises are kept by reference.
 
 ```ts
 import { cloneDeep } from "atomic-fns/object";
@@ -172,9 +172,9 @@ copy.updated === draft.updated; // false
 copy.tags.has("billing"); // true
 ```
 
-`cloneDeep` keeps cycles and shared references. `merge` and `defaultsDeep` keep cycles but give each
-key its own copy of a shared source plain object or array. Walking deeper than 1000 levels throws
-`RangeError`.
+`cloneDeep` preserves cycles and shared references. `merge` and `defaultsDeep` also preserve cycles,
+but when a source plain object or array is shared, each key gets its own copy. Walking deeper than
+1000 levels throws `RangeError`.
 
 `isMatch` checks a partial shape; `matches` builds a predicate from one. `flattenObject`, `invert`,
 `mapKeys` and `mapValues` reshape objects.
@@ -202,8 +202,8 @@ zip(range(1, 10, 3), ["queued", "running", "done"]); // [[1, "queued"], [4, "run
 ```
 
 `uniqBy`, `uniqWith` and the `difference`, `intersection`, `union` and `xor` families keep the order
-of first appearance and drop duplicates. They compare with SameValueZero unless you give them a key
-or equality function.
+of first appearance and drop duplicates. They compare with SameValueZero unless you pass a key or
+equality function.
 
 ```ts
 import { difference, uniqBy, xor } from "atomic-fns/array";
@@ -261,8 +261,8 @@ source, flags and `lastIndex`, using SameValueZero for `lastIndex`. Errors compa
 JavaScriptCore's `line`, `column` and `sourceURL`.
 
 A `Map` compares key membership and then values; a `Set` compares membership. Both match keys or
-members with SameValueZero, so objects there match by identity. Other class instances also compare
-by identity. Use `isEqualWith` to give those values a comparison rule.
+members with SameValueZero, so object keys and members match by identity. Other class instances also
+compare by identity. Use `isEqualWith` to supply a comparison rule for those values.
 
 ```ts
 import { isEqual, isEqualWith } from "atomic-fns/object";
@@ -329,7 +329,7 @@ The data structures in `atomic-fns/collections` use `Map` and `Set` names where 
 Sorted structures and bisect functions take an optional comparator `(a, b) => number`. By default,
 numbers and bigints compare exactly by value, and strings by UTF-16 code units, as `<` does. `NaN`
 throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other values throw
-`TypeError` asking for a comparator. Values the comparator calls equal count as the same key.
+`TypeError` asking for a comparator. Values the comparator treats as equal count as the same key.
 
 ### Ordered maps and sets
 
@@ -355,9 +355,9 @@ snapshot.size; // 2
 ```
 
 `clone` takes O(1) and shares nodes until a write copies the changed path. `updateRange` and
-`removeRange` are atomic: if a callback or comparator throws, the map stays unchanged. The map
-rejects a non-finite comparator result, or a nonzero result for a key against itself, before making
-changes.
+`removeRange` are atomic: if a callback or comparator throws, the map stays unchanged. Before making
+changes, the map rejects any non-finite comparator result, as well as a nonzero result when
+comparing a key against itself.
 
 `SortedSet` has the same ordered queries over values: `first`, `last`, `lower`, `higher`, `floor`,
 `ceiling`, `at`, `rank` and `valuesBetween`. Pass a comparator to order other types.
@@ -376,9 +376,9 @@ byDate.set(new Date("2026-01-15"), "invoice-1042");
 byDate.get(new Date("2026-01-15")); // "invoice-1042"
 ```
 
-`SplayTree` is an ordered map on a randomized splay tree for skewed access patterns. `get` and `has`
-move a found key to the root with probability 0.5. `firstKey`, `lastKey`, `lower` and `higher`
-always splay.
+`SplayTree` is an ordered map backed by a randomized splay tree for skewed access patterns. `get`
+and `has` move a found key to the root with probability 0.5. `firstKey`, `lastKey`, `lower` and
+`higher` always splay.
 
 ### Queues, heaps and caches
 
@@ -392,8 +392,8 @@ const priorities = new Heap([5, 1, 3]);
 priorities.pop(); // 1
 ```
 
-`Deque` is a ring-buffer double-ended queue. A bounded deque drops values from the opposite end
-when it fills. `push` and `unshift` return the new size.
+`Deque` is a double-ended queue backed by a ring buffer. A bounded deque drops values from the
+opposite end when full. `push` and `unshift` return the new size.
 
 ```ts
 import { Deque } from "atomic-fns/collections";
@@ -438,9 +438,9 @@ roles.has("editor"); // true
 
 ### Binary search and sorted insertion
 
-`bisectLeft` and `bisectRight` find insertion positions before or after equal values. `bisect` is
-`bisectRight`. `insort` inserts after equal values, and `insortLeft` inserts before them; both
-change the array and return it.
+`bisectLeft` and `bisectRight` find insertion positions before or after equal values. `bisect` is an
+alias for `bisectRight`. `insort` inserts after equal values, and `insortLeft` inserts before them;
+both change the array and return it.
 
 ```ts
 import {
@@ -485,11 +485,11 @@ saved; // ["Invoice draft"]
 both on by default: it runs at the start of a window and once at the end if more calls arrived. Both
 return functions with `cancel`, `flush` and `pending`.
 
-Both measure idle windows with `performance.now()` and hold no timer for them when `wait > 0`. Held
-trailing calls use timers; `wait === 0` keeps a timer until the next macrotask.
+Both measure idle windows with `performance.now()` and don't hold a timer for them when `wait > 0`.
+Pending trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask.
 
 `memoize` keys on the first argument, or the value its `resolver` returns. Its `cache` is a `Map`
-and doesn't evict entries. Clear it or replace it with a store that has the `Map` interface.
+and doesn't evict entries. Clear it or replace it with a store that implements the `Map` interface.
 
 ```ts
 import { memoize } from "atomic-fns/function";
@@ -499,7 +499,7 @@ const settings = parseSettings('{"theme":"dark"}');
 parseSettings('{"theme":"dark"}') === settings; // true
 ```
 
-`once` calls a function the first time and returns its result on later calls. Reentrant calls, and
+`once` runs a function on the first call and returns its result on later calls. Reentrant calls, and
 calls after the first call threw, return `undefined`. `curry` collects arguments across calls.
 `flow` composes left to right; `compose` goes right to left.
 
@@ -527,7 +527,7 @@ await timeout(Promise.resolve({ status: "paid" }), 5000); // { status: "paid" }
 ```
 
 `timeout` settles as its promise does, or rejects with a `DOMException` named `TimeoutError`. It
-stops waiting, not the work. Give the work its own signal to cancel it.
+stops waiting, but doesn't cancel the work; pass the work its own signal to cancel it.
 
 `retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
 by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
@@ -573,8 +573,8 @@ startCase("--invoice-paid--"); // "Invoice Paid"
 capitalize("PENDING"); // "Pending"
 ```
 
-`deburr` folds Latin accents. `slugify` makes URL slugs, and `truncate` cuts on grapheme boundaries,
-so it keeps a character and its combining marks together.
+`deburr` folds Latin accents, `slugify` makes URL slugs, and `truncate` cuts on grapheme boundaries
+so a character stays with its combining marks.
 
 ```ts
 import { slugify, truncate } from "atomic-fns/string";
@@ -618,9 +618,9 @@ Each helper takes `{ random }` to replace `Math.random`. These draws aren't cryp
 secure. For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or
 `crypto.getRandomValues`.
 
-For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only selected
+For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only the selected
 positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
-and when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
+or when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
 differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
 
 ## IDs and encoding
@@ -642,8 +642,8 @@ const second = uuidv7();
 first < second; // true
 ```
 
-`uuidv7` sorts by creation time to the millisecond, and in creation order within one process,
-including when the clock moves backwards.
+`uuidv7` sorts by creation time to the millisecond, and preserves creation order within a single
+process even when the clock moves backwards.
 
 ### Encode bytes and UTF-8 strings
 
@@ -664,7 +664,7 @@ fromHex("00ff"); // new Uint8Array([0, 255])
 
 ## Decimal
 
-`Decimal` is an immutable exact decimal number, with methods shaped after the TC39 Decimal draft.
+`Decimal` is an immutable exact decimal number, with methods modeled on the TC39 Decimal draft.
 Arithmetic uses methods instead of operators, so it doesn't round through a binary `Number`.
 `Currency` pairs a `Decimal` amount with a currency code.
 
@@ -681,9 +681,9 @@ new Decimal("7.5").remainder(2).toString(); // "1.5"
 ```
 
 The constructor and operands take a `Decimal`, a decimal string such as `'-1.5'`, `'.5'` or
-`'2e-3'`, a bigint, or a finite number. Numbers enter through their shortest round-trip string, so
-`new Decimal(0.1)` is exactly `0.1`. A malformed string or non-finite number throws `RangeError`;
-any other type throws `TypeError`.
+`'2e-3'`, a bigint, or a finite number. Numbers are converted through their shortest round-trip
+string, so `new Decimal(0.1)` is exactly `0.1`. A malformed string or non-finite number throws
+`RangeError`; any other type throws `TypeError`.
 
 ### Rounding
 
@@ -691,7 +691,7 @@ any other type throws `TypeError`.
 `round` and `toFixed` take `digits` after the decimal point. `round` also accepts negative values to
 round to tens, hundreds and so on. All four accept the `Intl.NumberFormat` rounding modes: `ceil`,
 `floor`, `expand`, `trunc`, `halfCeil`, `halfFloor`, `halfExpand`, `halfTrunc` and `halfEven`. The
-default is `halfEven`, except `toFixed` uses `halfExpand`.
+default is `halfEven`, except for `toFixed`, which uses `halfExpand`.
 
 ```ts
 import { Decimal } from "atomic-fns/decimal";
@@ -743,10 +743,10 @@ new Decimal("1.2e3").toBigInt(); // 1200n
 JSON.stringify({ price: new Decimal("9.90") }); // '{"price":"9.9"}'
 ```
 
-`toString` and `toJSON` switch to scientific form when plain notation would pad more than 64 zeros.
-`toPlainString` always expands: `'1e10000'` becomes 10,001 characters. Prefer `toString` for
+`toString` and `toJSON` switch to scientific notation when plain notation would pad more than 64
+zeros. `toPlainString` always expands: `'1e10000'` becomes 10,001 characters. Prefer `toString` for
 untrusted values. `toFixed` rounds ties half away from zero, as `Number.prototype.toFixed` does,
-unless you give it a rounding mode.
+unless you pass a rounding mode.
 
 ### Bounds
 
@@ -755,15 +755,16 @@ integer coefficient must stay within `Decimal.MAX_EXPONENT` (10,000) in either d
 example, `'1.5e-10000'` is stored as `15e-10001`, which is out of range.
 
 `divide` and `sqrt` accept `precision` up to `Decimal.MAX_DIGITS`. `round` and `toFixed` accept
-`digits` up to `Decimal.MAX_PRECISION` (10,000). Inputs and results beyond a bound, and strings
-longer than 30,032 characters, throw `RangeError`. The bounds and the length cap stop a short input
-such as `'1e1000000000'` from allocating without limit, and they bound parsing cost. Operations
-still take more time as operands gain digits; limit untrusted list sizes before summing them.
+`digits` up to `Decimal.MAX_PRECISION` (10,000). Inputs and results outside these bounds, as well as
+strings longer than 30,032 characters, throw `RangeError`. Together, the bounds and length cap keep
+parsing cost bounded and stop a short input such as `'1e1000000000'` from allocating without limit.
+Operations still take more time as operands gain digits; limit untrusted list sizes before summing
+them.
 
 ### `Currency`
 
 A `Currency` holds an exact `amount` as a `Decimal` and a `currency` code. The constructor requires
-three ASCII letters and uppercases them. It doesn't check whether ISO 4217 lists the code.
+three ASCII letters and uppercases them, without checking whether ISO 4217 lists the code.
 
 ```ts
 import { Currency } from "atomic-fns/decimal";
@@ -780,9 +781,9 @@ new Currency("1234.5", "JPY").round().toString(); // "1234 JPY"
 `RangeError` when codes differ; `equals` returns `false`. `multiply` and `divide` take a plain
 factor.
 
-`round()` uses the currency's ISO 4217 minor unit and half-even rounding, independently of the
-digits `Intl` displays. It throws `RangeError` for codes with no minor unit, such as `XAU`, or codes
-ISO 4217 does not list. `round(digits)` accepts any code.
+`round()` uses the currency's ISO 4217 minor unit and half-even rounding, regardless of the digits
+`Intl` displays. It throws `RangeError` for codes with no minor unit, such as `XAU`, or codes not
+listed in ISO 4217. `round(digits)` accepts any code.
 
 `format(locale, options)` and `toLocaleString` use `Intl.NumberFormat` in currency style. By
 default, the amount keeps its own fraction digits, up to 20. Setting `maximumFractionDigits`, a
