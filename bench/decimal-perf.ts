@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { Decimal } from "../src/decimal/index.ts";
 
 const d = (value: string | number | bigint) => new Decimal(value);
+const RUNS = 3;
 const measure = <T>(
 	name: string,
 	fn: () => T,
 	validate?: (result: T) => void,
 ) => {
-	const samples = Array.from({ length: 3 }, () => {
+	const samples = Array.from({ length: RUNS }, () => {
 		const start = performance.now();
 		const result = fn();
 		const elapsed = performance.now() - start;
@@ -18,7 +19,7 @@ const measure = <T>(
 	return Math.min(...samples);
 };
 
-console.log(JSON.stringify({ node: process.version, runs: 3 }));
+console.log(JSON.stringify({ node: process.version, runs: RUNS }));
 
 const shapes = (n: number) => [
 	`${"1".repeat(n)}x`,
@@ -29,14 +30,17 @@ const shapes = (n: number) => [
 	`${" ".repeat(n)}x`,
 	`${" ".repeat(Math.floor(n / 2))}1${" ".repeat(Math.ceil(n / 2) - 2)}x`,
 ];
-const limit = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 31;
-const short = shapes(Math.floor(limit / 8));
-for (const [index, input] of shapes(limit).entries()) {
-	const smallMs = measure(`parse short ${index}`, () =>
-		assert.throws(() => d(short[index]), RangeError),
+// The parser accepts 2 * MAX_EXPONENT + MAX_DIGITS + 32 characters, and each shape adds an `x` to its base length.
+const largeLength = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 31;
+// Under linear cost the large parse takes SIZE_RATIO times the small one, the figure to compare `ratio` with.
+const SIZE_RATIO = 8;
+const smallShapes = shapes(Math.floor(largeLength / SIZE_RATIO));
+for (const [index, large] of shapes(largeLength).entries()) {
+	const smallMs = measure(`parse small ${index}`, () =>
+		assert.throws(() => d(smallShapes[index]), RangeError),
 	);
-	const largeMs = measure(`parse long ${index}`, () =>
-		assert.throws(() => d(input), RangeError),
+	const largeMs = measure(`parse large ${index}`, () =>
+		assert.throws(() => d(large), RangeError),
 	);
 	console.log(
 		JSON.stringify({ name: `parse ${index}`, ratio: largeMs / smallMs }),
@@ -47,10 +51,10 @@ for (const [name, small, large] of [
 	["odd bigint", (1n << 131_072n) + 1n, (1n << 2_097_152n) + 1n],
 	["trailing zeros", 10n ** 262_144n, 10n ** 1_048_576n],
 ] as const) {
-	const smallMs = measure(`${name} short`, () =>
+	const smallMs = measure(`${name} small`, () =>
 		assert.throws(() => d(small), RangeError),
 	);
-	const largeMs = measure(`${name} long`, () =>
+	const largeMs = measure(`${name} large`, () =>
 		assert.throws(() => d(large), RangeError),
 	);
 	console.log(JSON.stringify({ name, ratio: largeMs / smallMs }));
@@ -100,11 +104,11 @@ const threshold = 10n ** 9999n;
 while (current < threshold) [previous, current] = [current, previous + current];
 const dividend = d(current);
 const divisor = d(previous);
-const half = d("7".repeat(5000));
+const operand = d("7".repeat(5000));
 const product = (BigInt("7".repeat(5000)) ** 2n).toString();
 const multiplyMs = measure(
 	"5000-digit multiply",
-	() => half.multiply(half),
+	() => operand.multiply(operand),
 	(result) => assert.equal(result.toPlainString(), product),
 );
 const divideMs = measure(

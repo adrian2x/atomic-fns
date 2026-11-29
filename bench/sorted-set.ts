@@ -60,17 +60,22 @@ const measure = (
 	return { insertMs, retainedBytes, verified: expected };
 };
 
+/** Fisher-Yates shuffle in place, with indices drawn from an xorshift32 stream. */
+function shuffleSeeded(values: Uint32Array, seed: number): void {
+	let state = seed;
+	for (let i = values.length - 1; i > 0; i--) {
+		state ^= state << 13;
+		state ^= state >>> 17;
+		state ^= state << 5;
+		const j = Math.floor(((state >>> 0) / 2 ** 32) * (i + 1));
+		[values[i], values[j]] = [values[j], values[i]];
+	}
+}
+
 for (const order of ["random", "ascending"]) {
 	const values = Uint32Array.from({ length: count }, (_, i) => i);
 	if (order === "random") {
-		let state = seed;
-		for (let i = count - 1; i > 0; i--) {
-			state ^= state << 13;
-			state ^= state >>> 17;
-			state ^= state << 5;
-			const j = Math.floor(((state >>> 0) / 2 ** 32) * (i + 1));
-			[values[i], values[j]] = [values[j], values[i]];
-		}
+		shuffleSeeded(values, seed);
 	}
 
 	for (const [collection, build] of Object.entries(builders)) {

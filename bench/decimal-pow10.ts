@@ -6,6 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Decimal as DecimalType } from "../src/decimal/decimal.ts";
 
+type Pow10Module = typeof import("../src/decimal/internal/pow10.ts");
+type Modules = {
+	Decimal: typeof DecimalType;
+	pow10: Pow10Module["pow10"];
+};
+
 // Run with node bench/decimal-pow10.ts; the baseline commit must exist in local Git history.
 const baseline = "84fa075410b6609c3efe657d7e43b1ae56fe14ba";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -18,9 +24,35 @@ const temporary = mkdtempSync(join(tmpdir(), "decimal-pow10-"));
 const samples = 5;
 const warmup = 2_000;
 const workloads = [
-	{ name: "mixed-default-precision", iterations: 50_000 },
-	{ name: "divide-precision-500", iterations: 5_000 },
-	{ name: "powers-0-through-1023", iterations: 51_200 },
+	{
+		name: "mixed-default-precision",
+		iterations: 50_000,
+		work:
+			({ Decimal }: Modules) =>
+			(i: number): string =>
+				new Decimal(`${i % 997}.125`)
+					.add("0.875")
+					.multiply("1.25")
+					.divide(3)
+					.sqrt()
+					.toString(),
+	},
+	{
+		name: "divide-precision-500",
+		iterations: 5_000,
+		work:
+			({ Decimal }: Modules) =>
+			(i: number): string =>
+				new Decimal((i % 97) + 1).divide(3, { precision: 500 }).toString(),
+	},
+	{
+		name: "powers-0-through-1023",
+		iterations: 51_200,
+		work:
+			({ pow10 }: Modules) =>
+			(i: number): string =>
+				pow10(i % 1024).toString(),
+	},
 ];
 type Measurement = {
 	sample: number;
@@ -50,28 +82,10 @@ try {
 				const { Decimal }: { Decimal: typeof DecimalType } = await import(
 					pathToFileURL(join(directory, "decimal.ts")).href
 				);
-				const {
-					pow10,
-					getPow10CachedDigits,
-				}: typeof import("../src/decimal/internal/pow10.ts") = await import(
+				const { pow10, getPow10CachedDigits }: Pow10Module = await import(
 					pathToFileURL(join(directory, "internal/pow10.ts")).href
 				);
-				const work = (i: number): string => {
-					if (workload.name === "mixed-default-precision") {
-						return new Decimal(`${i % 997}.125`)
-							.add("0.875")
-							.multiply("1.25")
-							.divide(3)
-							.sqrt()
-							.toString();
-					}
-					if (workload.name === "divide-precision-500") {
-						return new Decimal((i % 97) + 1)
-							.divide(3, { precision: 500 })
-							.toString();
-					}
-					return pow10(i % 1024).toString();
-				};
+				const work = workload.work({ Decimal, pow10 });
 				for (let i = 0; i < warmup; i++) work(i);
 				let checksum = 0;
 				const cpuStart = process.cpuUsage();
@@ -106,7 +120,7 @@ try {
 		}
 	}
 	const median = (values: number[]): number =>
-		values.toSorted((a, b) => a - b)[2];
+		values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 	const summary = workloads.map(({ name }) => {
 		const sides = ["old", "new"].map((variant) => {
 			const rows = measurements.filter(
@@ -135,7 +149,6 @@ try {
 				baseline,
 				samples,
 				warmup,
-				failures: 0,
 				summary,
 				measurements,
 			},

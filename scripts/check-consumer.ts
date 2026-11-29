@@ -94,10 +94,10 @@ try {
 		? Object.fromEntries(packOutput.map((pack) => [pack.name, pack]))
 		: packOutput;
 
-	const tarball = packed[pkg.name];
-	if (!tarball) throw new Error(`npm pack produced no tarball for ${pkg.name}`);
+	const pack = packed[pkg.name];
+	if (!pack) throw new Error(`npm pack produced no tarball for ${pkg.name}`);
 	const app = join(work, "app");
-	installApp(app, { [pkg.name]: `file:${join(tarballs, tarball.filename)}` });
+	installApp(app, { [pkg.name]: `file:${join(tarballs, pack.filename)}` });
 	const names = Object.keys(pkg.exports).map(specifier);
 	writeFileSync(
 		join(app, "probe.js"),
@@ -119,9 +119,9 @@ try {
 	const typesApp = join(work, "types");
 	if (typescript) installApp(typesApp, { typescript });
 	const bindings: string[] = [];
-	const lines = entries.map(([name, exports], entry) => {
+	const lines = entries.map(([name, exports], entryIndex) => {
 		const imported = exports.map((exported) => {
-			const binding = `entry${entry}_${bindings.length}`;
+			const binding = `entry${entryIndex}_${bindings.length}`;
 			bindings.push(binding);
 			return `${exported} as ${binding}`;
 		});

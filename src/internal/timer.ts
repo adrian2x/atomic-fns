@@ -1,5 +1,5 @@
 /**
- * Timer waits shared by `fns/function` and `fns/async`.
+ * Timer waits shared by `atomic-fns/function` and `atomic-fns/async`.
  */
 
 /** Inclusive max for `setTimeout` delays (signed 32-bit). */

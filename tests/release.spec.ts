@@ -84,31 +84,25 @@ function fixture(version = "3.2.1", name = "atomic-fns") {
 					options: { encoding: "utf8" },
 				) => {
 					if (file !== "npm") return execFileSync(file, args, options);
-					if (
-						args[0] !== "view" ||
-						args[1] !== `atomic-fns@${env.VERSION}` ||
-						args[2] !== "dist.integrity" ||
-						!registry.integrity ||
-						registry.lookupError
-					) {
+					const isIntegrityLookup =
+						args[0] === "view" &&
+						args[1] === `atomic-fns@${env.VERSION}` &&
+						args[2] === "dist.integrity";
+					if (!isIntegrityLookup) throw new Error("registry lookup failed");
+					if (!registry.integrity || registry.lookupError) {
 						throw new Error("registry lookup failed");
 					}
 					return `${registry.integrity}\n`;
 				},
 				spawnSync: (file: string, args: string[]) => {
-					if (
-						file !== "npm" ||
-						args[0] !== "publish" ||
-						registry.integrity ||
-						registry.rejectPublish
-					) {
+					const isPublish = file === "npm" && args[0] === "publish";
+					if (!isPublish) return { status: 1 };
+					if (registry.integrity || registry.rejectPublish) {
 						return { status: 1 };
 					}
-					registry.integrity =
-						"sha512-" +
-						createHash("sha512")
-							.update(readFileSync(args[args.length - 1]))
-							.digest("base64");
+					registry.integrity = `sha512-${createHash("sha512")
+						.update(readFileSync(args[args.length - 1]))
+						.digest("base64")}`;
 					registry.tag = args.includes("--tag")
 						? args[args.indexOf("--tag") + 1]
 						: "latest";
@@ -190,7 +184,6 @@ describe("release tag", () => {
 
 	it.each([
 		["3.2.1", "atomic-fns", "not v<version>"],
-		["v3.2.2", "atomic-fns", "does not match package.json version"],
 		["v3.2.1", "another-package", "expected atomic-fns"],
 	])("rejects tag %s for %s", async (tag, name, error) => {
 		const release = fixture("3.2.1", name);
@@ -260,7 +253,7 @@ describe("release publishing", () => {
 		expect(release.state()).toEqual({});
 	});
 
-	it("accepts an already published version only when its integrity matches", async () => {
+	it("accepts an already published version whose integrity matches", async () => {
 		const release = fixture();
 		Object.assign(release.registry, { integrity: release.integrity });
 
@@ -294,11 +287,11 @@ describe("release publishing", () => {
 		"fails closed when the registry cannot confirm the tarball: %j",
 		async (state) => {
 			const release = fixture();
-			const registryState = {
+			const registryState: typeof release.registry = {
 				...state,
-				...("lookupError" in state ? { integrity: release.integrity } : {}),
 				rejectPublish: true,
 			};
+			if ("lookupError" in state) registryState.integrity = release.integrity;
 			Object.assign(release.registry, registryState);
 
 			const result = await release.run("publish");

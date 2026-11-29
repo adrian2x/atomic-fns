@@ -1,5 +1,5 @@
 /**
- * Text helpers shared by the `fns/string` modules.
+ * Text helpers shared by the `atomic-fns/string` modules.
  */
 
 /** Lodash `toString`: `null` and `undefined` become `''`, anything else goes through `String`. */

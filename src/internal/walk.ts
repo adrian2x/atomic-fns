@@ -69,7 +69,6 @@ export class Ancestors {
 		this.#open.add(obj);
 	}
 
-	/** Step back out of `obj`. */
 	leave(obj: object): void {
 		exitDepth();
 		this.#open.delete(obj);
@@ -82,8 +81,8 @@ const KEYS_PER_WORK_UNIT = 16;
 /**
  * A budget for walks that expand shared containers again (`merge` copies a shared row once per
  * place it appears). A first expansion of a container is free; each later one costs one unit per
- * 16 keys, rounded up, with a minimum of one unit even for an empty container. The walk throws
- * `RangeError(message)` once it has spent more than `limit` units.
+ * {@link KEYS_PER_WORK_UNIT} keys, rounded up, with a minimum of one unit even for an empty
+ * container. The walk throws `RangeError(message)` once it has spent more than `limit` units.
  */
 export class RevisitBudget {
 	readonly #limit: number;
@@ -96,13 +95,13 @@ export class RevisitBudget {
 		this.#message = message;
 	}
 
-	/** Record that `obj`, holding `keys` own keys, is being expanded. */
-	note(obj: object, keys: number): void {
+	/** Record that `obj`, holding `keyCount` own keys, is being expanded. */
+	note(obj: object, keyCount: number): void {
 		if (!this.#seen.has(obj)) {
 			this.#seen.add(obj);
 			return;
 		}
-		this.#spent += Math.max(1, Math.ceil(keys / KEYS_PER_WORK_UNIT));
+		this.#spent += Math.max(1, Math.ceil(keyCount / KEYS_PER_WORK_UNIT));
 		if (this.#spent > this.#limit) throw new RangeError(this.#message);
 	}
 }

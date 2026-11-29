@@ -2,6 +2,8 @@
  * Sparse-array helpers for own enumerable indices, with hole-run events.
  */
 
+import { isEnumerable } from "./keys.ts";
+
 /** ECMAScript canonical array index name (0 .. 2^32-2). */
 export function isCanonicalArrayIndex(key: string): boolean {
 	return /^(0|[1-9]\d*)$/.test(key) && Number(key) <= 0xffff_fffe;
@@ -31,14 +33,12 @@ export type ArrayIndexWalkEvent =
 	| { readonly kind: "holeRun"; readonly start: number; readonly end: number };
 
 /** Holes a walk may visit one by one, beyond one per element seen, before it takes Object.keys. */
-export const HOLE_STREAK_BEFORE_KEYS = 256;
-
-const isOwnEnumerable = Object.prototype.propertyIsEnumerable;
+export const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
  * Walk the own enumerable indices of `arr` (the set `Object.keys` lists) without expanding huge
  * hole runs index-by-index. Inherited and non-enumerable indices are holes.
- * Dense indices are checked one by one. Once holes pass {@link HOLE_STREAK_BEFORE_KEYS} plus the
+ * Dense indices are checked one by one. Once holes pass {@link HOLE_BUDGET_BEFORE_KEYS} plus the
  * elements seen so far, take `Object.keys` once and continue over remaining canonical indices only,
  * so cost stays proportional to the elements however they are spaced.
  * Holes are reported as a single `holeRun` event (`end` exclusive).
@@ -53,22 +53,20 @@ export function walkArrayIndices(
 	let elements = 0;
 	let holes = 0;
 	while (i < len) {
-		if (isOwnEnumerable.call(arr, i)) {
+		if (isEnumerable(arr, i)) {
 			if (visit({ kind: "index", index: i }) === false) return;
 			i++;
 			elements++;
 			continue;
 		}
 		const holeStart = i;
-		while (
-			i < len &&
-			!isOwnEnumerable.call(arr, i) &&
-			holes < HOLE_STREAK_BEFORE_KEYS + elements
-		) {
+		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
+		while (i < len && !isEnumerable(arr, i) && holes < holeLimit) {
 			i++;
 			holes++;
 		}
-		if (holes >= HOLE_STREAK_BEFORE_KEYS + elements && i < len) {
+		const switchToKeys = holes >= holeLimit && i < len;
+		if (switchToKeys) {
 			const rest = arrayIndicesFrom(arr, i);
 			let cursor = holeStart;
 			for (const idx of rest) {
@@ -101,28 +99,31 @@ export function walkArray(
 	);
 }
 
-/** Absolute length below which per-index consumers never treat an array as huge-sparse. */
-export const HUGE_SPARSE_MIN_LENGTH = 2 ** 24;
+/** Absolute length at or below which per-index consumers never treat an array as huge-sparse. */
+export const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
+
+/** Slack added to twice the own index count in the huge-sparse test. */
+const HUGE_SPARSE_SLACK = 1024;
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_MIN_LENGTH} and also exceeds
- * `2 * ownIndexCount + 1024`, so a dense `0..length` walk would spend most of its time on holes.
- * Below {@link HUGE_SPARSE_MIN_LENGTH}, consumers walk with their existing hole semantics.
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds
+ * `2 * ownIndexCount` plus {@link HUGE_SPARSE_SLACK}, so a dense `0..length` walk would spend most
+ * of its time on holes.
  * Counts through {@link walkArrayIndices}; a dense array stops as soon as its own indices prove
  * it cannot qualify.
  */
 export function isHugeSparse(arr: readonly unknown[]): boolean {
 	const len = arr.length;
-	if (len <= HUGE_SPARSE_MIN_LENGTH) return false;
-	// own > (len - 1024) / 2  =>  len < 2 * own + 1024, so the final test is false: stop there.
-	const denseOwn = (len - 1024) / 2;
+	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
+	// own > (len - SLACK) / 2  =>  len < 2 * own + SLACK, so the final test is false: stop there.
+	const denseOwn = (len - HUGE_SPARSE_SLACK) / 2;
 	let own = 0;
 	walkArrayIndices(arr, (ev) => {
 		if (ev.kind !== "index") return;
 		own++;
 		if (own > denseOwn) return false;
 	});
-	return len > 2 * own + 1024;
+	return len > 2 * own + HUGE_SPARSE_SLACK;
 }
 
 /** Throw when `arr` is a huge sparse array that must not be expanded per-index. */

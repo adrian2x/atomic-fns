@@ -1,11 +1,5 @@
 import { sameValueZero } from "../internal/compare.ts";
-import {
-	isMap,
-	isSet,
-	mapSize,
-	setSize,
-	typedArrayLength,
-} from "../internal/kind.ts";
+import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import {
 	type Collection,
 	type CollectionKey,
@@ -92,8 +86,8 @@ export function entries<C extends Collection>(
  * ```
  */
 export function size(collection: Collection): number {
-	if (isMap(collection)) return mapSize(collection);
-	if (isSet(collection)) return setSize(collection);
+	if (isMap(collection)) return collection.size;
+	if (isSet(collection)) return collection.size;
 	if (typeof collection === "object" && collection !== null) {
 		const length = typedArrayLength(collection);
 		if (length !== undefined) return length;

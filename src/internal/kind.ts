@@ -5,15 +5,6 @@
 import { isError } from "../is/isError.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 
-function getterOf(
-	prototype: object,
-	key: PropertyKey,
-): (this: unknown) => unknown {
-	const get = Object.getOwnPropertyDescriptor(prototype, key)?.get;
-	if (get === undefined) throw new TypeError(`no getter for ${String(key)}`);
-	return get;
-}
-
 /** A native `Map`, from any realm. */
 export function isMap(x: unknown): x is Map<unknown, unknown> {
 	return Object.prototype.toString.call(x) === "[object Map]";
@@ -24,7 +15,7 @@ export function isSet(x: unknown): x is Set<unknown> {
 	return Object.prototype.toString.call(x) === "[object Set]";
 }
 
-/** An `arguments` object, from any realm. `kindOf` calls it `other`; `isEqual` reads it like an array. */
+/** An `arguments` object, from any realm. */
 export function isArguments(x: unknown): x is IArguments {
 	return Object.prototype.toString.call(x) === "[object Arguments]";
 }
@@ -76,7 +67,6 @@ export type Kind =
 	| "boxed"
 	| "other";
 
-/** The {@link Kind} of `value`. */
 export function kindOf(value: object): Kind {
 	if (Array.isArray(value)) return "array";
 	if (isPlainObject(value)) return "plain";
@@ -110,14 +100,6 @@ export function contentKindOf(value: object): ContentKind {
 	return isArguments(value) ? "arguments" : "other";
 }
 
-/** `%TypedArray%.prototype`, which holds the getters every typed array shares. */
-const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
-	Uint8Array.prototype,
-) as object;
-
-/** `%TypedArray%.prototype[Symbol.toStringTag]`: a typed array's type name, else `undefined`. */
-const TYPED_ARRAY_NAME = getterOf(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag);
-
 /** The bytes a view covers, without copying. Throws for a detached or out-of-bounds view. */
 export function viewBytes(view: ArrayBufferView): Uint8Array {
 	return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -134,6 +116,31 @@ export function bytesOf(
 	}
 }
 
+function getterOf(
+	prototype: object,
+	key: PropertyKey,
+): (this: unknown) => unknown {
+	const get = Object.getOwnPropertyDescriptor(prototype, key)?.get;
+	if (get === undefined) throw new TypeError(`no getter for ${String(key)}`);
+	return get;
+}
+
+/** `%TypedArray%.prototype`, which holds the getters every typed array shares. */
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
+	Uint8Array.prototype,
+) as object;
+
+/** `%TypedArray%.prototype[Symbol.toStringTag]`: a typed array's type name, else `undefined`. */
+const TYPED_ARRAY_NAME = getterOf(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag);
+
+/**
+ * A typed array's type name, such as `'Float64Array'`, from any realm, or `undefined` for anything
+ * else, a `DataView` included. It never throws.
+ */
+export function typedArrayName(x: object): string | undefined {
+	return Reflect.apply(TYPED_ARRAY_NAME, x, []) as string | undefined;
+}
+
 const FLOAT_ARRAY_NAMES: ReadonlySet<unknown> = new Set([
 	"Float16Array",
 	"Float32Array",
@@ -144,29 +151,13 @@ const FLOAT_ARRAY_NAMES: ReadonlySet<unknown> = new Set([
 export function isFloatView(
 	view: ArrayBufferView,
 ): view is Float16Array | Float32Array | Float64Array {
-	return FLOAT_ARRAY_NAMES.has(Reflect.apply(TYPED_ARRAY_NAME, view, []));
-}
-
-/**
- * A typed array's type name, such as `'Float64Array'`, from any realm, or `undefined` for anything
- * else, a `DataView` included. It never throws.
- */
-export function typedArrayName(x: object): string | undefined {
-	return Reflect.apply(TYPED_ARRAY_NAME, x, []) as string | undefined;
+	return FLOAT_ARRAY_NAMES.has(typedArrayName(view));
 }
 
 /** A typed array's element count (0 when detached), or `undefined` for other objects. */
 export function typedArrayLength(x: object): number | undefined {
 	if (typedArrayName(x) === undefined) return undefined;
 	return (x as Uint8Array).length;
-}
-
-export function mapSize(map: Map<unknown, unknown>): number {
-	return map.size;
-}
-
-export function setSize(set: Set<unknown>): number {
-	return set.size;
 }
 
 function classNameOf(prototype: object): string | undefined {

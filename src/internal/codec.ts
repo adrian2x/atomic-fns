@@ -24,7 +24,6 @@ function valuesOf(characters: string): Int8Array {
 	return values;
 }
 
-/** Base64 of `bytes` in `alphabet`. */
 export function encodeBase64(
 	bytes: Uint8Array,
 	alphabet: Base64Alphabet,

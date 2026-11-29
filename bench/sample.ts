@@ -67,6 +67,7 @@ const paths = {
 	current: (input: number[], n: number, random: () => number) =>
 		sampleSize(input, n, { random }),
 };
+const RUNS = 7;
 let checksum = 0;
 for (const length of [10, 100, 1000, 100_000]) {
 	const input = Array.from({ length }, (_, i) => i);
@@ -83,7 +84,7 @@ for (const length of [10, 100, 1000, 100_000]) {
 			const random = seeded();
 			for (let i = 0; i < iterations; i++) checksum += fn(input, n, random)[0];
 		}
-		for (let run = 0; run < 7; run++) {
+		for (let run = 0; run < RUNS; run++) {
 			const entries = Object.entries(paths);
 			if (run % 2) entries.reverse();
 			for (const [name, fn] of entries) {
@@ -102,7 +103,10 @@ for (const length of [10, 100, 1000, 100_000]) {
 		const stats = Object.fromEntries(
 			Object.entries(timings).map(([name, ms]) => {
 				ms.sort((a, b) => a - b);
-				return [name, { median: ms[3], min: ms[0], max: ms[6] }];
+				return [
+					name,
+					{ median: ms[Math.floor(ms.length / 2)], min: ms[0], max: ms.at(-1) },
+				];
 			}),
 		);
 		console.log(
@@ -118,4 +122,4 @@ for (const length of [10, 100, 1000, 100_000]) {
 	}
 }
 assert.ok(Number.isFinite(checksum) && checksum > 0);
-console.log(JSON.stringify({ checksum, errors: 0 }));
+console.log(JSON.stringify({ checksum }));

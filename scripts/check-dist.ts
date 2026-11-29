@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import { pkg, root, specifier } from "./packages.ts";
 
 let failed = 0;
-let checked = 0;
 const npmSubpaths = Object.keys(pkg.exports).sort();
 const jsrSubpaths = Object.keys(pkg.jsrExports).sort();
 if (!isDeepStrictEqual(npmSubpaths, jsrSubpaths)) {
@@ -15,7 +14,6 @@ if (!isDeepStrictEqual(npmSubpaths, jsrSubpaths)) {
 }
 for (const subpath of npmSubpaths) {
 	const name = specifier(subpath);
-	checked++;
 	try {
 		const built = Object.keys(await import(name)).sort();
 		const source = Object.keys(
@@ -33,9 +31,9 @@ for (const subpath of npmSubpaths) {
 }
 
 if (failed > 0) {
-	console.error(`${failed} of ${checked} entry points failed`);
+	console.error(`${failed} of ${npmSubpaths.length} entry points failed`);
 	process.exit(1);
 }
 console.log(
-	`all ${checked} entry points load from dist and match their source exports`,
+	`all ${npmSubpaths.length} entry points load from dist and match their source exports`,
 );

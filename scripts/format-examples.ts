@@ -24,7 +24,6 @@ type Block = {
 	end: number;
 	source: string;
 	prefix?: string;
-	temp?: string;
 	replacement?: string;
 };
 
@@ -33,6 +32,12 @@ type Document = {
 	path: string;
 	text: string;
 	blocks: Block[];
+};
+
+type Example = {
+	document: Document;
+	block: Block;
+	tempFile: string;
 };
 
 type BiomeDiagnostic = {
@@ -44,6 +49,8 @@ type BiomeDiagnostic = {
 		start?: { line?: number };
 	};
 };
+
+const LINE_COMMENT = "// ";
 
 const write = process.argv.includes("--write");
 
@@ -94,9 +101,9 @@ function formatString(raw: string): string {
 	let doubleCost = 0;
 	for (let index = 1; index < raw.length - 1; index++) {
 		const character = raw[index];
-		const next = character === "\\" ? raw[index + 1] : character;
-		if (next === "'") singleCost++;
-		if (next === '"') doubleCost++;
+		const unescaped = character === "\\" ? raw[index + 1] : character;
+		if (unescaped === "'") singleCost++;
+		if (unescaped === '"') doubleCost++;
 		if (character === "\\") index++;
 	}
 	const preferred = doubleCost <= singleCost ? '"' : "'";
@@ -119,51 +126,52 @@ function expressionEdits(
 	expression: string,
 	extension: "ts" | "js",
 ): TextEdit[] {
+	let parsed: ReturnType<typeof parseExpression>;
 	try {
-		const parsed = parseExpression(expression, {
+		parsed = parseExpression(expression, {
 			plugins: extension === "ts" ? ["typescript"] : ["jsx"],
 			tokens: true,
 		});
-		const comments = new Set(
-			(parsed.comments ?? []).map((comment) => comment.start),
-		);
-		const tokens = (parsed.tokens ?? []).filter(
-			(token) => !comments.has(token.start),
-		);
-		const end = tokens.at(-1)?.end ?? parsed.end ?? 0;
-		if (expression.slice(end).trim() !== "") return [];
-		const edits: TextEdit[] = [];
-		function visit(value: unknown): void {
-			if (Array.isArray(value)) {
-				for (const item of value) visit(item);
-				return;
-			}
-			if (typeof value !== "object" || value === null) return;
-			const node = value as Record<string, unknown>;
-			if (
-				node.type === "StringLiteral" &&
-				typeof node.start === "number" &&
-				typeof node.end === "number"
-			) {
-				const raw = expression.slice(node.start, node.end);
-				const text = formatString(raw);
-				if (text !== raw) {
-					edits.push({ start: node.start, end: node.end, text });
-				}
-				return;
-			}
-			for (const [key, child] of Object.entries(node)) {
-				if (!["loc", "extra", "tokens", "comments"].includes(key)) visit(child);
-			}
-		}
-		visit(parsed);
-		return edits;
 	} catch {
 		return [];
 	}
+	const comments = new Set(
+		(parsed.comments ?? []).map((comment) => comment.start),
+	);
+	const tokens = (parsed.tokens ?? []).filter(
+		(token) => !comments.has(token.start),
+	);
+	const end = tokens.at(-1)?.end ?? parsed.end ?? 0;
+	if (expression.slice(end).trim() !== "") return [];
+	const edits: TextEdit[] = [];
+	function visit(value: unknown): void {
+		if (Array.isArray(value)) {
+			for (const item of value) visit(item);
+			return;
+		}
+		if (typeof value !== "object" || value === null) return;
+		const node = value as Record<string, unknown>;
+		if (
+			node.type === "StringLiteral" &&
+			typeof node.start === "number" &&
+			typeof node.end === "number"
+		) {
+			const raw = expression.slice(node.start, node.end);
+			const text = formatString(raw);
+			if (text !== raw) {
+				edits.push({ start: node.start, end: node.end, text });
+			}
+			return;
+		}
+		for (const [key, child] of Object.entries(node)) {
+			if (!["loc", "extra", "tokens", "comments"].includes(key)) visit(child);
+		}
+	}
+	visit(parsed);
+	return edits;
 }
 
-function formatComments(code: string, extension: "ts" | "js"): string {
+function requoteCommentStrings(code: string, extension: "ts" | "js"): string {
 	const parsed = parse(code, {
 		sourceType: "module",
 		plugins: extension === "ts" ? ["typescript"] : ["jsx"],
@@ -177,21 +185,37 @@ function formatComments(code: string, extension: "ts" | "js"): string {
 			return [];
 		}
 		const raw = code.slice(comment.start, comment.end);
-		if (!raw.startsWith("// ") || (!raw.includes("'") && !raw.includes('"'))) {
+		if (
+			!raw.startsWith(LINE_COMMENT) ||
+			(!raw.includes("'") && !raw.includes('"'))
+		) {
 			return [];
 		}
-		const start = comment.start + 3;
-		return expressionEdits(raw.slice(3), extension).map((edit) => ({
-			start: start + edit.start,
-			end: start + edit.end,
-			text: edit.text,
-		}));
+		const start = comment.start + LINE_COMMENT.length;
+		return expressionEdits(raw.slice(LINE_COMMENT.length), extension).map(
+			(edit) => ({
+				start: start + edit.start,
+				end: start + edit.end,
+				text: edit.text,
+			}),
+		);
 	});
 	for (const edit of edits.toSorted((a, b) => b.start - a.start)) {
 		code = `${code.slice(0, edit.start)}${edit.text}${code.slice(edit.end)}`;
 	}
 	return code;
 }
+
+const FENCE = "```";
+
+const EXTENSION_OF_FENCE_TAG: Record<string, "ts" | "js"> = {
+	ts: "ts",
+	typescript: "ts",
+	js: "js",
+	javascript: "js",
+};
+
+const FENCE_TAGS = Object.keys(EXTENSION_OF_FENCE_TAG).join("|");
 
 function makeBlock(
 	document: Document,
@@ -204,9 +228,11 @@ function makeBlock(
 	const start = rows[open].next;
 	const end = rows[close].start;
 	const text = document.text.slice(start, end);
+	// `open` counts rows from 0, line numbers from 1, and the code starts on the row after the fence
+	const firstCodeLine = open + 2;
 	return {
 		file: document.file,
-		line: open + 2,
+		line: firstCodeLine,
 		extension,
 		start,
 		end,
@@ -215,11 +241,11 @@ function makeBlock(
 	};
 }
 
-function markdownBlocks(document: Document): Block[] {
+function markdownBlocks(document: Document): void {
 	const rows = lines(document.text);
 	for (let open = 0; open < rows.length; open++) {
 		const match = rows[open].text.match(
-			/^```(ts|typescript|js|javascript)[ \t]*$/,
+			new RegExp(`^${FENCE}(${FENCE_TAGS})[ \\t]*$`),
 		);
 		if (!match) continue;
 		for (let close = open + 1; close < rows.length; close++) {
@@ -230,19 +256,18 @@ function markdownBlocks(document: Document): Block[] {
 					rows,
 					open,
 					close,
-					match[1].startsWith("t") ? "ts" : "js",
+					EXTENSION_OF_FENCE_TAG[match[1]],
 				),
 			);
 			open = close;
 			break;
 		}
 	}
-	return document.blocks;
 }
 
 function docFence(line: Line): RegExpMatchArray | null {
 	return line.text.match(
-		/^([ \t]*\*) ?```(ts|typescript|js|javascript)[ \t]*$/,
+		new RegExp(`^([ \\t]*\\*) ?${FENCE}(${FENCE_TAGS})[ \\t]*$`),
 	);
 }
 
@@ -257,7 +282,7 @@ function docTag(line: Line, prefix: string): boolean {
 	);
 }
 
-function sourceBlocks(document: Document): Block[] {
+function sourceBlocks(document: Document): void {
 	const rows = lines(document.text);
 	let inDoc = false;
 	for (let open = 0; open < rows.length; open++) {
@@ -277,7 +302,7 @@ function sourceBlocks(document: Document): Block[] {
 						rows,
 						open,
 						close,
-						fence[2].startsWith("t") ? "ts" : "js",
+						EXTENSION_OF_FENCE_TAG[fence[2]],
 						prefix,
 					),
 				);
@@ -312,7 +337,6 @@ function sourceBlocks(document: Document): Block[] {
 		}
 		if (rows[open].text.includes("*/")) inDoc = false;
 	}
-	return document.blocks;
 }
 
 function readDocument(file: string): Document {
@@ -338,17 +362,29 @@ const sourceFiles = readdirSync(join(root, "src"), {
 const documents = ["README.md", "docs/design.md", ...sourceFiles].map(
 	readDocument,
 );
-const blocks = documents.flatMap((document) => document.blocks);
+// Biome only formats paths under `files.includes` in biome.json, so the temp dir stays in scripts/.
 const temp = mkdtempSync(join(root, "scripts", "format-examples-"));
+const examples: Example[] = documents
+	.flatMap((document) => document.blocks.map((block) => ({ document, block })))
+	.map(({ document, block }, index) => ({
+		document,
+		block,
+		tempFile: join(temp, `${index}.${block.extension}`),
+	}));
+const exampleByTempPath = new Map(
+	examples.map((example) => [resolve(example.tempFile), example]),
+);
 const invalid = new Set<Block>();
-let failed = false;
+
+function exampleOf(diagnostic: BiomeDiagnostic): Example | undefined {
+	return exampleByTempPath.get(resolve(root, diagnostic.location?.path ?? ""));
+}
 
 try {
-	for (const [index, block] of blocks.entries()) {
-		block.temp = join(temp, `${index}.${block.extension}`);
-		writeFileSync(block.temp, block.source);
+	for (const { block, tempFile } of examples) {
+		writeFileSync(tempFile, block.source);
 	}
-	if (blocks.length > 0) {
+	if (examples.length > 0) {
 		const result = spawnSync(
 			join(root, "node_modules", ".bin", "biome"),
 			[
@@ -371,15 +407,10 @@ try {
 			if (diagnostic.severity !== "error" || diagnostic.category !== "parse") {
 				continue;
 			}
-			const path = diagnostic.location?.path;
-			const block = blocks.find(
-				(candidate) =>
-					candidate.temp !== undefined &&
-					resolve(root, path ?? "") === resolve(candidate.temp),
-			);
-			if (!block) continue;
+			const example = exampleOf(diagnostic);
+			if (!example) continue;
+			const { block } = example;
 			invalid.add(block);
-			failed = true;
 			const line =
 				block.line + Math.max(1, diagnostic.location?.start?.line ?? 1) - 1;
 			const message = `${block.file}:${line}: ${diagnostic.message}`;
@@ -388,19 +419,16 @@ try {
 				reported.add(message);
 			}
 		}
-		const unexpected = diagnostics.filter(
-			(diagnostic) =>
+		const unexpected = diagnostics.filter((diagnostic) => {
+			const example = exampleOf(diagnostic);
+			return (
 				diagnostic.severity === "error" &&
 				diagnostic.category !== "parse" &&
-				!blocks.some(
-					(block) =>
-						invalid.has(block) &&
-						block.temp !== undefined &&
-						resolve(root, diagnostic.location?.path ?? "") ===
-							resolve(block.temp),
-				),
-		);
-		if (unexpected.length > 0 || (result.status !== 0 && invalid.size === 0)) {
+				!(example && invalid.has(example.block))
+			);
+		});
+		const unexplainedFailure = result.status !== 0 && invalid.size === 0;
+		if (unexpected.length > 0 || unexplainedFailure) {
 			throw new Error(
 				[
 					...unexpected.map((diagnostic) => diagnostic.message),
@@ -412,21 +440,13 @@ try {
 		}
 	}
 
-	for (const block of blocks) {
-		if (invalid.has(block) || block.temp === undefined) continue;
+	for (const { document, block, tempFile } of examples) {
+		if (invalid.has(block)) continue;
 		const formatted = addPrefix(
-			formatComments(readFileSync(block.temp, "utf8"), block.extension),
+			requoteCommentStrings(readFileSync(tempFile, "utf8"), block.extension),
 			block.prefix,
 		);
-		const document = documents.find(
-			(candidate) => candidate.file === block.file,
-		);
-		if (
-			!document ||
-			formatted === document.text.slice(block.start, block.end)
-		) {
-			continue;
-		}
+		if (formatted === document.text.slice(block.start, block.end)) continue;
 		block.replacement = formatted;
 	}
 
@@ -447,8 +467,8 @@ try {
 }
 
 if (
-	failed ||
-	(!write && blocks.some((block) => block.replacement !== undefined))
+	invalid.size > 0 ||
+	(!write && examples.some(({ block }) => block.replacement !== undefined))
 ) {
 	process.exitCode = 1;
 }

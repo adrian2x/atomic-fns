@@ -1,13 +1,13 @@
 import {
 	arrayIndicesFrom,
 	type ArrayWalkEvent,
-	HOLE_STREAK_BEFORE_KEYS,
-	HUGE_SPARSE_MIN_LENGTH,
+	HOLE_BUDGET_BEFORE_KEYS,
+	HUGE_SPARSE_ABOVE_LENGTH,
 } from "../../internal/sparse.ts";
 
 /**
  * Walk `arr` without expanding huge hole runs index-by-index.
- * Dense indices use `i in arr`. Once holes pass {@link HOLE_STREAK_BEFORE_KEYS} plus the elements
+ * Dense indices use `i in arr`. Once holes pass {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements
  * seen so far, take `Object.keys` once and continue over remaining canonical indices only, so
  * cost stays proportional to the elements however they are spaced.
  * Holes are reported as a single `holeRun` event (`end` exclusive).
@@ -29,15 +29,13 @@ export function walkArray(
 			continue;
 		}
 		const holeStart = i;
-		while (
-			i < len &&
-			!(i in arr) &&
-			holes < HOLE_STREAK_BEFORE_KEYS + elements
-		) {
+		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
+		while (i < len && !(i in arr) && holes < holeLimit) {
 			i++;
 			holes++;
 		}
-		if (holes >= HOLE_STREAK_BEFORE_KEYS + elements && i < len) {
+		const switchToKeys = holes >= holeLimit && i < len;
+		if (switchToKeys) {
 			const rest = arrayIndicesFrom(arr, i);
 			const holeEnd = rest.length > 0 ? rest[0] : len;
 			if (visit({ kind: "holeRun", start: holeStart, end: holeEnd }) === false)
@@ -68,14 +66,14 @@ export function walkArray(
 }
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_MIN_LENGTH} and also exceeds
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds
  * `2 * visitedIndexCount + 1024`, so a dense `0..length` walk would spend most of its time on holes.
- * Below {@link HUGE_SPARSE_MIN_LENGTH}, consumers walk with their existing hole semantics.
+ * At or below {@link HUGE_SPARSE_ABOVE_LENGTH}, consumers walk with their existing hole semantics.
  * Counts the values visited by {@link walkArray}; dense arrays exit early once they cannot qualify.
  */
 export function isHugeSparse(arr: unknown[]): boolean {
 	const len = arr.length;
-	if (len <= HUGE_SPARSE_MIN_LENGTH) return false;
+	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	let own = 0;
 	walkArray(arr, (event) => {
 		if (event.kind !== "value") return;
