@@ -62,14 +62,15 @@ export function curry(fn: AnyFunction, arity?: number): unknown {
 }
 
 /**
- * Holes in a nested array count as `undefined`, so they are refused too.
+ * Refuses anything but functions; holes in a nested array count as `undefined`, so they are
+ * refused too.
  */
 function pipelineOf(
 	fns: readonly (AnyFunction | readonly AnyFunction[])[],
 ): AnyFunction[] {
 	const pipeline: AnyFunction[] = [];
 	for (const entry of fns) {
-		if (Array.isArray(entry)) pipeline.push(...entry);
+		if (Array.isArray(entry)) pipeline.push(...Array.from(entry));
 		// `Array.isArray` does not narrow a readonly array out of the union
 		else pipeline.push(entry as AnyFunction);
 	}

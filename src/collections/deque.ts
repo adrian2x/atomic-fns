@@ -1,5 +1,5 @@
 import { sameValueZero } from "../internal/compare.ts";
-import { assertNotHugeSparse } from "../internal/sparse.ts";
+import { assertNotHugeSparse } from "./internal/arrayKeys.ts";
 import { MAX_ECHO } from "../internal/truncate.ts";
 import { iteratesAsArray, requireIterable } from "./internal/iterable.ts";
 

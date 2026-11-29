@@ -42,7 +42,7 @@ export function writeKey(
 	}
 }
 
-export function growsArray(
+function growsArray(
 	target: unknown[],
 	key: PropertyKey,
 	value: unknown,
@@ -53,6 +53,20 @@ export function growsArray(
 		typeof key === "string" &&
 		isCanonicalArrayIndex(key) &&
 		Number(key) > target.length
+	);
+}
+
+/** Throws when an index or `length` write would grow the array `target` past its end. */
+export function assertArrayInRange(
+	target: object,
+	key: PropertyKey,
+	value: unknown,
+): void {
+	if (!Array.isArray(target) || !growsArray(target, key, value)) return;
+	throw new RangeError(
+		key === "length"
+			? "array length can only shrink, to a primitive number"
+			: `array index ${String(key)} is past the end`,
 	);
 }
 

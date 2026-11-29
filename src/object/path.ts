@@ -1,8 +1,8 @@
 import { isCanonicalArrayIndex } from "../internal/sparse.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 import {
+	assertArrayInRange,
 	DANGEROUS_KEYS,
-	growsArray,
 	type Path,
 	parsePath,
 	writeKey,
@@ -117,13 +117,7 @@ function write(
 			return;
 		}
 	} else if (isUnsafeWrite(target, key)) throw refuse(key);
-	if (Array.isArray(target) && growsArray(target, key, value)) {
-		throw new RangeError(
-			key === "length"
-				? "array length can only shrink, to a primitive number"
-				: `array index ${String(key)} is past the end`,
-		);
-	}
+	assertArrayInRange(target, key, value);
 	(target as Record<PropertyKey, unknown>)[key] = value;
 }
 

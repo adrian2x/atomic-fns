@@ -243,6 +243,12 @@ describe("arithmetic", () => {
 });
 
 describe("comparison", () => {
+	it("compare refuses a receiver that is not a Decimal", () => {
+		expect(() => Decimal.prototype.compare.call("5" as never, 3)).toThrow(
+			TypeError,
+		);
+	});
+
 	it("orders by value, whatever the written form", () => {
 		expect(d("1.10").compare("1.1")).toBe(0);
 		expect(d("-2").compare(1)).toBe(-1);

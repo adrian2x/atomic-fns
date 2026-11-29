@@ -3,6 +3,7 @@ import {
 	type ArrayWalkEvent,
 	HOLE_BUDGET_BEFORE_KEYS,
 	HUGE_SPARSE_ABOVE_LENGTH,
+	HUGE_SPARSE_SLACK,
 } from "../../internal/sparse.ts";
 
 /**
@@ -67,7 +68,7 @@ export function walkArray(
 
 /**
  * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds
- * `2 * visitedIndexCount + 1024`, so a dense `0..length` walk would spend most of its time on holes.
+ * `2 * visitedIndexCount` plus {@link HUGE_SPARSE_SLACK}, so a dense `0..length` walk would spend most of its time on holes.
  * At or below {@link HUGE_SPARSE_ABOVE_LENGTH}, consumers walk with their existing hole semantics.
  * Counts the values visited by {@link walkArray}; dense arrays exit early once they cannot qualify.
  */
@@ -78,9 +79,9 @@ export function isHugeSparse(arr: unknown[]): boolean {
 	walkArray(arr, (event) => {
 		if (event.kind !== "value") return;
 		own++;
-		if (len <= 2 * own + 1024) return false;
+		if (len <= 2 * own + HUGE_SPARSE_SLACK) return false;
 	});
-	return len > 2 * own + 1024;
+	return len > 2 * own + HUGE_SPARSE_SLACK;
 }
 
 /** Throw when `arr` is a huge sparse array that must not be expanded per-index. */

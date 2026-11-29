@@ -7,20 +7,10 @@ import {
 	guardDepth,
 	RevisitBudget,
 } from "../internal/walk.ts";
-import { growsArray, writeKey } from "./parsePath.ts";
+import { assertArrayInRange, writeKey } from "./parsePath.ts";
 
 const MERGE_BUDGET = 500_000;
 const BUDGET_ERROR = `input repeats shared objects past ${String(MERGE_BUDGET)} units of work`;
-
-/** An index or `length` write that would grow an array past its end. */
-function assertInRange(t: object, key: PropertyKey, value: unknown): void {
-	if (!Array.isArray(t) || !growsArray(t, key, value)) return;
-	throw new RangeError(
-		key === "length"
-			? "array length can only shrink, to a primitive number"
-			: `array index ${String(key)} is past the end`,
-	);
-}
 
 function assertTarget(target: unknown, name: string): asserts target is object {
 	if (target === null || typeof target !== "object") {
@@ -38,6 +28,7 @@ interface WalkState {
 	readonly budget: RevisitBudget;
 }
 
+/** Marks the pair as walked; true if it was marked already. */
 function markWalked(t: object, s: object, state: WalkState): boolean {
 	let targets = state.pairs.get(s);
 	if (targets?.has(t)) return true;
@@ -106,7 +97,7 @@ function mergeKey(
 	state: WalkState,
 ): void {
 	const sv = (s as Record<PropertyKey, unknown>)[key];
-	assertInRange(t, key, sv);
+	assertArrayInRange(t, key, sv);
 	const tv = Object.hasOwn(t, key)
 		? (t as Record<PropertyKey, unknown>)[key]
 		: undefined;
@@ -261,7 +252,7 @@ export function defaults<T extends object>(
 			const current = (target as Record<PropertyKey, unknown>)[key];
 			if (!needsDefault(target, key, current)) continue;
 			const value = record[key];
-			assertInRange(target, key, value);
+			assertArrayInRange(target, key, value);
 			writeDefault(target, key, value);
 		}
 	}
@@ -287,7 +278,7 @@ function fillKey(
 	if (needsDefault(t, key, tv)) {
 		const sv = (s as Record<PropertyKey, unknown>)[key];
 		if (sv === undefined) return;
-		assertInRange(t, key, sv);
+		assertArrayInRange(t, key, sv);
 		writeDefault(t, key, copyOf(sv, state));
 		return;
 	}

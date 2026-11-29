@@ -637,7 +637,10 @@ export class Decimal {
 	 * ```
 	 */
 	compare(other: DecimalInput): -1 | 0 | 1 {
-		return compareIE(Decimal.#operand(this), Decimal.#operand(other));
+		return compareIE(
+			{ i: this.#i, e: this.#e, digits: this.#digits },
+			Decimal.#operand(other),
+		);
 	}
 
 	/**

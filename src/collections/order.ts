@@ -57,9 +57,8 @@ export function compareKeys(
 	if (aNil && bNil) return 0;
 	if (aNil) return 1;
 	if (bNil) return -1;
-	// Throws for NaN and for types the default order cannot compare.
-	keyKind(a);
-	keyKind(b);
+	assertSortKey(a);
+	assertSortKey(b);
 	if (typeof a === "string" && typeof b === "string")
 		return ascendingOrder(a, b) * direction;
 	if (isNumeric(a) && isNumeric(b)) return ascendingOrder(a, b) * direction;

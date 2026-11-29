@@ -6,6 +6,7 @@ const URL_SYMBOLS = [...URL_ALPHABET];
 
 /** Longest id {@link nanoid} makes, so a size from input cannot allocate without bound. */
 const MAX_SIZE = 1024;
+/** Random bytes drawn per symbol needed, with margin for the bytes the mask rejects. */
 const BATCH_OVERDRAW = 1.6;
 
 /** Most code points an alphabet may hold, since each draw indexes it with one random byte. */

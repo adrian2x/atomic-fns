@@ -88,6 +88,8 @@ describe.each([
 		expect(out[0].options).not.toBe(out[1].options);
 		expect(out[0].tags).not.toBe(tags);
 		expect(out[0].tags).not.toBe(out[1].tags);
+		expect(out[0].config).not.toBe(config);
+		expect(out[0].config).not.toBe(out[1].config);
 	});
 });
 
@@ -217,7 +219,9 @@ describe("merge", () => {
 
 	it("refuses writes that grow an array past its end", () => {
 		expect(() => merge([], { 4294967294: 1 })).toThrow(RangeError);
-		expect(() => merge([], { length: 10 })).toThrow(RangeError);
+		expect(() => merge([], { length: 10 })).toThrow(
+			new RangeError("array length can only shrink, to a primitive number"),
+		);
 		expect(merge([], { 0: "a" })).toEqual(["a"]);
 		const holey = sparse(3, { 0: 1, 2: 3 });
 		const out = merge({}, { a: holey }) as { a: unknown[] };

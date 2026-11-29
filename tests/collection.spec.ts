@@ -591,6 +591,9 @@ describe("sortBy and orderBy", () => {
 		);
 		expect(() => maxBy([{}], (v) => v as never)).toThrow(TypeError);
 		expect(() => sortBy([true, false], (v) => v as never)).toThrow(TypeError);
+		expect(() => minBy([1, "a"], (v) => v)).toThrow(
+			"cannot order a string key against a number key",
+		);
 	});
 });
 

@@ -24,6 +24,7 @@ export function uuid(): string {
 	return format(bytes);
 }
 
+/** The counter starts from 11 random bits, leaving the 12-bit field headroom to count up (RFC 9562 section 6.2). */
 const SEQUENCE_SEED_MASK = 0x7ff;
 const MAX_SEQUENCE = 0xfff;
 

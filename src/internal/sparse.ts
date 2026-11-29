@@ -103,7 +103,7 @@ export function walkArray(
 export const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 
 /** Slack added to twice the own index count in the huge-sparse test. */
-const HUGE_SPARSE_SLACK = 1024;
+export const HUGE_SPARSE_SLACK = 1024;
 
 /**
  * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds

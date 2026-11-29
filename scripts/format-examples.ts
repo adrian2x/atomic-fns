@@ -216,6 +216,8 @@ const EXTENSION_OF_FENCE_TAG: Record<string, "ts" | "js"> = {
 };
 
 const FENCE_TAGS = Object.keys(EXTENSION_OF_FENCE_TAG).join("|");
+const MARKDOWN_FENCE = new RegExp(`^${FENCE}(${FENCE_TAGS})[ \\t]*$`);
+const DOC_FENCE = new RegExp(`^([ \\t]*\\*) ?${FENCE}(${FENCE_TAGS})[ \\t]*$`);
 
 function makeBlock(
 	document: Document,
@@ -244,9 +246,7 @@ function makeBlock(
 function markdownBlocks(document: Document): void {
 	const rows = lines(document.text);
 	for (let open = 0; open < rows.length; open++) {
-		const match = rows[open].text.match(
-			new RegExp(`^${FENCE}(${FENCE_TAGS})[ \\t]*$`),
-		);
+		const match = rows[open].text.match(MARKDOWN_FENCE);
 		if (!match) continue;
 		for (let close = open + 1; close < rows.length; close++) {
 			if (!/^```[ \t]*$/.test(rows[close].text)) continue;
@@ -266,9 +266,7 @@ function markdownBlocks(document: Document): void {
 }
 
 function docFence(line: Line): RegExpMatchArray | null {
-	return line.text.match(
-		new RegExp(`^([ \\t]*\\*) ?${FENCE}(${FENCE_TAGS})[ \\t]*$`),
-	);
+	return line.text.match(DOC_FENCE);
 }
 
 function docFenceClose(line: Line, prefix: string): boolean {
