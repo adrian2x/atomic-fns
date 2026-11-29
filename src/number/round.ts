@@ -1,41 +1,42 @@
-type Mode = 'halfCeil' | 'floor' | 'ceil'
+type Mode = "halfCeil" | "floor" | "ceil";
 
 function assertNumber(n: unknown, name: string): asserts n is number {
-  if (typeof n !== 'number') throw new TypeError(`${name} must be a number`)
+	if (typeof n !== "number") throw new TypeError(`${name} must be a number`);
 }
 
 /** The shortest round-trip decimal of `|n|` as integer digits and a base-10 exponent. */
 function decimalParts(n: number): { digits: string; exponent: number } {
-  const [coefficient, exp = '0'] = String(Math.abs(n)).split('e')
-  const [whole, fraction = ''] = coefficient.split('.')
-  const digits = (whole + fraction).replace(/^0+(?=\d)/, '')
-  return { digits, exponent: Number(exp) - fraction.length }
+	const [coefficient, exp = "0"] = String(Math.abs(n)).split("e");
+	const [whole, fraction = ""] = coefficient.split(".");
+	const digits = (whole + fraction).replace(/^0+(?=\d)/, "");
+	return { digits, exponent: Number(exp) - fraction.length };
 }
 
 function roundTo(n: number, digits: number, mode: Mode): number {
-  assertNumber(n, 'n')
-  assertNumber(digits, 'digits')
-  if (!Number.isSafeInteger(digits)) throw new RangeError('digits must be an integer')
-  if (!Number.isFinite(n) || n === 0) return n === 0 ? 0 : n
-  const parts = decimalParts(n)
-  const drop = -digits - parts.exponent
-  if (drop <= 0) return n
-  const negative = n < 0
-  const { length } = parts.digits
-  // Past the leading digit the dropped part is below half a unit, and it is never zero.
-  const head = length > drop ? parts.digits.slice(0, length - drop) : '0'
-  const tail = length >= drop ? parts.digits.slice(length - drop) : ''
-  const exact = drop <= length && /^0*$/.test(tail)
-  let up: boolean
-  if (mode === 'floor') up = negative && !exact
-  else if (mode === 'ceil') up = !negative && !exact
-  else {
-    const half = '5'.padEnd(tail.length, '0')
-    up = tail > half || (tail === half && !negative)
-  }
-  const magnitude = BigInt(head) + (up ? 1n : 0n)
-  const result = Number(`${negative ? '-' : ''}${magnitude}e${-digits}`)
-  return result === 0 ? 0 : result
+	assertNumber(n, "n");
+	assertNumber(digits, "digits");
+	if (!Number.isSafeInteger(digits))
+		throw new RangeError("digits must be an integer");
+	if (!Number.isFinite(n) || n === 0) return n === 0 ? 0 : n;
+	const parts = decimalParts(n);
+	const drop = -digits - parts.exponent;
+	if (drop <= 0) return n;
+	const negative = n < 0;
+	const { length } = parts.digits;
+	// Past the leading digit the dropped part is below half a unit, and it is never zero.
+	const head = length > drop ? parts.digits.slice(0, length - drop) : "0";
+	const tail = length >= drop ? parts.digits.slice(length - drop) : "";
+	const exact = drop <= length && /^0*$/.test(tail);
+	let up: boolean;
+	if (mode === "floor") up = negative && !exact;
+	else if (mode === "ceil") up = !negative && !exact;
+	else {
+		const half = "5".padEnd(tail.length, "0");
+		up = tail > half || (tail === half && !negative);
+	}
+	const magnitude = BigInt(head) + (up ? 1n : 0n);
+	const result = Number(`${negative ? "-" : ""}${magnitude}e${-digits}`);
+	return result === 0 ? 0 : result;
 }
 
 /**
@@ -59,7 +60,7 @@ function roundTo(n: number, digits: number, mode: Mode): number {
  * ```
  */
 export function round(n: number, digits = 0): number {
-  return roundTo(n, digits, 'halfCeil')
+	return roundTo(n, digits, "halfCeil");
 }
 
 /**
@@ -78,7 +79,7 @@ export function round(n: number, digits = 0): number {
  * ```
  */
 export function floor(n: number, digits = 0): number {
-  return roundTo(n, digits, 'floor')
+	return roundTo(n, digits, "floor");
 }
 
 /**
@@ -96,7 +97,7 @@ export function floor(n: number, digits = 0): number {
  * ```
  */
 export function ceil(n: number, digits = 0): number {
-  return roundTo(n, digits, 'ceil')
+	return roundTo(n, digits, "ceil");
 }
 
 /**
@@ -114,11 +115,12 @@ export function ceil(n: number, digits = 0): number {
  * ```
  */
 export function clamp(n: number, min: number, max: number): number {
-  assertNumber(n, 'n')
-  assertNumber(min, 'min')
-  assertNumber(max, 'max')
-  if (!(min <= max)) throw new RangeError('min and max must not be NaN, and min must be <= max')
-  return Math.min(Math.max(n, min), max)
+	assertNumber(n, "n");
+	assertNumber(min, "min");
+	assertNumber(max, "max");
+	if (!(min <= max))
+		throw new RangeError("min and max must not be NaN, and min must be <= max");
+	return Math.min(Math.max(n, min), max);
 }
 
 /**
@@ -137,15 +139,15 @@ export function clamp(n: number, min: number, max: number): number {
  * inRange(-3, -2, -6) // true
  * ```
  */
-export function inRange(n: number, start: number, end: number): boolean
+export function inRange(n: number, start: number, end: number): boolean;
 /** {@link inRange} from `0` to `end`. */
-export function inRange(n: number, end: number): boolean
+export function inRange(n: number, end: number): boolean;
 export function inRange(n: number, first: number, last?: number): boolean {
-  assertNumber(n, 'n')
-  const [start, end] = last === undefined ? [0, first] : [first, last]
-  assertNumber(start, 'start')
-  assertNumber(end, 'end')
-  if (Number.isNaN(start) || Number.isNaN(end))
-    throw new RangeError('start and end must not be NaN')
-  return n >= Math.min(start, end) && n < Math.max(start, end)
+	assertNumber(n, "n");
+	const [start, end] = last === undefined ? [0, first] : [first, last];
+	assertNumber(start, "start");
+	assertNumber(end, "end");
+	if (Number.isNaN(start) || Number.isNaN(end))
+		throw new RangeError("start and end must not be NaN");
+	return n >= Math.min(start, end) && n < Math.max(start, end);
 }

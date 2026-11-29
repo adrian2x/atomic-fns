@@ -2,10 +2,10 @@
  * Array building blocks: `chunk`, `zip`, `range`, `remove`, `dropWhile`, `takeWhile`.
  */
 
-import { assertNotHugeSparse, walkArray } from '../internal/sparse.ts'
+import { assertNotHugeSparse, walkArray } from "../internal/sparse.ts";
 
 /** The longest array the platform can build. */
-const MAX_LENGTH = 2 ** 32 - 1
+const MAX_LENGTH = 2 ** 32 - 1;
 
 /**
  * `array` split into consecutive pieces of `size` elements; the last piece holds the rest.
@@ -19,13 +19,16 @@ const MAX_LENGTH = 2 ** 32 - 1
  * ```
  */
 export function chunk<T>(array: readonly T[], size: number): T[][] {
-  if (!Number.isInteger(size) || size < 1) {
-    throw new RangeError(`chunk size must be a positive integer, got ${String(size)}`)
-  }
-  assertNotHugeSparse(array as unknown[])
-  const out: T[][] = []
-  for (let i = 0; i < array.length; i += size) out.push(array.slice(i, i + size))
-  return out
+	if (!Number.isInteger(size) || size < 1) {
+		throw new RangeError(
+			`chunk size must be a positive integer, got ${String(size)}`,
+		);
+	}
+	assertNotHugeSparse(array as unknown[]);
+	const out: T[][] = [];
+	for (let i = 0; i < array.length; i += size)
+		out.push(array.slice(i, i + size));
+	return out;
 }
 
 /**
@@ -42,16 +45,16 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
  * ```
  */
 export function zip<A extends readonly (readonly unknown[])[]>(
-  ...arrays: A
+	...arrays: A
 ): { [K in keyof A]: A[K][number] | undefined }[] {
-  let length = 0
-  for (const arr of arrays) {
-    assertNotHugeSparse(arr as unknown[])
-    length = Math.max(length, arr.length)
-  }
-  return Array.from({ length }, (_, i) => arrays.map((arr) => arr[i])) as {
-    [K in keyof A]: A[K][number] | undefined
-  }[]
+	let length = 0;
+	for (const arr of arrays) {
+		assertNotHugeSparse(arr as unknown[]);
+		length = Math.max(length, arr.length);
+	}
+	return Array.from({ length }, (_, i) => arrays.map((arr) => arr[i])) as {
+		[K in keyof A]: A[K][number] | undefined;
+	}[];
 }
 
 /**
@@ -75,25 +78,29 @@ export function zip<A extends readonly (readonly unknown[])[]>(
  * range(3, 0, -1) // [3, 2, 1]
  * ```
  */
-export function range(stop: number): number[]
+export function range(stop: number): number[];
 /** {@link range} from `start`, with an optional `step`. */
-export function range(start: number, stop: number, step?: number): number[]
+export function range(start: number, stop: number, step?: number): number[];
 export function range(first: number, last?: number, by?: number): number[] {
-  const [start, stop, step] = last === undefined ? [0, first, 1] : [first, last, by ?? 1]
-  for (const n of [start, stop, step]) {
-    if (typeof n !== 'number') throw new TypeError(`range bounds must be numbers, got ${typeof n}`)
-    if (!Number.isFinite(n)) throw new RangeError('range bounds and step must be finite')
-  }
-  if (step === 0) throw new RangeError('range step must not be zero')
-  const count = Math.max(0, Math.ceil((stop - start) / step))
-  if (count > MAX_LENGTH) throw new RangeError(`range of ${String(count)} numbers is too long`)
-  const out: number[] = []
-  for (let i = 0; i < count; i++) {
-    const value = start + i * step
-    if (step > 0 ? !(value < stop) : !(value > stop)) break
-    out.push(value)
-  }
-  return out
+	const [start, stop, step] =
+		last === undefined ? [0, first, 1] : [first, last, by ?? 1];
+	for (const n of [start, stop, step]) {
+		if (typeof n !== "number")
+			throw new TypeError(`range bounds must be numbers, got ${typeof n}`);
+		if (!Number.isFinite(n))
+			throw new RangeError("range bounds and step must be finite");
+	}
+	if (step === 0) throw new RangeError("range step must not be zero");
+	const count = Math.max(0, Math.ceil((stop - start) / step));
+	if (count > MAX_LENGTH)
+		throw new RangeError(`range of ${String(count)} numbers is too long`);
+	const out: number[] = [];
+	for (let i = 0; i < count; i++) {
+		const value = start + i * step;
+		if (step > 0 ? !(value < stop) : !(value > stop)) break;
+		out.push(value);
+	}
+	return out;
 }
 
 /**
@@ -112,59 +119,59 @@ export function range(first: number, last?: number, by?: number): number[] {
  * ```
  */
 export function remove<T, S extends T>(
-  array: T[],
-  predicate: (value: T, index: number, array: T[]) => value is S
-): S[]
+	array: T[],
+	predicate: (value: T, index: number, array: T[]) => value is S,
+): S[];
 /** {@link remove} with a predicate that is not a type guard. */
 export function remove<T>(
-  array: T[],
-  predicate: (value: T, index: number, array: T[]) => unknown
-): T[]
+	array: T[],
+	predicate: (value: T, index: number, array: T[]) => unknown,
+): T[];
 export function remove<T>(
-  array: T[],
-  predicate: (value: T, index: number, array: T[]) => unknown
+	array: T[],
+	predicate: (value: T, index: number, array: T[]) => unknown,
 ): T[] {
-  const removed: T[] = []
-  const kept: [index: number, value: T][] = []
-  walkArray(array, (event) => {
-    if (event.kind !== 'value') return
-    const value = event.value as T
-    if (predicate(value, event.index, array)) removed.push(value)
-    else kept.push([event.index - removed.length, value])
-  })
-  if (removed.length === 0) return []
-  const length = array.length - removed.length
-  array.length = 0
-  for (const [index, value] of kept) array[index] = value
-  array.length = length
-  return removed
+	const removed: T[] = [];
+	const kept: [index: number, value: T][] = [];
+	walkArray(array, (event) => {
+		if (event.kind !== "value") return;
+		const value = event.value as T;
+		if (predicate(value, event.index, array)) removed.push(value);
+		else kept.push([event.index - removed.length, value]);
+	});
+	if (removed.length === 0) return [];
+	const length = array.length - removed.length;
+	array.length = 0;
+	for (const [index, value] of kept) array[index] = value;
+	array.length = length;
+	return removed;
 }
 
 function splitWhile<T>(
-  array: readonly T[],
-  predicate: (value: T, index: number, array: readonly T[]) => unknown,
-  take: boolean
+	array: readonly T[],
+	predicate: (value: T, index: number, array: readonly T[]) => unknown,
+	take: boolean,
 ): T[] {
-  const out: T[] = []
-  const length = array.length
-  let boundary = length
-  let matching = true
-  walkArray(array, (event) => {
-    if (event.kind !== 'value') return
-    const value = event.value as T
-    if (matching) {
-      if (predicate(value, event.index, array)) {
-        if (take) out[event.index] = value
-        return
-      }
-      matching = false
-      boundary = event.index
-    }
-    if (take) return false
-    out[event.index - boundary] = value
-  })
-  out.length = take ? boundary : length - boundary
-  return out
+	const out: T[] = [];
+	const length = array.length;
+	let boundary = length;
+	let matching = true;
+	walkArray(array, (event) => {
+		if (event.kind !== "value") return;
+		const value = event.value as T;
+		if (matching) {
+			if (predicate(value, event.index, array)) {
+				if (take) out[event.index] = value;
+				return;
+			}
+			matching = false;
+			boundary = event.index;
+		}
+		if (take) return false;
+		out[event.index - boundary] = value;
+	});
+	out.length = take ? boundary : length - boundary;
+	return out;
 }
 
 /**
@@ -179,10 +186,10 @@ function splitWhile<T>(
  * ```
  */
 export function dropWhile<T>(
-  array: readonly T[],
-  predicate: (value: T, index: number, array: readonly T[]) => unknown
+	array: readonly T[],
+	predicate: (value: T, index: number, array: readonly T[]) => unknown,
 ): T[] {
-  return splitWhile(array, predicate, false)
+	return splitWhile(array, predicate, false);
 }
 
 /**
@@ -197,17 +204,17 @@ export function dropWhile<T>(
  * ```
  */
 export function takeWhile<T, S extends T>(
-  array: readonly T[],
-  predicate: (value: T, index: number, array: readonly T[]) => value is S
-): S[]
+	array: readonly T[],
+	predicate: (value: T, index: number, array: readonly T[]) => value is S,
+): S[];
 /** {@link takeWhile} with a predicate that is not a type guard. */
 export function takeWhile<T>(
-  array: readonly T[],
-  predicate: (value: T, index: number, array: readonly T[]) => unknown
-): T[]
+	array: readonly T[],
+	predicate: (value: T, index: number, array: readonly T[]) => unknown,
+): T[];
 export function takeWhile<T>(
-  array: readonly T[],
-  predicate: (value: T, index: number, array: readonly T[]) => unknown
+	array: readonly T[],
+	predicate: (value: T, index: number, array: readonly T[]) => unknown,
 ): T[] {
-  return splitWhile(array, predicate, true)
+	return splitWhile(array, predicate, true);
 }

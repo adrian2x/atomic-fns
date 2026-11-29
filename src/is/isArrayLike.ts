@@ -16,8 +16,11 @@
  * ```
  */
 export function isArrayLike(value: unknown): value is ArrayLike<unknown> {
-  if (typeof value === 'string') return true
-  if (value === null || typeof value !== 'object' || !('length' in value)) return false
-  const { length } = value
-  return typeof length === 'number' && Number.isSafeInteger(length) && length >= 0
+	if (typeof value === "string") return true;
+	if (value === null || typeof value !== "object" || !("length" in value))
+		return false;
+	const { length } = value;
+	return (
+		typeof length === "number" && Number.isSafeInteger(length) && length >= 0
+	);
 }

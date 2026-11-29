@@ -1,15 +1,15 @@
-import { bytesToHex, toBytes } from '../internal/bytes.ts'
-import { decodeHex } from '../internal/codec.ts'
+import { bytesToHex, toBytes } from "../internal/bytes.ts";
+import { decodeHex } from "../internal/codec.ts";
 
 interface NativeHex {
-  toHex?: (this: Uint8Array) => string
+	toHex?: (this: Uint8Array) => string;
 }
 interface NativeFromHex {
-  fromHex?: (text: string) => Uint8Array
+	fromHex?: (text: string) => Uint8Array;
 }
 
-const nativeToHex = (Uint8Array.prototype as NativeHex).toHex
-const nativeFromHex = (Uint8Array as NativeFromHex).fromHex
+const nativeToHex = (Uint8Array.prototype as NativeHex).toHex;
+const nativeFromHex = (Uint8Array as NativeFromHex).fromHex;
 
 /**
  * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Uses the native
@@ -23,8 +23,10 @@ const nativeFromHex = (Uint8Array as NativeFromHex).fromHex
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
-  const bytes = toBytes(data)
-  return nativeToHex !== undefined ? nativeToHex.call(bytes) : bytesToHex(bytes)
+	const bytes = toBytes(data);
+	return nativeToHex !== undefined
+		? nativeToHex.call(bytes)
+		: bytesToHex(bytes);
 }
 
 /**
@@ -38,6 +40,6 @@ export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
  * ```
  */
 export function fromHex(text: string): Uint8Array {
-  if (typeof text !== 'string') throw new TypeError('fromHex expects a string')
-  return nativeFromHex !== undefined ? nativeFromHex(text) : decodeHex(text)
+	if (typeof text !== "string") throw new TypeError("fromHex expects a string");
+	return nativeFromHex !== undefined ? nativeFromHex(text) : decodeHex(text);
 }

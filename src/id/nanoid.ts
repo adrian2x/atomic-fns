@@ -1,31 +1,34 @@
-import { randomBytes } from '../internal/crypto.ts'
+import { randomBytes } from "../internal/crypto.ts";
 
-const URL_ALPHABET = 'useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict'
-const URL_SYMBOLS = [...URL_ALPHABET]
+const URL_ALPHABET =
+	"useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
+const URL_SYMBOLS = [...URL_ALPHABET];
 
 /** Longest id {@link nanoid} makes, so a size from input cannot allocate without bound. */
-const MAX_SIZE = 1024
+const MAX_SIZE = 1024;
 
 /** Most code points an alphabet may hold, since each draw indexes it with one random byte. */
-const MAX_SYMBOLS = 256
+const MAX_SYMBOLS = 256;
 
 /** The code points of `alphabet`, or an error for an alphabet {@link nanoid} cannot draw from. */
 function symbolsOf(alphabet: string): string[] {
-  if (typeof alphabet !== 'string') throw new TypeError('alphabet must be a string')
-  if (alphabet === URL_ALPHABET) return URL_SYMBOLS
-  if (!alphabet.isWellFormed()) throw new RangeError('alphabet must not hold lone surrogates')
-  const outOfRange = `alphabet must hold 2 to ${String(MAX_SYMBOLS)} distinct characters`
-  // A code point is one or two UTF-16 units, so a longer string holds too many to spread.
-  if (alphabet.length > 2 * MAX_SYMBOLS) throw new RangeError(outOfRange)
-  const symbols = [...alphabet]
-  if (
-    symbols.length < 2 ||
-    symbols.length > MAX_SYMBOLS ||
-    new Set(symbols).size !== symbols.length
-  ) {
-    throw new RangeError(outOfRange)
-  }
-  return symbols
+	if (typeof alphabet !== "string")
+		throw new TypeError("alphabet must be a string");
+	if (alphabet === URL_ALPHABET) return URL_SYMBOLS;
+	if (!alphabet.isWellFormed())
+		throw new RangeError("alphabet must not hold lone surrogates");
+	const outOfRange = `alphabet must hold 2 to ${String(MAX_SYMBOLS)} distinct characters`;
+	// A code point is one or two UTF-16 units, so a longer string holds too many to spread.
+	if (alphabet.length > 2 * MAX_SYMBOLS) throw new RangeError(outOfRange);
+	const symbols = [...alphabet];
+	if (
+		symbols.length < 2 ||
+		symbols.length > MAX_SYMBOLS ||
+		new Set(symbols).size !== symbols.length
+	) {
+		throw new RangeError(outOfRange);
+	}
+	return symbols;
 }
 
 /**
@@ -44,23 +47,25 @@ function symbolsOf(alphabet: string): string[] {
  * ```
  */
 export function nanoid(size = 21, alphabet: string = URL_ALPHABET): string {
-  if (typeof size !== 'number') throw new TypeError('size must be a number')
-  if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) {
-    throw new RangeError(`size must be an integer from 1 to ${String(MAX_SIZE)}`)
-  }
-  const symbols = symbolsOf(alphabet)
-  const mask = (2 << (31 - Math.clz32((symbols.length - 1) | 1))) - 1
-  const batch = Math.ceil((1.6 * mask * size) / symbols.length)
-  let id = ''
-  let length = 0
-  while (length < size) {
-    for (const byte of randomBytes(batch)) {
-      const index = byte & mask
-      if (index < symbols.length) {
-        id += symbols[index]
-        if (++length === size) return id
-      }
-    }
-  }
-  return id
+	if (typeof size !== "number") throw new TypeError("size must be a number");
+	if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) {
+		throw new RangeError(
+			`size must be an integer from 1 to ${String(MAX_SIZE)}`,
+		);
+	}
+	const symbols = symbolsOf(alphabet);
+	const mask = (2 << (31 - Math.clz32((symbols.length - 1) | 1))) - 1;
+	const batch = Math.ceil((1.6 * mask * size) / symbols.length);
+	let id = "";
+	let length = 0;
+	while (length < size) {
+		for (const byte of randomBytes(batch)) {
+			const index = byte & mask;
+			if (index < symbols.length) {
+				id += symbols[index];
+				if (++length === size) return id;
+			}
+		}
+	}
+	return id;
 }

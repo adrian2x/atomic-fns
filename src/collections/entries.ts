@@ -2,8 +2,19 @@
  * What a collection holds: `keys`, `values`, `entries`, `size`, `isEmpty`, `includes`.
  */
 
-import { isMap, isSet, mapSize, setSize, typedArrayLength } from '../internal/kind.ts'
-import { type Collection, type CollectionKey, type CollectionValue, eachEntry } from './shape.ts'
+import {
+	isMap,
+	isSet,
+	mapSize,
+	setSize,
+	typedArrayLength,
+} from "../internal/kind.ts";
+import {
+	type Collection,
+	type CollectionKey,
+	type CollectionValue,
+	eachEntry,
+} from "./shape.ts";
 
 /**
  * The keys of `collection`: indices of an array (holes skipped), typed array, string (one per code
@@ -20,11 +31,11 @@ import { type Collection, type CollectionKey, type CollectionValue, eachEntry } 
  * ```
  */
 export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
-  const out: unknown[] = []
-  eachEntry(collection, (_value, key) => {
-    out.push(key)
-  })
-  return out as CollectionKey<C>[]
+	const out: unknown[] = [];
+	eachEntry(collection, (_value, key) => {
+		out.push(key);
+	});
+	return out as CollectionKey<C>[];
 }
 
 /**
@@ -38,12 +49,14 @@ export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
  * values('👍🏽!') // ['👍', '🏽', '!']
  * ```
  */
-export function values<C extends Collection>(collection: C): CollectionValue<C>[] {
-  const out: unknown[] = []
-  eachEntry(collection, (value) => {
-    out.push(value)
-  })
-  return out as CollectionValue<C>[]
+export function values<C extends Collection>(
+	collection: C,
+): CollectionValue<C>[] {
+	const out: unknown[] = [];
+	eachEntry(collection, (value) => {
+		out.push(value);
+	});
+	return out as CollectionValue<C>[];
 }
 
 /**
@@ -58,13 +71,13 @@ export function values<C extends Collection>(collection: C): CollectionValue<C>[
  * ```
  */
 export function entries<C extends Collection>(
-  collection: C
+	collection: C,
 ): [CollectionKey<C>, CollectionValue<C>][] {
-  const out: [unknown, unknown][] = []
-  eachEntry(collection, (value, key) => {
-    out.push([key, value])
-  })
-  return out as [CollectionKey<C>, CollectionValue<C>][]
+	const out: [unknown, unknown][] = [];
+	eachEntry(collection, (value, key) => {
+		out.push([key, value]);
+	});
+	return out as [CollectionKey<C>, CollectionValue<C>][];
 }
 
 /**
@@ -82,17 +95,17 @@ export function entries<C extends Collection>(
  * ```
  */
 export function size(collection: Collection): number {
-  if (isMap(collection)) return mapSize(collection)
-  if (isSet(collection)) return setSize(collection)
-  if (typeof collection === 'object' && collection !== null) {
-    const length = typedArrayLength(collection)
-    if (length !== undefined) return length
-  }
-  let n = 0
-  eachEntry(collection, () => {
-    n++
-  })
-  return n
+	if (isMap(collection)) return mapSize(collection);
+	if (isSet(collection)) return setSize(collection);
+	if (typeof collection === "object" && collection !== null) {
+		const length = typedArrayLength(collection);
+		if (length !== undefined) return length;
+	}
+	let n = 0;
+	eachEntry(collection, () => {
+		n++;
+	});
+	return n;
 }
 
 /**
@@ -110,7 +123,7 @@ export function size(collection: Collection): number {
  * ```
  */
 export function isEmpty(collection: Collection): boolean {
-  return !eachEntry(collection, () => true)
+	return !eachEntry(collection, () => true);
 }
 
 /**
@@ -129,10 +142,14 @@ export function isEmpty(collection: Collection): boolean {
  * ```
  */
 export function includes<C extends Collection>(
-  collection: C,
-  value: C extends string ? string : CollectionValue<C>
+	collection: C,
+	value: C extends string ? string : CollectionValue<C>,
 ): boolean {
-  if (typeof collection === 'string') return collection.includes(value as string)
-  if (isSet(collection)) return Set.prototype.has.call(collection, value)
-  return eachEntry(collection, (v) => v === value || (v !== v && value !== value))
+	if (typeof collection === "string")
+		return collection.includes(value as string);
+	if (isSet(collection)) return Set.prototype.has.call(collection, value);
+	return eachEntry(
+		collection,
+		(v) => v === value || (v !== v && value !== value),
+	);
 }

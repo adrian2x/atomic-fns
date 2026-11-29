@@ -1,26 +1,29 @@
-import { assertFunction } from '../function/shared.ts'
-import { timerWait } from '../internal/timer.ts'
-import { sleep } from './sleep.ts'
+import { assertFunction } from "../function/shared.ts";
+import { timerWait } from "../internal/timer.ts";
+import { sleep } from "./sleep.ts";
 
 /** Options for {@link retry}. */
 export interface RetryOptions {
-  /** Retries after the first attempt (default 3); `Infinity` retries until success or abort. */
-  retries?: number
-  /** Delay before the first retry, in milliseconds (default 100). */
-  minDelay?: number
-  /** Longest delay between attempts, in milliseconds (default 10000, or `minDelay` when larger). */
-  maxDelay?: number
-  /** Growth of the delay per retry (default 2). */
-  factor?: number
-  /** Scale each delay by a random factor in [0.5, 1) so callers spread out (default `true`). */
-  jitter?: boolean
-  /**
-   * Stops retrying and rejects with the signal's `reason` when it aborts. A running attempt is
-   * not interrupted, so pass the same signal to the work in `fn` to stop it too.
-   */
-  signal?: AbortSignal
-  /** Decides whether an error is worth another attempt (default: every error is). */
-  shouldRetry?: (error: unknown, attempt: number) => boolean | PromiseLike<boolean>
+	/** Retries after the first attempt (default 3); `Infinity` retries until success or abort. */
+	retries?: number;
+	/** Delay before the first retry, in milliseconds (default 100). */
+	minDelay?: number;
+	/** Longest delay between attempts, in milliseconds (default 10000, or `minDelay` when larger). */
+	maxDelay?: number;
+	/** Growth of the delay per retry (default 2). */
+	factor?: number;
+	/** Scale each delay by a random factor in [0.5, 1) so callers spread out (default `true`). */
+	jitter?: boolean;
+	/**
+	 * Stops retrying and rejects with the signal's `reason` when it aborts. A running attempt is
+	 * not interrupted, so pass the same signal to the work in `fn` to stop it too.
+	 */
+	signal?: AbortSignal;
+	/** Decides whether an error is worth another attempt (default: every error is). */
+	shouldRetry?: (
+		error: unknown,
+		attempt: number,
+	) => boolean | PromiseLike<boolean>;
 }
 
 /**
@@ -41,39 +44,46 @@ export interface RetryOptions {
  * ```
  */
 export function retry<T>(
-  fn: (attempt: number) => T | PromiseLike<T>,
-  options: RetryOptions = {}
+	fn: (attempt: number) => T | PromiseLike<T>,
+	options: RetryOptions = {},
 ): Promise<T> {
-  assertFunction(fn, 'fn')
-  const retries = options.retries ?? 3
-  if (!(Number.isInteger(retries) || retries === Number.POSITIVE_INFINITY) || retries < 0) {
-    throw new RangeError('retries must be a non-negative integer or Infinity')
-  }
-  const minDelay = timerWait(options.minDelay ?? 100, 'minDelay')
-  const maxDelay =
-    options.maxDelay == null ? Math.max(10_000, minDelay) : timerWait(options.maxDelay, 'maxDelay')
-  if (maxDelay < minDelay) throw new RangeError('maxDelay must be >= minDelay')
-  const factor = options.factor ?? 2
-  if (typeof factor !== 'number' || !(factor >= 1 && Number.isFinite(factor))) {
-    throw new RangeError('factor must be a finite number >= 1')
-  }
-  const jitter = options.jitter ?? true
-  const { signal, shouldRetry } = options
+	assertFunction(fn, "fn");
+	const retries = options.retries ?? 3;
+	if (
+		!(Number.isInteger(retries) || retries === Number.POSITIVE_INFINITY) ||
+		retries < 0
+	) {
+		throw new RangeError("retries must be a non-negative integer or Infinity");
+	}
+	const minDelay = timerWait(options.minDelay ?? 100, "minDelay");
+	const maxDelay =
+		options.maxDelay == null
+			? Math.max(10_000, minDelay)
+			: timerWait(options.maxDelay, "maxDelay");
+	if (maxDelay < minDelay) throw new RangeError("maxDelay must be >= minDelay");
+	const factor = options.factor ?? 2;
+	if (typeof factor !== "number" || !(factor >= 1 && Number.isFinite(factor))) {
+		throw new RangeError("factor must be a finite number >= 1");
+	}
+	const jitter = options.jitter ?? true;
+	const { signal, shouldRetry } = options;
 
-  return (async () => {
-    let backoff = minDelay
-    for (let attempt = 1; ; attempt++) {
-      signal?.throwIfAborted()
-      try {
-        return await fn(attempt)
-      } catch (error) {
-        signal?.throwIfAborted()
-        if (attempt > retries) throw error
-        if (shouldRetry && !(await shouldRetry(error, attempt))) throw error
-        await sleep(jitter ? backoff * (0.5 + Math.random() / 2) : backoff, { signal })
-        // Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
-        backoff = Math.min(maxDelay, backoff * factor)
-      }
-    }
-  })()
+	return (async () => {
+		let backoff = minDelay;
+		for (let attempt = 1; ; attempt++) {
+			signal?.throwIfAborted();
+			try {
+				return await fn(attempt);
+			} catch (error) {
+				signal?.throwIfAborted();
+				if (attempt > retries) throw error;
+				if (shouldRetry && !(await shouldRetry(error, attempt))) throw error;
+				await sleep(jitter ? backoff * (0.5 + Math.random() / 2) : backoff, {
+					signal,
+				});
+				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
+				backoff = Math.min(maxDelay, backoff * factor);
+			}
+		}
+	})();
 }

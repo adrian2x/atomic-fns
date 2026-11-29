@@ -1,5 +1,7 @@
-const slot = Symbol.for('atomic-fns.uniqueId')
-const realm = globalThis as typeof globalThis & { [slot]?: { counter: number } }
+const slot = Symbol.for("atomic-fns.uniqueId");
+const realm = globalThis as typeof globalThis & {
+	[slot]?: { counter: number };
+};
 
 /**
  * The next id from one realm-wide counter, as a decimal string: '1', '2', and so on.
@@ -15,7 +17,7 @@ const realm = globalThis as typeof globalThis & { [slot]?: { counter: number } }
  * ```
  */
 export function uniqueId(): string {
-  const state = (realm[slot] ??= { counter: 0 })
-  state.counter++
-  return String(state.counter)
+	const state = (realm[slot] ??= { counter: 0 });
+	state.counter++;
+	return String(state.counter);
 }

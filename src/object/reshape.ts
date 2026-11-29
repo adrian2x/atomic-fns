@@ -2,26 +2,26 @@
  * New objects from old ones: `flattenObject`, `invert`, `mapKeys`, `mapValues`.
  */
 
-import { isPlainObject } from '../is/isPlainObject.ts'
-import { isCanonicalArrayIndex } from '../internal/sparse.ts'
-import { truncateForError } from '../internal/truncate.ts'
-import { Ancestors, guardDepth, RevisitBudget } from '../internal/walk.ts'
-import { writeKey } from './parsePath.ts'
+import { isPlainObject } from "../is/isPlainObject.ts";
+import { isCanonicalArrayIndex } from "../internal/sparse.ts";
+import { truncateForError } from "../internal/truncate.ts";
+import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
+import { writeKey } from "./parsePath.ts";
 
-const FLATTEN_BUDGET = 250_000
-const MAX_KEY_CHARS = 2 ** 27
+const FLATTEN_BUDGET = 250_000;
+const MAX_KEY_CHARS = 2 ** 27;
 
 /** Options of {@link flattenObject}. */
 export interface FlattenOptions {
-  /** What joins the keys of nested objects; `'.'` by default. Array indices are written `[0]`. */
-  delimiter?: string
+	/** What joins the keys of nested objects; `'.'` by default. Array indices are written `[0]`. */
+	delimiter?: string;
 }
 
 interface Frame {
-  readonly obj: object
-  readonly prefix: string
-  readonly keys: string[]
-  index: number
+	readonly obj: object;
+	readonly prefix: string;
+	readonly keys: string[];
+	index: number;
 }
 
 /**
@@ -45,70 +45,81 @@ interface Frame {
  * flattenObject({ a: { b: 1 } }, { delimiter: '/' }) // { 'a/b': 1 }
  * ```
  */
-export function flattenObject(obj: object, options: FlattenOptions = {}): Record<string, unknown> {
-  const delimiter = options.delimiter ?? '.'
-  if (typeof delimiter !== 'string' || delimiter === '') {
-    throw new TypeError('delimiter must be a non-empty string')
-  }
-  if (!Array.isArray(obj) && !isPlainObject(obj)) {
-    throw new TypeError('flattenObject takes a plain object or array')
-  }
-  return guardDepth(() => {
-    const out: Record<string, unknown> = {}
-    const ancestors = new Ancestors()
-    const budget = new RevisitBudget(
-      FLATTEN_BUDGET,
-      `input repeats shared objects beyond ${String(FLATTEN_BUDGET)} containers`
-    )
-    const stack: Frame[] = []
-    let chars = 0
-    const emit = (key: string, value: unknown): void => {
-      chars += key.length
-      if (chars > MAX_KEY_CHARS)
-        throw new RangeError(`output keys exceed ${String(MAX_KEY_CHARS)} characters`)
-      if (Object.hasOwn(out, key))
-        throw new TypeError(`two paths flatten to ${truncateForError(key)}`)
-      writeKey(out, key, value)
-    }
-    const open = (container: object, prefix: string): void => {
-      if (ancestors.has(container)) throw new TypeError(`cycle at ${truncateForError(prefix)}`)
-      const keys = Object.keys(container)
-      budget.note(container, keys.length)
-      ancestors.enter(container)
-      stack.push({ obj: container, prefix, keys, index: 0 })
-    }
-    try {
-      open(obj, '')
-      while (stack.length > 0) {
-        const frame = stack[stack.length - 1]
-        if (frame.index >= frame.keys.length) {
-          stack.pop()
-          ancestors.leave(frame.obj)
-          continue
-        }
-        const key = frame.keys[frame.index++]
-        const isIndex = Array.isArray(frame.obj) && isCanonicalArrayIndex(key)
-        if (
-          !isIndex &&
-          (key === '' || key.includes(delimiter) || key.includes('[') || key.includes(']'))
-        ) {
-          throw new TypeError(`flattenObject cannot represent the key ${truncateForError(key)}`)
-        }
-        const path = isIndex
-          ? `${frame.prefix}[${key}]`
-          : frame.prefix
-            ? frame.prefix + delimiter + key
-            : key
-        const child = (frame.obj as Record<string, unknown>)[key]
-        if (Array.isArray(child) || isPlainObject(child)) open(child, path)
-        else emit(path, child)
-      }
-      return out
-    } finally {
-      // A throw leaves frames open; leave them so a walk this one runs inside keeps its depth count.
-      for (let i = stack.length - 1; i >= 0; i--) ancestors.leave(stack[i].obj)
-    }
-  })
+export function flattenObject(
+	obj: object,
+	options: FlattenOptions = {},
+): Record<string, unknown> {
+	const delimiter = options.delimiter ?? ".";
+	if (typeof delimiter !== "string" || delimiter === "") {
+		throw new TypeError("delimiter must be a non-empty string");
+	}
+	if (!Array.isArray(obj) && !isPlainObject(obj)) {
+		throw new TypeError("flattenObject takes a plain object or array");
+	}
+	return guardDepth(() => {
+		const out: Record<string, unknown> = {};
+		const ancestors = new Ancestors();
+		const budget = new RevisitBudget(
+			FLATTEN_BUDGET,
+			`input repeats shared objects beyond ${String(FLATTEN_BUDGET)} containers`,
+		);
+		const stack: Frame[] = [];
+		let chars = 0;
+		const emit = (key: string, value: unknown): void => {
+			chars += key.length;
+			if (chars > MAX_KEY_CHARS)
+				throw new RangeError(
+					`output keys exceed ${String(MAX_KEY_CHARS)} characters`,
+				);
+			if (Object.hasOwn(out, key))
+				throw new TypeError(`two paths flatten to ${truncateForError(key)}`);
+			writeKey(out, key, value);
+		};
+		const open = (container: object, prefix: string): void => {
+			if (ancestors.has(container))
+				throw new TypeError(`cycle at ${truncateForError(prefix)}`);
+			const keys = Object.keys(container);
+			budget.note(container, keys.length);
+			ancestors.enter(container);
+			stack.push({ obj: container, prefix, keys, index: 0 });
+		};
+		try {
+			open(obj, "");
+			while (stack.length > 0) {
+				const frame = stack[stack.length - 1];
+				if (frame.index >= frame.keys.length) {
+					stack.pop();
+					ancestors.leave(frame.obj);
+					continue;
+				}
+				const key = frame.keys[frame.index++];
+				const isIndex = Array.isArray(frame.obj) && isCanonicalArrayIndex(key);
+				if (
+					!isIndex &&
+					(key === "" ||
+						key.includes(delimiter) ||
+						key.includes("[") ||
+						key.includes("]"))
+				) {
+					throw new TypeError(
+						`flattenObject cannot represent the key ${truncateForError(key)}`,
+					);
+				}
+				const path = isIndex
+					? `${frame.prefix}[${key}]`
+					: frame.prefix
+						? frame.prefix + delimiter + key
+						: key;
+				const child = (frame.obj as Record<string, unknown>)[key];
+				if (Array.isArray(child) || isPlainObject(child)) open(child, path);
+				else emit(path, child);
+			}
+			return out;
+		} finally {
+			// A throw leaves frames open; leave them so a walk this one runs inside keeps its depth count.
+			for (let i = stack.length - 1; i >= 0; i--) ancestors.leave(stack[i].obj);
+		}
+	});
 }
 
 /**
@@ -124,16 +135,23 @@ export function flattenObject(obj: object, options: FlattenOptions = {}): Record
  * invert({ a: 'x', b: 'y' }) // { x: 'a', y: 'b' }
  * ```
  */
-export function invert(obj: object | null | undefined): Record<PropertyKey, string> {
-  const out: Record<PropertyKey, string> = {}
-  if (obj === null || obj === undefined) return out
-  for (const [key, value] of Object.entries(obj)) {
-    if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-      throw new TypeError(`invert cannot make a key of the value at ${truncateForError(key)}`)
-    }
-    writeKey(out, typeof value === 'symbol' ? value : String(value), key)
-  }
-  return out
+export function invert(
+	obj: object | null | undefined,
+): Record<PropertyKey, string> {
+	const out: Record<PropertyKey, string> = {};
+	if (obj === null || obj === undefined) return out;
+	for (const [key, value] of Object.entries(obj)) {
+		if (
+			(typeof value === "object" && value !== null) ||
+			typeof value === "function"
+		) {
+			throw new TypeError(
+				`invert cannot make a key of the value at ${truncateForError(key)}`,
+			);
+		}
+		writeKey(out, typeof value === "symbol" ? value : String(value), key);
+	}
+	return out;
 }
 
 /**
@@ -147,27 +165,31 @@ export function invert(obj: object | null | undefined): Record<PropertyKey, stri
  * ```
  */
 export function mapKeys<V, K extends PropertyKey>(
-  obj: readonly V[] | null | undefined,
-  keyOf: (value: V, key: string, obj: readonly V[]) => K
-): Record<K, V>
+	obj: readonly V[] | null | undefined,
+	keyOf: (value: V, key: string, obj: readonly V[]) => K,
+): Record<K, V>;
 /** {@link mapKeys} for an object: `keyOf` gets each own enumerable string key and its value. */
 export function mapKeys<T extends object, K extends PropertyKey>(
-  obj: T | null | undefined,
-  keyOf: (value: T[keyof T], key: keyof T & string, obj: T) => K
-): Record<K, T[keyof T]>
+	obj: T | null | undefined,
+	keyOf: (value: T[keyof T], key: keyof T & string, obj: T) => K,
+): Record<K, T[keyof T]>;
 export function mapKeys(
-  obj: object | null | undefined,
-  keyOf: (value: never, key: never, obj: never) => PropertyKey
+	obj: object | null | undefined,
+	keyOf: (value: never, key: never, obj: never) => PropertyKey,
 ): Record<PropertyKey, unknown> {
-  const out: Record<PropertyKey, unknown> = {}
-  if (obj === null || obj === undefined) return out
-  const keyOfEntry = keyOf as (value: unknown, key: string, obj: object) => PropertyKey
-  const record = obj as Record<string, unknown>
-  for (const key of Object.keys(record)) {
-    const value = record[key]
-    writeKey(out, keyOfEntry(value, key, obj), value)
-  }
-  return out
+	const out: Record<PropertyKey, unknown> = {};
+	if (obj === null || obj === undefined) return out;
+	const keyOfEntry = keyOf as (
+		value: unknown,
+		key: string,
+		obj: object,
+	) => PropertyKey;
+	const record = obj as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		const value = record[key];
+		writeKey(out, keyOfEntry(value, key, obj), value);
+	}
+	return out;
 }
 
 /**
@@ -182,24 +204,28 @@ export function mapKeys(
  * ```
  */
 export function mapValues<V, R>(
-  obj: readonly V[] | null | undefined,
-  valueOf: (value: V, key: string, obj: readonly V[]) => R
-): Record<number, R>
+	obj: readonly V[] | null | undefined,
+	valueOf: (value: V, key: string, obj: readonly V[]) => R,
+): Record<number, R>;
 /** {@link mapValues} for an object: the result keeps its own enumerable string keys. */
 export function mapValues<T extends object, R>(
-  obj: T | null | undefined,
-  valueOf: (value: T[keyof T], key: keyof T & string, obj: T) => R
-): { [K in keyof T as K extends symbol ? never : K]: R }
+	obj: T | null | undefined,
+	valueOf: (value: T[keyof T], key: keyof T & string, obj: T) => R,
+): { [K in keyof T as K extends symbol ? never : K]: R };
 export function mapValues(
-  obj: object | null | undefined,
-  valueOf: (value: never, key: never, obj: never) => unknown
+	obj: object | null | undefined,
+	valueOf: (value: never, key: never, obj: never) => unknown,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  if (obj === null || obj === undefined) return out
-  const valueOfEntry = valueOf as (value: unknown, key: string, obj: object) => unknown
-  const record = obj as Record<string, unknown>
-  for (const key of Object.keys(record)) {
-    writeKey(out, key, valueOfEntry(record[key], key, obj))
-  }
-  return out
+	const out: Record<string, unknown> = {};
+	if (obj === null || obj === undefined) return out;
+	const valueOfEntry = valueOf as (
+		value: unknown,
+		key: string,
+		obj: object,
+	) => unknown;
+	const record = obj as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		writeKey(out, key, valueOfEntry(record[key], key, obj));
+	}
+	return out;
 }

@@ -1,3 +1,3 @@
-import { Decimal } from '../../src/decimal/index.ts'
+import { Decimal } from "../../src/decimal/index.ts";
 
-export const d = (value: string | number | bigint) => new Decimal(value)
+export const d = (value: string | number | bigint) => new Decimal(value);

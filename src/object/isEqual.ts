@@ -1,35 +1,43 @@
-import { sameValueZero } from '../internal/compare.ts'
-import { ERROR_LOCATION_KEYS, enumerableKeys, isEnumerable } from '../internal/keys.ts'
+import { sameValueZero } from "../internal/compare.ts";
 import {
-  bytesOf,
-  type ContentKind,
-  contentKindOf,
-  isFloatView,
-  sameClass,
-  unbox
-} from '../internal/kind.ts'
-import { walkArrayIndices } from '../internal/sparse.ts'
-import { enterDepth, exitDepth, guardDepth } from '../internal/walk.ts'
+	ERROR_LOCATION_KEYS,
+	enumerableKeys,
+	isEnumerable,
+} from "../internal/keys.ts";
+import {
+	bytesOf,
+	type ContentKind,
+	contentKindOf,
+	isFloatView,
+	sameClass,
+	unbox,
+} from "../internal/kind.ts";
+import { walkArrayIndices } from "../internal/sparse.ts";
+import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
  * Decides one pair for {@link isEqualWith}: `true` or `false` to answer, `undefined` to let
  * `isEqualWith` compare the pair itself. `key` is the key, index or Map key the pair was found
  * under, and `undefined` for the two values passed in.
  */
-export type EqualityCustomizer = (a: unknown, b: unknown, key: unknown) => boolean | undefined
+export type EqualityCustomizer = (
+	a: unknown,
+	b: unknown,
+	key: unknown,
+) => boolean | undefined;
 
 /** Past this many tracked objects, or pairs with a customizer, a comparison throws `RangeError`. */
-const MAX_TRACKED = 2 ** 24
+const MAX_TRACKED = 2 ** 24;
 
-const getTime = Date.prototype.getTime
+const getTime = Date.prototype.getTime;
 
 /**
  * The pairs one comparison has taken to be equal, so shared and cyclic structures are not walked
  * again. A difference anywhere ends the whole comparison, so an assumption never needs undoing.
  */
 interface Assumptions {
-  /** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
-  assumed(a: object, b: object): boolean
+	/** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
+	assumed(a: object, b: object): boolean;
 }
 
 /**
@@ -37,35 +45,38 @@ interface Assumptions {
  * pair in one class is equal without a walk, and each object is walked once.
  */
 class EqualClasses implements Assumptions {
-  readonly #ids = new Map<object, number>()
-  readonly #parent: number[] = []
+	readonly #ids = new Map<object, number>();
+	readonly #parent: number[] = [];
 
-  assumed(a: object, b: object): boolean {
-    const [rx, ry] = [this.#root(this.#id(a)), this.#root(this.#id(b))]
-    if (rx === ry) return true
-    this.#parent[rx] = ry
-    return false
-  }
+	assumed(a: object, b: object): boolean {
+		const [rx, ry] = [this.#root(this.#id(a)), this.#root(this.#id(b))];
+		if (rx === ry) return true;
+		this.#parent[rx] = ry;
+		return false;
+	}
 
-  #id(value: object): number {
-    let id = this.#ids.get(value)
-    if (id === undefined) {
-      if (this.#ids.size >= MAX_TRACKED) {
-        throw new RangeError(`comparing more than ${String(MAX_TRACKED)} objects`)
-      }
-      id = this.#parent.length
-      this.#ids.set(value, id)
-      this.#parent.push(id)
-    }
-    return id
-  }
+	#id(value: object): number {
+		let id = this.#ids.get(value);
+		if (id === undefined) {
+			if (this.#ids.size >= MAX_TRACKED) {
+				throw new RangeError(
+					`comparing more than ${String(MAX_TRACKED)} objects`,
+				);
+			}
+			id = this.#parent.length;
+			this.#ids.set(value, id);
+			this.#parent.push(id);
+		}
+		return id;
+	}
 
-  #root(id: number): number {
-    let root = id
-    while (this.#parent[root] !== root) root = this.#parent[root]
-    while (this.#parent[id] !== root) [this.#parent[id], id] = [root, this.#parent[id]]
-    return root
-  }
+	#root(id: number): number {
+		let root = id;
+		while (this.#parent[root] !== root) root = this.#parent[root];
+		while (this.#parent[id] !== root)
+			[this.#parent[id], id] = [root, this.#parent[id]];
+		return root;
+	}
 }
 
 /**
@@ -73,117 +84,136 @@ class EqualClasses implements Assumptions {
  * says nothing of `a` and `c`), so only a pair already walked is equal without a walk.
  */
 class EqualPairs implements Assumptions {
-  readonly #partners = new Map<object, Set<object>>()
-  #size = 0
+	readonly #partners = new Map<object, Set<object>>();
+	#size = 0;
 
-  assumed(a: object, b: object): boolean {
-    const partners = this.#partners.get(a)
-    if (partners?.has(b)) return true
-    if (this.#size >= MAX_TRACKED) {
-      throw new RangeError(`comparing more than ${String(MAX_TRACKED)} pairs`)
-    }
-    this.#size++
-    if (partners === undefined) this.#partners.set(a, new Set([b]))
-    else partners.add(b)
-    return false
-  }
+	assumed(a: object, b: object): boolean {
+		const partners = this.#partners.get(a);
+		if (partners?.has(b)) return true;
+		if (this.#size >= MAX_TRACKED) {
+			throw new RangeError(`comparing more than ${String(MAX_TRACKED)} pairs`);
+		}
+		this.#size++;
+		if (partners === undefined) this.#partners.set(a, new Set([b]));
+		else partners.add(b);
+		return false;
+	}
 }
 
 /** One comparison: its customizer, if any, and the pairs it has taken to be equal. */
 class Session {
-  readonly customizer: EqualityCustomizer | undefined
-  readonly #assumptions: Assumptions
+	readonly customizer: EqualityCustomizer | undefined;
+	readonly #assumptions: Assumptions;
 
-  constructor(customizer?: EqualityCustomizer) {
-    this.customizer = customizer
-    this.#assumptions = customizer === undefined ? new EqualClasses() : new EqualPairs()
-  }
+	constructor(customizer?: EqualityCustomizer) {
+		this.customizer = customizer;
+		this.#assumptions =
+			customizer === undefined ? new EqualClasses() : new EqualPairs();
+	}
 
-  /** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
-  assumed(a: object, b: object): boolean {
-    return this.#assumptions.assumed(a, b)
-  }
+	/** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
+	assumed(a: object, b: object): boolean {
+		return this.#assumptions.assumed(a, b);
+	}
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
 }
 
 function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
-  if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b))
-  const other = b as Float64Array
-  const length = a.length
-  if (length !== other.length) return false
-  for (let i = 0; i < length; i++) if (!sameValueZero(a[i], other[i])) return false
-  return true
+	if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b));
+	const other = b as Float64Array;
+	const length = a.length;
+	if (length !== other.length) return false;
+	for (let i = 0; i < length; i++)
+		if (!sameValueZero(a[i], other[i])) return false;
+	return true;
 }
 
 function recordsEqual(
-  a: object,
-  b: object,
-  session: Session,
-  ignored?: ReadonlySet<PropertyKey>
+	a: object,
+	b: object,
+	session: Session,
+	ignored?: ReadonlySet<PropertyKey>,
 ): boolean {
-  const keysOf = (value: object) => {
-    const keys = enumerableKeys(value)
-    return ignored === undefined ? keys : keys.filter((key) => !ignored.has(key))
-  }
-  const keys = keysOf(a)
-  if (keys.length !== keysOf(b).length) return false
-  const [x, y] = [a as Record<PropertyKey, unknown>, b as Record<PropertyKey, unknown>]
-  return keys.every((key) => isEnumerable(b, key) && equalValues(x[key], y[key], key, session))
+	const keysOf = (value: object) => {
+		const keys = enumerableKeys(value);
+		return ignored === undefined
+			? keys
+			: keys.filter((key) => !ignored.has(key));
+	};
+	const keys = keysOf(a);
+	if (keys.length !== keysOf(b).length) return false;
+	const [x, y] = [
+		a as Record<PropertyKey, unknown>,
+		b as Record<PropertyKey, unknown>,
+	];
+	return keys.every(
+		(key) => isEnumerable(b, key) && equalValues(x[key], y[key], key, session),
+	);
 }
 
 /** Own elements from `from` on, so holes cost nothing and read as `undefined`. */
-function sparseArraysEqual(a: unknown[], b: unknown[], from: number, session: Session): boolean {
-  const ownEqual = (array: unknown[], skip?: unknown[]): boolean => {
-    let equal = true
-    walkArrayIndices(array, (ev) => {
-      if (
-        ev.kind !== 'index' ||
-        ev.index < from ||
-        (skip !== undefined && isEnumerable(skip, ev.index))
-      )
-        return
-      equal = equalValues(
-        isEnumerable(a, ev.index) ? a[ev.index] : undefined,
-        isEnumerable(b, ev.index) ? b[ev.index] : undefined,
-        ev.index,
-        session
-      )
-      return equal ? undefined : false
-    })
-    return equal
-  }
-  return ownEqual(a) && ownEqual(b, a)
+function sparseArraysEqual(
+	a: unknown[],
+	b: unknown[],
+	from: number,
+	session: Session,
+): boolean {
+	const ownEqual = (array: unknown[], skip?: unknown[]): boolean => {
+		let equal = true;
+		walkArrayIndices(array, (ev) => {
+			if (
+				ev.kind !== "index" ||
+				ev.index < from ||
+				(skip !== undefined && isEnumerable(skip, ev.index))
+			)
+				return;
+			equal = equalValues(
+				isEnumerable(a, ev.index) ? a[ev.index] : undefined,
+				isEnumerable(b, ev.index) ? b[ev.index] : undefined,
+				ev.index,
+				session,
+			);
+			return equal ? undefined : false;
+		});
+		return equal;
+	};
+	return ownEqual(a) && ownEqual(b, a);
 }
 
 function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
-  if (a.length !== b.length) return false
-  let i = 0
-  for (; i < a.length && i in a && i in b; i++) {
-    if (!equalValues(a[i], b[i], i, session)) return false
-  }
-  return i === a.length || sparseArraysEqual(a, b, i, session)
+	if (a.length !== b.length) return false;
+	let i = 0;
+	for (; i < a.length && i in a && i in b; i++) {
+		if (!equalValues(a[i], b[i], i, session)) return false;
+	}
+	return i === a.length || sparseArraysEqual(a, b, i, session);
 }
 
-function mapsEqual(a: Map<unknown, unknown>, b: Map<unknown, unknown>, session: Session): boolean {
-  if (a.size !== b.size) return false
-  for (const [key, value] of Map.prototype.entries.call(a)) {
-    if (!Map.prototype.has.call(b, key)) return false
-    if (!equalValues(value, Map.prototype.get.call(b, key), key, session)) return false
-  }
-  return true
+function mapsEqual(
+	a: Map<unknown, unknown>,
+	b: Map<unknown, unknown>,
+	session: Session,
+): boolean {
+	if (a.size !== b.size) return false;
+	for (const [key, value] of Map.prototype.entries.call(a)) {
+		if (!Map.prototype.has.call(b, key)) return false;
+		if (!equalValues(value, Map.prototype.get.call(b, key), key, session))
+			return false;
+	}
+	return true;
 }
 
 function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
-  if (a.size !== b.size) return false
-  for (const value of Set.prototype.values.call(a)) {
-    if (!Set.prototype.has.call(b, value)) return false
-  }
-  return true
+	if (a.size !== b.size) return false;
+	for (const value of Set.prototype.values.call(a)) {
+		if (!Set.prototype.has.call(b, value)) return false;
+	}
+	return true;
 }
 
 /**
@@ -191,63 +221,91 @@ function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
  * an engine adds, as `isDeepStrictEqual` reads them.
  */
 function errorsEqual(a: Error, b: Error, session: Session): boolean {
-  if (!equalValues(a.name, b.name, 'name', session)) return false
-  if (!equalValues(a.message, b.message, 'message', session)) return false
-  const [x, y] = [a as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>]
-  for (const key of ['cause', 'errors']) {
-    const has = Object.hasOwn(a, key)
-    if (has !== Object.hasOwn(b, key)) return false
-    if (has && !equalValues(x[key], y[key], key, session)) return false
-  }
-  return recordsEqual(a, b, session, ERROR_LOCATION_KEYS)
+	if (!equalValues(a.name, b.name, "name", session)) return false;
+	if (!equalValues(a.message, b.message, "message", session)) return false;
+	const [x, y] = [
+		a as unknown as Record<string, unknown>,
+		b as unknown as Record<string, unknown>,
+	];
+	for (const key of ["cause", "errors"]) {
+		const has = Object.hasOwn(a, key);
+		if (has !== Object.hasOwn(b, key)) return false;
+		if (has && !equalValues(x[key], y[key], key, session)) return false;
+	}
+	return recordsEqual(a, b, session, ERROR_LOCATION_KEYS);
 }
 
 function regExpsEqual(a: RegExp, b: RegExp): boolean {
-  return a.source === b.source && a.flags === b.flags && sameValueZero(a.lastIndex, b.lastIndex)
+	return (
+		a.source === b.source &&
+		a.flags === b.flags &&
+		sameValueZero(a.lastIndex, b.lastIndex)
+	);
 }
 
-function contentEqual(a: object, b: object, kind: ContentKind, session: Session): boolean {
-  switch (kind) {
-    case 'boxed':
-      return sameValueZero(unbox(a), unbox(b))
-    case 'date':
-      return sameValueZero(getTime.call(a), getTime.call(b))
-    case 'regexp':
-      return regExpsEqual(a as RegExp, b as RegExp)
-    case 'buffer':
-      return bytesEqual(bytesOf(a as ArrayBuffer), bytesOf(b as ArrayBuffer))
-    case 'view':
-      return viewsEqual(a as ArrayBufferView, b as ArrayBufferView)
-    case 'array':
-    case 'arguments':
-      return arraysEqual(a as unknown[], b as unknown[], session)
-    case 'error':
-      return errorsEqual(a as Error, b as Error, session)
-    case 'map':
-      return mapsEqual(a as Map<unknown, unknown>, b as Map<unknown, unknown>, session)
-    case 'set':
-      return setsEqual(a as Set<unknown>, b as Set<unknown>)
-    default:
-      return recordsEqual(a, b, session)
-  }
+function contentEqual(
+	a: object,
+	b: object,
+	kind: ContentKind,
+	session: Session,
+): boolean {
+	switch (kind) {
+		case "boxed":
+			return sameValueZero(unbox(a), unbox(b));
+		case "date":
+			return sameValueZero(getTime.call(a), getTime.call(b));
+		case "regexp":
+			return regExpsEqual(a as RegExp, b as RegExp);
+		case "buffer":
+			return bytesEqual(bytesOf(a as ArrayBuffer), bytesOf(b as ArrayBuffer));
+		case "view":
+			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
+		case "array":
+		case "arguments":
+			return arraysEqual(a as unknown[], b as unknown[], session);
+		case "error":
+			return errorsEqual(a as Error, b as Error, session);
+		case "map":
+			return mapsEqual(
+				a as Map<unknown, unknown>,
+				b as Map<unknown, unknown>,
+				session,
+			);
+		case "set":
+			return setsEqual(a as Set<unknown>, b as Set<unknown>);
+		default:
+			return recordsEqual(a, b, session);
+	}
 }
 
-function equalValues(a: unknown, b: unknown, key: unknown, session: Session): boolean {
-  if (session.customizer !== undefined) {
-    const answer = session.customizer(a, b, key)
-    if (answer !== undefined) return Boolean(answer)
-  }
-  if (sameValueZero(a, b)) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  const kind = contentKindOf(a)
-  if (kind === 'other' || kind !== contentKindOf(b) || !sameClass(a, b)) return false
-  if (session.assumed(a, b)) return true
-  enterDepth()
-  try {
-    return contentEqual(a, b, kind, session)
-  } finally {
-    exitDepth()
-  }
+function equalValues(
+	a: unknown,
+	b: unknown,
+	key: unknown,
+	session: Session,
+): boolean {
+	if (session.customizer !== undefined) {
+		const answer = session.customizer(a, b, key);
+		if (answer !== undefined) return Boolean(answer);
+	}
+	if (sameValueZero(a, b)) return true;
+	if (
+		typeof a !== "object" ||
+		typeof b !== "object" ||
+		a === null ||
+		b === null
+	)
+		return false;
+	const kind = contentKindOf(a);
+	if (kind === "other" || kind !== contentKindOf(b) || !sameClass(a, b))
+		return false;
+	if (session.assumed(a, b)) return true;
+	enterDepth();
+	try {
+		return contentEqual(a, b, kind, session);
+	} finally {
+		exitDepth();
+	}
 }
 
 /**
@@ -280,7 +338,7 @@ function equalValues(a: unknown, b: unknown, key: unknown, session: Session): bo
  * ```
  */
 export function isEqual(a: unknown, b: unknown): boolean {
-  return guardDepth(() => equalValues(a, b, undefined, new Session()))
+	return guardDepth(() => equalValues(a, b, undefined, new Session()));
 }
 
 /**
@@ -310,7 +368,14 @@ export function isEqual(a: unknown, b: unknown): boolean {
  * isEqualWith([new Point(1, 2)], [new Point(1, 2)], byFields) // true
  * ```
  */
-export function isEqualWith(a: unknown, b: unknown, customizer: EqualityCustomizer): boolean {
-  if (typeof customizer !== 'function') throw new TypeError('customizer must be a function')
-  return guardDepth(() => equalValues(a, b, undefined, new Session(customizer)))
+export function isEqualWith(
+	a: unknown,
+	b: unknown,
+	customizer: EqualityCustomizer,
+): boolean {
+	if (typeof customizer !== "function")
+		throw new TypeError("customizer must be a function");
+	return guardDepth(() =>
+		equalValues(a, b, undefined, new Session(customizer)),
+	);
 }

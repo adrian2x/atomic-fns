@@ -5,17 +5,17 @@
  * or equality function is given.
  * @module array
  */
-export { chunk, dropWhile, range, remove, takeWhile, zip } from './list.ts'
+export { chunk, dropWhile, range, remove, takeWhile, zip } from "./list.ts";
 export {
-  difference,
-  differenceBy,
-  differenceWith,
-  intersection,
-  intersectionBy,
-  union,
-  unionBy,
-  uniqBy,
-  uniqWith,
-  xor,
-  xorBy
-} from './sets.ts'
+	difference,
+	differenceBy,
+	differenceWith,
+	intersection,
+	intersectionBy,
+	union,
+	unionBy,
+	uniqBy,
+	uniqWith,
+	xor,
+	xorBy,
+} from "./sets.ts";

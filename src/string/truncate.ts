@@ -2,25 +2,27 @@
  * Grapheme-safe truncation on `Intl.Segmenter`.
  * @module
  */
-import { toText } from '../internal/text.ts'
+import { toText } from "../internal/text.ts";
 
 /** Options for {@link truncate}. */
 export interface TruncateOptions {
-  /**
-   * Most graphemes in the result, `omission` included (default 30), unless `omission` alone is
-   * at least as long, in which case the result is `omission`.
-   */
-  length?: number
-  /** What marks the cut (default `'...'`). */
-  omission?: string
+	/**
+	 * Most graphemes in the result, `omission` included (default 30), unless `omission` alone is
+	 * at least as long, in which case the result is `omission`.
+	 */
+	length?: number;
+	/** What marks the cut (default `'...'`). */
+	omission?: string;
 }
 
 /** Lazy: Intl.Segmenter at module load fails where Intl is incomplete. */
-let graphemeSegmenter: Intl.Segmenter | undefined
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
 function getGraphemeSegmenter(): Intl.Segmenter {
-  graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  return graphemeSegmenter
+	graphemeSegmenter ??= new Intl.Segmenter(undefined, {
+		granularity: "grapheme",
+	});
+	return graphemeSegmenter;
 }
 
 /**
@@ -38,19 +40,19 @@ function getGraphemeSegmenter(): Intl.Segmenter {
  * ```
  */
 export function truncate(s: unknown, options?: TruncateOptions): string {
-  const text = toText(s)
-  const length = options?.length ?? 30
-  const omission = toText(options?.omission ?? '...')
-  if (!Number.isSafeInteger(length) || length < 0) {
-    throw new RangeError('length must be a non-negative integer')
-  }
-  const segmenter = getGraphemeSegmenter()
-  const keep = Math.max(length - [...segmenter.segment(omission)].length, 0)
-  let count = 0
-  let cut = 0
-  for (const { index } of segmenter.segment(text)) {
-    if (count === keep) cut = index
-    if (++count > length) return text.slice(0, cut) + omission
-  }
-  return text
+	const text = toText(s);
+	const length = options?.length ?? 30;
+	const omission = toText(options?.omission ?? "...");
+	if (!Number.isSafeInteger(length) || length < 0) {
+		throw new RangeError("length must be a non-negative integer");
+	}
+	const segmenter = getGraphemeSegmenter();
+	const keep = Math.max(length - [...segmenter.segment(omission)].length, 0);
+	let count = 0;
+	let cut = 0;
+	for (const { index } of segmenter.segment(text)) {
+		if (count === keep) cut = index;
+		if (++count > length) return text.slice(0, cut) + omission;
+	}
+	return text;
 }

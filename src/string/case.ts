@@ -1,22 +1,24 @@
-import { toText } from '../internal/text.ts'
-import { words } from './words.ts'
+import { toText } from "../internal/text.ts";
+import { words } from "./words.ts";
 
 /** The words of `s` without apostrophes, as lodash's compound converters read them. */
 function toParts(s: unknown): string[] {
-  return words(s).map((w) => w.replace(/['’]/g, ''))
+	return words(s).map((w) => w.replace(/['’]/g, ""));
 }
 
 /** The lowercased words of `s` joined with `separator`. */
 function joinLower(s: unknown, separator: string): string {
-  return toParts(s)
-    .map((w) => w.toLowerCase())
-    .join(separator)
+	return toParts(s)
+		.map((w) => w.toLowerCase())
+		.join(separator);
 }
 
 /** Uppercases the part's first code point and lowercases the rest, so `ǆ` and `İ` stay one letter. */
 function upperFirstLowerRest(part: string): string {
-  const [first = ''] = part
-  return first.toUpperCase() + part.toLowerCase().slice(first.toLowerCase().length)
+	const [first = ""] = part;
+	return (
+		first.toUpperCase() + part.toLowerCase().slice(first.toLowerCase().length)
+	);
 }
 
 /**
@@ -31,9 +33,9 @@ function upperFirstLowerRest(part: string): string {
  * ```
  */
 export function camelCase(s: unknown): string {
-  return toParts(s)
-    .map((w, i) => (i === 0 ? w.toLowerCase() : upperFirstLowerRest(w)))
-    .join('')
+	return toParts(s)
+		.map((w, i) => (i === 0 ? w.toLowerCase() : upperFirstLowerRest(w)))
+		.join("");
 }
 
 /**
@@ -48,7 +50,7 @@ export function camelCase(s: unknown): string {
  * ```
  */
 export function pascalCase(s: unknown): string {
-  return toParts(s).map(upperFirstLowerRest).join('')
+	return toParts(s).map(upperFirstLowerRest).join("");
 }
 
 /**
@@ -61,7 +63,7 @@ export function pascalCase(s: unknown): string {
  * ```
  */
 export function snakeCase(s: unknown): string {
-  return joinLower(s, '_')
+	return joinLower(s, "_");
 }
 
 /**
@@ -74,7 +76,7 @@ export function snakeCase(s: unknown): string {
  * ```
  */
 export function kebabCase(s: unknown): string {
-  return joinLower(s, '-')
+	return joinLower(s, "-");
 }
 
 /**
@@ -91,55 +93,59 @@ export function kebabCase(s: unknown): string {
  * ```
  */
 export function startCase(s: unknown): string {
-  return toParts(s)
-    .map((part) => {
-      const [first = ''] = part
-      return first.toUpperCase() + part.slice(first.length)
-    })
-    .join(' ')
+	return toParts(s)
+		.map((part) => {
+			const [first = ""] = part;
+			return first.toUpperCase() + part.slice(first.length);
+		})
+		.join(" ");
 }
 
 /** Unicode titlecase forms, keyed by lowercase, that no uppercase or range rule can derive. */
 const TITLECASE_FIRST: Readonly<Record<string, string>> = Object.freeze({
-  '\u0149': '\u02BCN',
-  '\u01C6': '\u01C5',
-  '\u01C9': '\u01C8',
-  '\u01CC': '\u01CB',
-  '\u01F3': '\u01F2',
-  '\u1FB2': '\u1FBA\u0345',
-  '\u1FB3': '\u1FBC',
-  '\u1FB4': '\u0386\u0345',
-  '\u1FB7': '\u0391\u0342\u0345',
-  '\u1FC2': '\u1FCA\u0345',
-  '\u1FC3': '\u1FCC',
-  '\u1FC4': '\u0389\u0345',
-  '\u1FC7': '\u0397\u0342\u0345',
-  '\u1FF2': '\u1FFA\u0345',
-  '\u1FF3': '\u1FFC',
-  '\u1FF4': '\u038F\u0345',
-  '\u1FF7': '\u03A9\u0342\u0345'
-})
+	"\u0149": "\u02BCN",
+	"\u01C6": "\u01C5",
+	"\u01C9": "\u01C8",
+	"\u01CC": "\u01CB",
+	"\u01F3": "\u01F2",
+	"\u1FB2": "\u1FBA\u0345",
+	"\u1FB3": "\u1FBC",
+	"\u1FB4": "\u0386\u0345",
+	"\u1FB7": "\u0391\u0342\u0345",
+	"\u1FC2": "\u1FCA\u0345",
+	"\u1FC3": "\u1FCC",
+	"\u1FC4": "\u0389\u0345",
+	"\u1FC7": "\u0397\u0342\u0345",
+	"\u1FF2": "\u1FFA\u0345",
+	"\u1FF3": "\u1FFC",
+	"\u1FF4": "\u038F\u0345",
+	"\u1FF7": "\u03A9\u0342\u0345",
+});
 
 /** Georgian Mkhedruli has an uppercase (Mtavruli), but a letter's titlecase is itself. */
-const IS_MKHEDRULI = /^[\u10D0-\u10FF]$/
+const IS_MKHEDRULI = /^[\u10D0-\u10FF]$/;
 
 /** Greek letters with ypogegrammeni (U+1F80-U+1FAF): each titlecase form is the lowercase plus 8. */
-const YPOGEGRAMMENI_FIRST = 0x1f80
-const YPOGEGRAMMENI_LAST = 0x1faf
-const YPOGEGRAMMENI_TITLECASE_OFFSET = 8
+const YPOGEGRAMMENI_FIRST = 0x1f80;
+const YPOGEGRAMMENI_LAST = 0x1faf;
+const YPOGEGRAMMENI_TITLECASE_OFFSET = 8;
 
 function titleCaseFirstChar(ch: string): string {
-  if (IS_MKHEDRULI.test(ch)) return ch
-  const lower = ch.toLowerCase()
-  const listed = TITLECASE_FIRST[lower]
-  if (listed !== undefined) return listed
-  const cp = lower.codePointAt(0)
-  if (cp !== undefined && cp >= YPOGEGRAMMENI_FIRST && cp <= YPOGEGRAMMENI_LAST) {
-    return String.fromCodePoint(cp + YPOGEGRAMMENI_TITLECASE_OFFSET)
-  }
-  const upper = ch.toUpperCase()
-  // Multi-char uppercase (e.g. ß -> SS): titlecase is first upper + rest lower.
-  return upper.length > 1 ? upper[0] + upper.slice(1).toLowerCase() : upper
+	if (IS_MKHEDRULI.test(ch)) return ch;
+	const lower = ch.toLowerCase();
+	const listed = TITLECASE_FIRST[lower];
+	if (listed !== undefined) return listed;
+	const cp = lower.codePointAt(0);
+	if (
+		cp !== undefined &&
+		cp >= YPOGEGRAMMENI_FIRST &&
+		cp <= YPOGEGRAMMENI_LAST
+	) {
+		return String.fromCodePoint(cp + YPOGEGRAMMENI_TITLECASE_OFFSET);
+	}
+	const upper = ch.toUpperCase();
+	// Multi-char uppercase (e.g. ß -> SS): titlecase is first upper + rest lower.
+	return upper.length > 1 ? upper[0] + upper.slice(1).toLowerCase() : upper;
 }
 
 /**
@@ -155,9 +161,9 @@ function titleCaseFirstChar(ch: string): string {
  * ```
  */
 export function capitalize(s: unknown): string {
-  const text = toText(s)
-  const [first = ''] = text
-  // Lowercasing the whole string lets a final sigma see the letter before it.
-  const rest = text.toLowerCase().slice(first.toLowerCase().length)
-  return `${titleCaseFirstChar(first)}${rest}`
+	const text = toText(s);
+	const [first = ""] = text;
+	// Lowercasing the whole string lets a final sigma see the letter before it.
+	const rest = text.toLowerCase().slice(first.toLowerCase().length);
+	return `${titleCaseFirstChar(first)}${rest}`;
 }

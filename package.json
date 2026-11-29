@@ -1,117 +1,117 @@
 {
-  "name": "atomic-fns",
-  "version": "2.0.0",
-  "description": "Like Lodash, but for today's platform: collections, object paths, deep equality, decimals, sorted containers, ids, hashing and encoding, with no dependencies.",
-  "type": "module",
-  "sideEffects": false,
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./collections": {
-      "types": "./dist/collections/index.d.ts",
-      "default": "./dist/collections/index.js"
-    },
-    "./object": {
-      "types": "./dist/object/index.d.ts",
-      "default": "./dist/object/index.js"
-    },
-    "./array": {
-      "types": "./dist/array/index.d.ts",
-      "default": "./dist/array/index.js"
-    },
-    "./function": {
-      "types": "./dist/function/index.d.ts",
-      "default": "./dist/function/index.js"
-    },
-    "./async": {
-      "types": "./dist/async/index.d.ts",
-      "default": "./dist/async/index.js"
-    },
-    "./string": {
-      "types": "./dist/string/index.d.ts",
-      "default": "./dist/string/index.js"
-    },
-    "./number": {
-      "types": "./dist/number/index.d.ts",
-      "default": "./dist/number/index.js"
-    },
-    "./random": {
-      "types": "./dist/random/index.d.ts",
-      "default": "./dist/random/index.js"
-    },
-    "./id": {
-      "types": "./dist/id/index.d.ts",
-      "default": "./dist/id/index.js"
-    },
-    "./hash": {
-      "types": "./dist/hash/index.d.ts",
-      "default": "./dist/hash/index.js"
-    },
-    "./encoding": {
-      "types": "./dist/encoding/index.d.ts",
-      "default": "./dist/encoding/index.js"
-    },
-    "./is": {
-      "types": "./dist/is/index.d.ts",
-      "default": "./dist/is/index.js"
-    },
-    "./decimal": {
-      "types": "./dist/decimal/index.d.ts",
-      "default": "./dist/decimal/index.js"
-    }
-  },
-  "files": [
-    "dist"
-  ],
-  "engines": {
-    "node": "^24.22.3 || >=26.13.1"
-  },
-  "scripts": {
-    "lint": "biome check --diagnostic-level=error .",
-    "format": "biome format --write .",
-    "typecheck": "tsc -p .",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/declaration-imports.ts",
-    "test:dist": "node scripts/check-dist.ts",
-    "test:consumer": "node scripts/check-consumer.ts",
-    "lint:pkg": "npm exec -- publint --strict && npm exec -- attw --pack . --profile esm-only",
-    "docs:lint": "node scripts/check-docs.ts",
-    "jsr": "deno publish --dry-run --allow-dirty --set-version $npm_package_version",
-    "check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build && npm run test:dist && npm run test:consumer && npm run lint:pkg && npm run docs:lint && npm run jsr",
-    "prepublishOnly": "npm run check"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/adrian2x/atomic-fns.git"
-  },
-  "homepage": "https://jsr.io/@atomic-stack/atomic-fns",
-  "bugs": {
-    "url": "https://github.com/adrian2x/atomic-fns/issues"
-  },
-  "author": "Adrian Cruz",
-  "license": "Apache-2.0",
-  "keywords": [
-    "lodash",
-    "lodash-es",
-    "utilities",
-    "collections",
-    "decimal",
-    "sorted-map",
-    "deep-equal",
-    "esnext",
-    "atomic-fns"
-  ],
-  "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
-    "@biomejs/biome": "^2.6.5",
-    "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
-    "deno": "^2.9.6",
-    "publint": "^0.3.25",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
-  }
+	"name": "atomic-fns",
+	"version": "2.0.0",
+	"description": "Like Lodash, but for today's platform: collections, object paths, deep equality, decimals, sorted containers, ids, hashing and encoding, with no dependencies.",
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./collections": {
+			"types": "./dist/collections/index.d.ts",
+			"default": "./dist/collections/index.js"
+		},
+		"./object": {
+			"types": "./dist/object/index.d.ts",
+			"default": "./dist/object/index.js"
+		},
+		"./array": {
+			"types": "./dist/array/index.d.ts",
+			"default": "./dist/array/index.js"
+		},
+		"./function": {
+			"types": "./dist/function/index.d.ts",
+			"default": "./dist/function/index.js"
+		},
+		"./async": {
+			"types": "./dist/async/index.d.ts",
+			"default": "./dist/async/index.js"
+		},
+		"./string": {
+			"types": "./dist/string/index.d.ts",
+			"default": "./dist/string/index.js"
+		},
+		"./number": {
+			"types": "./dist/number/index.d.ts",
+			"default": "./dist/number/index.js"
+		},
+		"./random": {
+			"types": "./dist/random/index.d.ts",
+			"default": "./dist/random/index.js"
+		},
+		"./id": {
+			"types": "./dist/id/index.d.ts",
+			"default": "./dist/id/index.js"
+		},
+		"./hash": {
+			"types": "./dist/hash/index.d.ts",
+			"default": "./dist/hash/index.js"
+		},
+		"./encoding": {
+			"types": "./dist/encoding/index.d.ts",
+			"default": "./dist/encoding/index.js"
+		},
+		"./is": {
+			"types": "./dist/is/index.d.ts",
+			"default": "./dist/is/index.js"
+		},
+		"./decimal": {
+			"types": "./dist/decimal/index.d.ts",
+			"default": "./dist/decimal/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"engines": {
+		"node": "^24.22.3 || >=26.13.1"
+	},
+	"scripts": {
+		"lint": "biome check --diagnostic-level=error .",
+		"format": "biome format --write .",
+		"typecheck": "tsc -p .",
+		"test": "vitest run",
+		"test:coverage": "vitest run --coverage",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/declaration-imports.ts",
+		"test:dist": "node scripts/check-dist.ts",
+		"test:consumer": "node scripts/check-consumer.ts",
+		"lint:pkg": "npm exec -- publint --strict && npm exec -- attw --pack . --profile esm-only",
+		"docs:lint": "node scripts/check-docs.ts",
+		"jsr": "deno publish --dry-run --allow-dirty --set-version $npm_package_version",
+		"check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build && npm run test:dist && npm run test:consumer && npm run lint:pkg && npm run docs:lint && npm run jsr",
+		"prepublishOnly": "npm run check"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/adrian2x/atomic-fns.git"
+	},
+	"homepage": "https://jsr.io/@atomic-stack/atomic-fns",
+	"bugs": {
+		"url": "https://github.com/adrian2x/atomic-fns/issues"
+	},
+	"author": "Adrian Cruz",
+	"license": "Apache-2.0",
+	"keywords": [
+		"lodash",
+		"lodash-es",
+		"utilities",
+		"collections",
+		"decimal",
+		"sorted-map",
+		"deep-equal",
+		"esnext",
+		"atomic-fns"
+	],
+	"devDependencies": {
+		"@arethetypeswrong/cli": "^0.18.5",
+		"@biomejs/biome": "^2.6.5",
+		"@types/node": "^26.6.6",
+		"@vitest/coverage-v8": "^5.1.0",
+		"deno": "^2.9.6",
+		"publint": "^0.3.25",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.0"
+	}
 }

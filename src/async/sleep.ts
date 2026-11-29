@@ -1,15 +1,15 @@
-import { timerWait } from '../internal/timer.ts'
+import { timerWait } from "../internal/timer.ts";
 
 /** Options for {@link sleep}. */
 export interface SleepOptions {
-  /** Rejects the wait with the signal's `reason` when it aborts. */
-  signal?: AbortSignal
+	/** Rejects the wait with the signal's `reason` when it aborts. */
+	signal?: AbortSignal;
 }
 
 /** Options for {@link timeout}. */
 export interface TimeoutOptions {
-  /** Rejects with the signal's `reason` when it aborts before the promise settles. */
-  signal?: AbortSignal
+	/** Rejects with the signal's `reason` when it aborts before the promise settles. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -29,23 +29,23 @@ export interface TimeoutOptions {
  * ```
  */
 export function sleep(ms: number, options?: SleepOptions): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const delay = timerWait(ms, 'ms')
-    const signal = options?.signal
-    if (signal?.aborted) {
-      reject(signal.reason)
-      return
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      reject(signal?.reason)
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, delay)
-  })
+	return new Promise<void>((resolve, reject) => {
+		const delay = timerWait(ms, "ms");
+		const signal = options?.signal;
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, delay);
+	});
 }
 
 /**
@@ -63,32 +63,32 @@ export function sleep(ms: number, options?: SleepOptions): Promise<void> {
  * ```
  */
 export function timeout<T>(
-  promise: PromiseLike<T> | T,
-  ms: number,
-  options?: TimeoutOptions
+	promise: PromiseLike<T> | T,
+	ms: number,
+	options?: TimeoutOptions,
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const signal = options?.signal
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const settle = (): void => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-    }
-    const onAbort = (): void => {
-      settle()
-      reject(signal?.reason)
-    }
-    // Subscribe before any early exit so a later rejection of `promise` is always handled.
-    Promise.resolve(promise).finally(settle).then(resolve, reject)
-    const delay = timerWait(ms, 'ms')
-    if (signal?.aborted) {
-      reject(signal.reason)
-      return
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    timer = setTimeout(() => {
-      settle()
-      reject(new DOMException('The operation timed out.', 'TimeoutError'))
-    }, delay)
-  })
+	return new Promise<T>((resolve, reject) => {
+		const signal = options?.signal;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const settle = (): void => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+		};
+		const onAbort = (): void => {
+			settle();
+			reject(signal?.reason);
+		};
+		// Subscribe before any early exit so a later rejection of `promise` is always handled.
+		Promise.resolve(promise).finally(settle).then(resolve, reject);
+		const delay = timerWait(ms, "ms");
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
+		signal?.addEventListener("abort", onAbort, { once: true });
+		timer = setTimeout(() => {
+			settle();
+			reject(new DOMException("The operation timed out.", "TimeoutError"));
+		}, delay);
+	});
 }

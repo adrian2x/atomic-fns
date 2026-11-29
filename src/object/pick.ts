@@ -2,68 +2,76 @@
  * Copies with some keys: `pick`, `omit`, `pickBy`, `omitBy`.
  */
 
-import { isPlainObject } from '../is/isPlainObject.ts'
-import { enumerableKeys, isEnumerable } from '../internal/keys.ts'
-import { assertNotHugeSparse, isCanonicalArrayIndex, walkArrayIndices } from '../internal/sparse.ts'
-import { enterDepth, exitDepth, guardDepth } from '../internal/walk.ts'
-import { type Path, parsePath, writeKey } from './parsePath.ts'
-import { reachesPrototype } from './path.ts'
+import { isPlainObject } from "../is/isPlainObject.ts";
+import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
+import {
+	assertNotHugeSparse,
+	isCanonicalArrayIndex,
+	walkArrayIndices,
+} from "../internal/sparse.ts";
+import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
+import { type Path, parsePath, writeKey } from "./parsePath.ts";
+import { reachesPrototype } from "./path.ts";
 
 /** One path or a list of them; in a list, each entry is a path or a single key. */
-export type Paths = string | readonly (Path | PropertyKey)[]
+export type Paths = string | readonly (Path | PropertyKey)[];
 
 /**
  * Keys for the precise {@link pick}/{@link omit} overloads, excluding arrays, index
  * signatures, and string keys containing path syntax (`.`, `[` or `]`).
  */
 export type PlainKey<T> = T extends readonly unknown[]
-  ? never
-  : string extends keyof T
-    ? never
-    : number extends keyof T
-      ? never
-      : symbol extends keyof T
-        ? never
-        : Exclude<keyof T, `${string}${'.' | '[' | ']'}${string}`>
+	? never
+	: string extends keyof T
+		? never
+		: number extends keyof T
+			? never
+			: symbol extends keyof T
+				? never
+				: Exclude<keyof T, `${string}${"." | "[" | "]"}${string}`>;
 
 /**
  * What {@link pickBy} and {@link omitBy} return: a plain object, so an array's elements come back
  * under their index keys.
  */
-export type PickedBy<T> = T extends readonly unknown[] ? Record<string, T[number]> : Partial<T>
+export type PickedBy<T> = T extends readonly unknown[]
+	? Record<string, T[number]>
+	: Partial<T>;
 
 function toPathList(paths: Paths): PropertyKey[][] {
-  if (typeof paths === 'string') return [parsePath(paths)]
-  if (!Array.isArray(paths))
-    throw new TypeError(`expected a path or a list of paths, got ${typeof paths}`)
-  assertNotHugeSparse(paths as unknown[])
-  return Array.from(paths as readonly unknown[], (path) =>
-    typeof path === 'string' || Array.isArray(path)
-      ? parsePath(path as Path)
-      : parsePath([path as PropertyKey])
-  )
+	if (typeof paths === "string") return [parsePath(paths)];
+	if (!Array.isArray(paths))
+		throw new TypeError(
+			`expected a path or a list of paths, got ${typeof paths}`,
+		);
+	assertNotHugeSparse(paths as unknown[]);
+	return Array.from(paths as readonly unknown[], (path) =>
+		typeof path === "string" || Array.isArray(path)
+			? parsePath(path as Path)
+			: parsePath([path as PropertyKey]),
+	);
 }
 
 interface Trie {
-  kids?: Map<PropertyKey, Trie>
-  /** A path ends here. */
-  leaf?: boolean
-  /** The output node built for this trie node, by `pick`. */
-  out?: object
+	kids?: Map<PropertyKey, Trie>;
+	/** A path ends here. */
+	leaf?: boolean;
+	/** The output node built for this trie node, by `pick`. */
+	out?: object;
 }
 
 function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
-  let node = root
-  for (const part of parts) {
-    node.kids ??= new Map()
-    let next = node.kids.get(part)
-    if (next === undefined) {
-      next = {}
-      node.kids.set(part, next)
-    }
-    node = next
-  }
-  return node
+	let node = root;
+	for (const part of parts) {
+		node.kids ??= new Map();
+		let next = node.kids.get(part);
+		if (next === undefined) {
+			next = {};
+			node.kids.set(part, next);
+		}
+		node = next;
+	}
+	return node;
 }
 
 /**
@@ -85,120 +93,138 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * ```
  */
 export function pick<T extends object, const P extends readonly PlainKey<T>[]>(
-  obj: T &
-    (T extends readonly unknown[]
-      ? never
-      : string extends keyof T
-        ? never
-        : number extends keyof T
-          ? never
-          : symbol extends keyof T
-            ? never
-            : unknown),
-  paths: P
-): number extends P['length']
-  ? Partial<Pick<T, P[number]>>
-  : true extends {
-        [I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]] ? false : true
-      }[number]
-    ? Partial<T>
-    : Pick<T, P[number]>
+	obj: T &
+		(T extends readonly unknown[]
+			? never
+			: string extends keyof T
+				? never
+				: number extends keyof T
+					? never
+					: symbol extends keyof T
+						? never
+						: unknown),
+	paths: P,
+): number extends P["length"]
+	? Partial<Pick<T, P[number]>>
+	: true extends {
+				[I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]]
+					? false
+					: true;
+			}[number]
+		? Partial<T>
+		: Pick<T, P[number]>;
 /** {@link pick} with paths or keys that cannot determine an exact set of properties. */
-export function pick<T>(obj: T, paths: Paths): Partial<T>
+export function pick<T>(obj: T, paths: Paths): Partial<T>;
 export function pick<T>(obj: T, paths: Paths): Partial<T> {
-  const list = toPathList(paths)
-  const root: Trie = { out: {} }
-  pathLoop: for (const parts of list) {
-    if (parts.length === 0) continue
-    let src: unknown = obj
-    let node = root
-    /** `nodes[i]` is the trie node for `parts[i]`, `sources[i]` the container it is read from. */
-    const nodes: Trie[] = []
-    const sources: unknown[] = []
-    for (const key of parts) {
-      sources.push(src)
-      node = nodeAt(node, [key])
-      nodes.push(node)
-      if (node.leaf || src === null || src === undefined) continue pathLoop
-      const base = Object(src) as object
-      if (reachesPrototype(base, key) || !Object.hasOwn(base, key)) continue pathLoop
-      src = (base as Record<PropertyKey, unknown>)[key]
-    }
-    node.leaf = true
-    let parent = root
-    for (let i = 0; i < parts.length - 1; i++) {
-      const child = nodes[i]
-      if (child.out === undefined) {
-        const next = parts[i + 1]
-        const index = typeof next === 'string' && isCanonicalArrayIndex(next)
-        child.out = Array.isArray(sources[i + 1]) && index ? [] : {}
-        writeKey(parent.out as object, parts[i], child.out)
-      }
-      parent = child
-    }
-    writeKey(parent.out as object, parts[parts.length - 1], src)
-  }
-  return root.out as Partial<T>
+	const list = toPathList(paths);
+	const root: Trie = { out: {} };
+	pathLoop: for (const parts of list) {
+		if (parts.length === 0) continue;
+		let src: unknown = obj;
+		let node = root;
+		/** `nodes[i]` is the trie node for `parts[i]`, `sources[i]` the container it is read from. */
+		const nodes: Trie[] = [];
+		const sources: unknown[] = [];
+		for (const key of parts) {
+			sources.push(src);
+			node = nodeAt(node, [key]);
+			nodes.push(node);
+			if (node.leaf || src === null || src === undefined) continue pathLoop;
+			const base = Object(src) as object;
+			if (reachesPrototype(base, key) || !Object.hasOwn(base, key))
+				continue pathLoop;
+			src = (base as Record<PropertyKey, unknown>)[key];
+		}
+		node.leaf = true;
+		let parent = root;
+		for (let i = 0; i < parts.length - 1; i++) {
+			const child = nodes[i];
+			if (child.out === undefined) {
+				const next = parts[i + 1];
+				const index = typeof next === "string" && isCanonicalArrayIndex(next);
+				child.out = Array.isArray(sources[i + 1]) && index ? [] : {};
+				writeKey(parent.out as object, parts[i], child.out);
+			}
+			parent = child;
+		}
+		writeKey(parent.out as object, parts[parts.length - 1], src);
+	}
+	return root.out as Partial<T>;
 }
 
 /** An array whose prototype is `Array.prototype` of this realm or of another one: not a subclass. */
 function isUnsubclassedArray(x: unknown): x is unknown[] {
-  if (!Array.isArray(x)) return false
-  const proto: unknown = Object.getPrototypeOf(x)
-  return (
-    proto === Array.prototype ||
-    (Array.isArray(proto) && isPlainObject(Object.getPrototypeOf(proto)))
-  )
+	if (!Array.isArray(x)) return false;
+	const proto: unknown = Object.getPrototypeOf(x);
+	return (
+		proto === Array.prototype ||
+		(Array.isArray(proto) && isPlainObject(Object.getPrototypeOf(proto)))
+	);
 }
 
 /** An own `toJSON` function or accessor, which a copy would lose or keep bound to the source. */
 function hasOwnToJSON(x: object): boolean {
-  const desc = Object.getOwnPropertyDescriptor(x, 'toJSON')
-  if (desc === undefined) return false
-  return desc.get !== undefined || desc.set !== undefined || typeof desc.value === 'function'
+	const desc = Object.getOwnPropertyDescriptor(x, "toJSON");
+	if (desc === undefined) return false;
+	return (
+		desc.get !== undefined ||
+		desc.set !== undefined ||
+		typeof desc.value === "function"
+	);
 }
 
 function isOmitContainer(x: unknown): x is object {
-  return (isUnsubclassedArray(x) || isPlainObject(x)) && !hasOwnToJSON(x)
+	return (isUnsubclassedArray(x) || isPlainObject(x)) && !hasOwnToJSON(x);
 }
 
 function omitIn(value: object, trie: Trie): object {
-  enterDepth()
-  try {
-    let out: object
-    let keys: (string | symbol)[]
-    if (Array.isArray(value)) {
-      const array: unknown[] = []
-      array.length = value.length
-      walkArrayIndices(value, (event) => {
-        if (event.kind !== 'index') return
-        const child = trie.kids?.get(String(event.index))
-        if (child?.leaf) return
-        const element = value[event.index]
-        array[event.index] = child?.kids ? omitStep(element, child) : element
-      })
-      out = array
-      keys = Object.getOwnPropertySymbols(value).filter((key) => isEnumerable(value, key))
-    } else {
-      out = Object.getPrototypeOf(value) === null ? Object.create(null) : {}
-      keys = enumerableKeys(value)
-    }
-    const record = value as Record<PropertyKey, unknown>
-    for (const key of keys) {
-      const child = trie.kids?.get(key)
-      if (child?.leaf) continue
-      writeKey(out, key, child?.kids ? omitStep(record[key], child) : record[key])
-    }
-    return out
-  } finally {
-    exitDepth()
-  }
+	enterDepth();
+	try {
+		let out: object;
+		let keys: (string | symbol)[];
+		if (Array.isArray(value)) {
+			const array: unknown[] = [];
+			array.length = value.length;
+			walkArrayIndices(value, (event) => {
+				if (event.kind !== "index") return;
+				const child = trie.kids?.get(String(event.index));
+				if (child?.leaf) return;
+				const element = value[event.index];
+				array[event.index] = child?.kids ? omitStep(element, child) : element;
+			});
+			out = array;
+			keys = Object.getOwnPropertySymbols(value).filter((key) =>
+				isEnumerable(value, key),
+			);
+		} else {
+			out = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+			keys = enumerableKeys(value);
+		}
+		const record = value as Record<PropertyKey, unknown>;
+		for (const key of keys) {
+			const child = trie.kids?.get(key);
+			if (child?.leaf) continue;
+			writeKey(
+				out,
+				key,
+				child?.kids ? omitStep(record[key], child) : record[key],
+			);
+		}
+		return out;
+	} finally {
+		exitDepth();
+	}
 }
 
 function omitStep(value: unknown, trie: Trie): unknown {
-  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return value
-  if (!isOmitContainer(value)) throw new TypeError('omit cannot copy a non-plain object')
-  return omitIn(value, trie)
+	if (
+		value === null ||
+		(typeof value !== "object" && typeof value !== "function")
+	)
+		return value;
+	if (!isOmitContainer(value))
+		throw new TypeError("omit cannot copy a non-plain object");
+	return omitIn(value, trie);
 }
 
 /**
@@ -222,33 +248,43 @@ function omitStep(value: unknown, trie: Trie): unknown {
  * ```
  */
 export function omit<T extends object, const P extends readonly PlainKey<T>[]>(
-  obj: T &
-    (T extends readonly unknown[]
-      ? never
-      : string extends keyof T
-        ? never
-        : number extends keyof T
-          ? never
-          : symbol extends keyof T
-            ? never
-            : unknown),
-  paths: P
-): number extends P['length']
-  ? Partial<Omit<T, P[number]>>
-  : true extends {
-        [I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]] ? false : true
-      }[number]
-    ? Partial<T>
-    : Omit<T, P[number]>
+	obj: T &
+		(T extends readonly unknown[]
+			? never
+			: string extends keyof T
+				? never
+				: number extends keyof T
+					? never
+					: symbol extends keyof T
+						? never
+						: unknown),
+	paths: P,
+): number extends P["length"]
+	? Partial<Omit<T, P[number]>>
+	: true extends {
+				[I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]]
+					? false
+					: true;
+			}[number]
+		? Partial<T>
+		: Omit<T, P[number]>;
 /** {@link omit} with paths or keys that cannot determine an exact set of properties. */
-export function omit<T extends object>(obj: T | null | undefined, paths: Paths): Partial<T>
-export function omit<T extends object>(obj: T | null | undefined, paths: Paths): Partial<T> {
-  const list = toPathList(paths)
-  if (obj === null || obj === undefined) return {} as Partial<T>
-  if (!isOmitContainer(obj)) throw new TypeError('omit takes a plain object or array')
-  const trie: Trie = {}
-  for (const parts of list) if (parts.length > 0) nodeAt(trie, parts).leaf = true
-  return guardDepth(() => omitIn(obj, trie)) as Partial<T>
+export function omit<T extends object>(
+	obj: T | null | undefined,
+	paths: Paths,
+): Partial<T>;
+export function omit<T extends object>(
+	obj: T | null | undefined,
+	paths: Paths,
+): Partial<T> {
+	const list = toPathList(paths);
+	if (obj === null || obj === undefined) return {} as Partial<T>;
+	if (!isOmitContainer(obj))
+		throw new TypeError("omit takes a plain object or array");
+	const trie: Trie = {};
+	for (const parts of list)
+		if (parts.length > 0) nodeAt(trie, parts).leaf = true;
+	return guardDepth(() => omitIn(obj, trie)) as Partial<T>;
 }
 
 /**
@@ -262,17 +298,18 @@ export function omit<T extends object>(obj: T | null | undefined, paths: Paths):
  * ```
  */
 export function pickBy<T extends object>(
-  obj: T | null | undefined,
-  predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown
+	obj: T | null | undefined,
+	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T> {
-  const out = {} as PickedBy<T>
-  if (obj === null || obj === undefined) return out
-  const record = obj as Record<string, unknown>
-  for (const key of Object.keys(record)) {
-    const value = record[key]
-    if (predicate(value as T[keyof T], key as keyof T & string, obj)) writeKey(out, key, value)
-  }
-  return out
+	const out = {} as PickedBy<T>;
+	if (obj === null || obj === undefined) return out;
+	const record = obj as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		const value = record[key];
+		if (predicate(value as T[keyof T], key as keyof T & string, obj))
+			writeKey(out, key, value);
+	}
+	return out;
 }
 
 /**
@@ -287,8 +324,8 @@ export function pickBy<T extends object>(
  * ```
  */
 export function omitBy<T extends object>(
-  obj: T | null | undefined,
-  predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown
+	obj: T | null | undefined,
+	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T> {
-  return pickBy(obj, (value, key, all) => !predicate(value, key, all))
+	return pickBy(obj, (value, key, all) => !predicate(value, key, all));
 }

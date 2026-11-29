@@ -1,14 +1,14 @@
-import { assertNotHugeSparse, walkArray } from './arrayKeys.ts'
+import { assertNotHugeSparse, walkArray } from "./arrayKeys.ts";
 
 function isIterable(x: unknown): x is Iterable<unknown> {
-  if (x == null) return false
-  return typeof (x as Iterable<unknown>)[Symbol.iterator] === 'function'
+	if (x == null) return false;
+	return typeof (x as Iterable<unknown>)[Symbol.iterator] === "function";
 }
 
 /** Return `value` typed as an iterable; throw `TypeError` before allocating when it is not one. */
 export function requireIterable<T>(value: unknown): Iterable<T> {
-  if (!isIterable(value)) throw new TypeError('expected an iterable')
-  return value as Iterable<T>
+	if (!isIterable(value)) throw new TypeError("expected an iterable");
+	return value as Iterable<T>;
 }
 
 /**
@@ -17,7 +17,9 @@ export function requireIterable<T>(value: unknown): Iterable<T> {
  * `[Symbol.iterator]` iterates however that method says and is treated as any other iterable.
  */
 export function iteratesAsArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value[Symbol.iterator] === Array.prototype.values
+	return (
+		Array.isArray(value) && value[Symbol.iterator] === Array.prototype.values
+	);
 }
 
 /**
@@ -27,11 +29,11 @@ export function iteratesAsArray(value: unknown): value is unknown[] {
  * `RangeError`, both before allocating.
  */
 export function arrayFromIterable<T>(value: unknown): T[] {
-  const it = requireIterable<T>(value)
-  if (iteratesAsArray(it)) assertNotHugeSparse(it)
-  const out: T[] = []
-  for (const x of it) out.push(x)
-  return out
+	const it = requireIterable<T>(value);
+	if (iteratesAsArray(it)) assertNotHugeSparse(it);
+	const out: T[] = [];
+	for (const x of it) out.push(x);
+	return out;
 }
 
 /**
@@ -39,18 +41,18 @@ export function arrayFromIterable<T>(value: unknown): T[] {
  * `RangeError`, both before allocating.
  */
 export function arrayFromIterableMap<U>(
-  value: unknown,
-  mapFn: (item: unknown, index: number) => U
+	value: unknown,
+	mapFn: (item: unknown, index: number) => U,
 ): U[] {
-  const it = requireIterable(value)
-  if (iteratesAsArray(it)) assertNotHugeSparse(it)
-  const out: U[] = []
-  let i = 0
-  for (const x of it) {
-    out.push(mapFn(x, i))
-    i++
-  }
-  return out
+	const it = requireIterable(value);
+	if (iteratesAsArray(it)) assertNotHugeSparse(it);
+	const out: U[] = [];
+	let i = 0;
+	for (const x of it) {
+		out.push(mapFn(x, i));
+		i++;
+	}
+	return out;
 }
 
 /**
@@ -58,11 +60,11 @@ export function arrayFromIterableMap<U>(
  * `undefined` at the run's start index. Return `false` from `visit` to stop.
  */
 export function forEachArrayElement<T>(
-  arr: T[],
-  visit: (value: T, index: number) => boolean | undefined
+	arr: T[],
+	visit: (value: T, index: number) => boolean | undefined,
 ): void {
-  walkArray(arr, (ev) => {
-    if (ev.kind === 'value') return visit(ev.value as T, ev.index)
-    return visit(undefined as T, ev.start)
-  })
+	walkArray(arr, (ev) => {
+		if (ev.kind === "value") return visit(ev.value as T, ev.index);
+		return visit(undefined as T, ev.start);
+	});
 }

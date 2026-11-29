@@ -1,7 +1,7 @@
-import { bytesToHex, isArrayBuffer, toBytes } from '../internal/bytes.ts'
+import { bytesToHex, isArrayBuffer, toBytes } from "../internal/bytes.ts";
 
 /** The digest algorithms every `crypto.subtle` implementation supports. */
-export type DigestAlgorithm = 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512'
+export type DigestAlgorithm = "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512";
 
 /**
  * Cryptographic digest of `data` as a lowercase hex string, through `crypto.subtle.digest`. A
@@ -19,14 +19,15 @@ export type DigestAlgorithm = 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512'
  * ```
  */
 export async function digest(
-  algorithm: DigestAlgorithm,
-  data: string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView
+	algorithm: DigestAlgorithm,
+	data: string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
 ): Promise<string> {
-  const subtle = (globalThis.crypto as Crypto | undefined)?.subtle
-  if (subtle === undefined) throw new TypeError('crypto.subtle is not available')
-  const view = toBytes(data)
-  const bytes = isArrayBuffer(view.buffer)
-    ? new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
-    : view.slice()
-  return bytesToHex(new Uint8Array(await subtle.digest(algorithm, bytes)))
+	const subtle = (globalThis.crypto as Crypto | undefined)?.subtle;
+	if (subtle === undefined)
+		throw new TypeError("crypto.subtle is not available");
+	const view = toBytes(data);
+	const bytes = isArrayBuffer(view.buffer)
+		? new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+		: view.slice();
+	return bytesToHex(new Uint8Array(await subtle.digest(algorithm, bytes)));
 }

@@ -1,20 +1,25 @@
-import { round } from './round.ts'
+import { round } from "./round.ts";
 
 /** Adds the numbers of `values` from left to right and counts them. */
-function total(values: Iterable<number>, name: string): { sum: number; count: number } {
-  if (values == null || typeof values[Symbol.iterator] !== 'function') {
-    const received = values === null ? 'null' : typeof values
-    throw new TypeError(`${name} expects an iterable of numbers, got ${received}`)
-  }
-  let sum = 0
-  let count = 0
-  for (const value of values) {
-    if (typeof value !== 'number')
-      throw new TypeError(`${name} expects numbers, got ${typeof value}`)
-    sum += value
-    count++
-  }
-  return { sum, count }
+function total(
+	values: Iterable<number>,
+	name: string,
+): { sum: number; count: number } {
+	if (values == null || typeof values[Symbol.iterator] !== "function") {
+		const received = values === null ? "null" : typeof values;
+		throw new TypeError(
+			`${name} expects an iterable of numbers, got ${received}`,
+		);
+	}
+	let sum = 0;
+	let count = 0;
+	for (const value of values) {
+		if (typeof value !== "number")
+			throw new TypeError(`${name} expects numbers, got ${typeof value}`);
+		sum += value;
+		count++;
+	}
+	return { sum, count };
 }
 
 /**
@@ -31,7 +36,7 @@ function total(values: Iterable<number>, name: string): { sum: number; count: nu
  * ```
  */
 export function sum(values: Iterable<number>): number {
-  return total(values, 'sum').sum
+	return total(values, "sum").sum;
 }
 
 /**
@@ -47,48 +52,71 @@ export function sum(values: Iterable<number>): number {
  * ```
  */
 export function mean(values: Iterable<number>): number {
-  const { sum, count } = total(values, 'mean')
-  return sum / count
+	const { sum, count } = total(values, "mean");
+	return sum / count;
 }
 
 /** Options for {@link formatBytes}. */
 export interface FormatBytesOptions {
-  /** A BCP 47 tag or list of tags for the number, as `Intl.NumberFormat` takes. */
-  locale?: Intl.LocalesArgument
-  /** Use powers of 1024 and IEC units (`KiB`, `MiB`) instead of powers of 1000 (`kB`, `MB`). */
-  binary?: boolean
+	/** A BCP 47 tag or list of tags for the number, as `Intl.NumberFormat` takes. */
+	locale?: Intl.LocalesArgument;
+	/** Use powers of 1024 and IEC units (`KiB`, `MiB`) instead of powers of 1000 (`kB`, `MB`). */
+	binary?: boolean;
 }
 
-const DECIMAL_UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'] as const
-const BINARY_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB'] as const
+const DECIMAL_UNITS = [
+	"B",
+	"kB",
+	"MB",
+	"GB",
+	"TB",
+	"PB",
+	"EB",
+	"ZB",
+	"YB",
+] as const;
+const BINARY_UNITS = [
+	"B",
+	"KiB",
+	"MiB",
+	"GiB",
+	"TiB",
+	"PiB",
+	"EiB",
+	"ZiB",
+	"YiB",
+] as const;
 
 /** Fraction digits that show three significant digits below 1000 and none above. */
 function fractionDigits(size: number): number {
-  return size < 10 ? 2 : size < 100 ? 1 : 0
+	return size < 10 ? 2 : size < 100 ? 1 : 0;
 }
 
 /** Rounds a non-negative size to the digits {@link fractionDigits} picks for it. */
 function roundSize(size: number): number {
-  return round(size, fractionDigits(size))
+	return round(size, fractionDigits(size));
 }
 
-const MAX_CACHED_FORMATS = 64
+const MAX_CACHED_FORMATS = 64;
 /** Formats by fraction digits and locale tag, cleared when full since locales may come from requests. */
-const formats = new Map<string, Intl.NumberFormat>()
+const formats = new Map<string, Intl.NumberFormat>();
 
-function numberFormat(locale: Intl.LocalesArgument, digits: number): Intl.NumberFormat {
-  const options = { maximumFractionDigits: digits }
-  // Locale lists and Intl.Locale objects have no cheap exact key, so they are not cached.
-  if (locale !== undefined && typeof locale !== 'string')
-    return new Intl.NumberFormat(locale, options)
-  const key = locale === undefined ? `${digits}` : `${digits} ${locale}`
-  let format = formats.get(key)
-  if (format === undefined) {
-    format = new Intl.NumberFormat(locale, options)
-    if (formats.size >= MAX_CACHED_FORMATS) formats.clear()
-    formats.set(key, format)
-  }
-  return format
+function numberFormat(
+	locale: Intl.LocalesArgument,
+	digits: number,
+): Intl.NumberFormat {
+	const options = { maximumFractionDigits: digits };
+	// Locale lists and Intl.Locale objects have no cheap exact key, so they are not cached.
+	if (locale !== undefined && typeof locale !== "string")
+		return new Intl.NumberFormat(locale, options);
+	const key = locale === undefined ? `${digits}` : `${digits} ${locale}`;
+	let format = formats.get(key);
+	if (format === undefined) {
+		format = new Intl.NumberFormat(locale, options);
+		if (formats.size >= MAX_CACHED_FORMATS) formats.clear();
+		formats.set(key, format);
+	}
+	return format;
 }
 
 /**
@@ -109,21 +137,24 @@ function numberFormat(locale: Intl.LocalesArgument, digits: number): Intl.Number
  * ```
  */
 export function formatBytes(n: number, options?: FormatBytesOptions): string {
-  if (typeof n !== 'number') throw new TypeError('n must be a number')
-  if (!Number.isFinite(n)) throw new RangeError('n must be finite')
-  const binary = options?.binary ?? false
-  const units = binary ? BINARY_UNITS : DECIMAL_UNITS
-  const base = binary ? 1024 : 1000
-  const size = Math.abs(n)
-  let exponent = 0
-  let rounded = roundSize(size)
-  while (exponent < 8 && rounded >= base) {
-    exponent++
-    rounded = roundSize(size / base ** exponent)
-  }
-  // `|| 0` turns the -0 of a negative size that rounds to zero into 0.
-  const value = (n < 0 ? -rounded : rounded) || 0
-  const formatted = numberFormat(options?.locale, fractionDigits(rounded)).format(value)
-  // Intl's `style: 'unit'` would localize the symbols, but it has no IEC units and stops at petabyte.
-  return `${formatted} ${units[exponent]}`
+	if (typeof n !== "number") throw new TypeError("n must be a number");
+	if (!Number.isFinite(n)) throw new RangeError("n must be finite");
+	const binary = options?.binary ?? false;
+	const units = binary ? BINARY_UNITS : DECIMAL_UNITS;
+	const base = binary ? 1024 : 1000;
+	const size = Math.abs(n);
+	let exponent = 0;
+	let rounded = roundSize(size);
+	while (exponent < 8 && rounded >= base) {
+		exponent++;
+		rounded = roundSize(size / base ** exponent);
+	}
+	// `|| 0` turns the -0 of a negative size that rounds to zero into 0.
+	const value = (n < 0 ? -rounded : rounded) || 0;
+	const formatted = numberFormat(
+		options?.locale,
+		fractionDigits(rounded),
+	).format(value);
+	// Intl's `style: 'unit'` would localize the symbols, but it has no IEC units and stops at petabyte.
+	return `${formatted} ${units[exponent]}`;
 }

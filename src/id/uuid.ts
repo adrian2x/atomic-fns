@@ -1,9 +1,9 @@
-import { bytesToHex } from '../internal/bytes.ts'
-import { randomBytes } from '../internal/crypto.ts'
+import { bytesToHex } from "../internal/bytes.ts";
+import { randomBytes } from "../internal/crypto.ts";
 
 function format(bytes: Uint8Array): string {
-  const hex = bytesToHex(bytes)
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+	const hex = bytesToHex(bytes);
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**
@@ -16,16 +16,16 @@ function format(bytes: Uint8Array): string {
  * ```
  */
 export function uuid(): string {
-  const crypto = globalThis.crypto as Crypto | undefined
-  if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID()
-  const bytes = randomBytes(16)
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  return format(bytes)
+	const crypto = globalThis.crypto as Crypto | undefined;
+	if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
+	const bytes = randomBytes(16);
+	bytes[6] = (bytes[6] & 0x0f) | 0x40;
+	bytes[8] = (bytes[8] & 0x3f) | 0x80;
+	return format(bytes);
 }
 
-let lastTime = -1
-let sequence = 0
+let lastTime = -1;
+let sequence = 0;
 
 /**
  * A time-ordered (version 7) UUID, RFC 9562: 48 bits of Unix milliseconds, then a 12-bit sequence
@@ -42,25 +42,25 @@ let sequence = 0
  * ```
  */
 export function uuidv7(): string {
-  const bytes = randomBytes(16)
-  let time = Date.now()
-  if (time > lastTime) {
-    sequence = ((bytes[6] << 8) | bytes[7]) & 0x7ff
-  } else {
-    time = lastTime
-    sequence++
-    if (sequence > 0xfff) {
-      time++
-      sequence = 0
-    }
-  }
-  lastTime = time
-  for (let i = 5; i >= 0; i--) {
-    bytes[i] = time % 256
-    time = Math.floor(time / 256)
-  }
-  bytes[6] = 0x70 | (sequence >> 8)
-  bytes[7] = sequence & 0xff
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  return format(bytes)
+	const bytes = randomBytes(16);
+	let time = Date.now();
+	if (time > lastTime) {
+		sequence = ((bytes[6] << 8) | bytes[7]) & 0x7ff;
+	} else {
+		time = lastTime;
+		sequence++;
+		if (sequence > 0xfff) {
+			time++;
+			sequence = 0;
+		}
+	}
+	lastTime = time;
+	for (let i = 5; i >= 0; i--) {
+		bytes[i] = time % 256;
+		time = Math.floor(time / 256);
+	}
+	bytes[6] = 0x70 | (sequence >> 8);
+	bytes[7] = sequence & 0xff;
+	bytes[8] = (bytes[8] & 0x3f) | 0x80;
+	return format(bytes);
 }

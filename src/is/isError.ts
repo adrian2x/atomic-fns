@@ -1,4 +1,5 @@
-const nativeIsError = (Error as { isError?: (value: unknown) => boolean }).isError
+const nativeIsError = (Error as { isError?: (value: unknown) => boolean })
+	.isError;
 
 /**
  * True for an error from any realm, as `Error.isError` decides. Where the runtime lacks
@@ -13,6 +14,6 @@ const nativeIsError = (Error as { isError?: (value: unknown) => boolean }).isErr
  * ```
  */
 export function isError(value: unknown): value is Error {
-  if (nativeIsError !== undefined) return nativeIsError(value)
-  return Object.prototype.toString.call(value) === '[object Error]'
+	if (nativeIsError !== undefined) return nativeIsError(value);
+	return Object.prototype.toString.call(value) === "[object Error]";
 }

@@ -1,4 +1,4 @@
-import { forEachArrayElement, iteratesAsArray } from './internal/iterable.ts'
+import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
 
 /**
  * A `Set` whose contents cannot change after construction: `add`, `delete` and `clear` throw
@@ -17,52 +17,52 @@ import { forEachArrayElement, iteratesAsArray } from './internal/iterable.ts'
  * ```
  */
 export class FrozenSet<T> extends Set<T> {
-  /**
-   * Create a frozen set holding `iterable`'s values. A plain array is walked in own-element time,
-   * so a huge sparse array costs its elements, not its length.
-   * @param iterable Initial values. `null` means none.
-   * @throws {TypeError} when `iterable` is not iterable.
-   */
-  constructor(iterable?: Iterable<T> | null) {
-    super()
-    if (iterable == null) return
-    if (iteratesAsArray(iterable)) {
-      forEachArrayElement(iterable as T[], (x) => {
-        super.add(x)
-      })
-      return
-    }
-    for (const x of iterable) {
-      super.add(x)
-    }
-  }
+	/**
+	 * Create a frozen set holding `iterable`'s values. A plain array is walked in own-element time,
+	 * so a huge sparse array costs its elements, not its length.
+	 * @param iterable Initial values. `null` means none.
+	 * @throws {TypeError} when `iterable` is not iterable.
+	 */
+	constructor(iterable?: Iterable<T> | null) {
+		super();
+		if (iterable == null) return;
+		if (iteratesAsArray(iterable)) {
+			forEachArrayElement(iterable as T[], (x) => {
+				super.add(x);
+			});
+			return;
+		}
+		for (const x of iterable) {
+			super.add(x);
+		}
+	}
 
-  /**
-   * Rejected: a FrozenSet cannot change.
-   * @throws {TypeError}
-   */
-  override add(_value: T): this {
-    throw new TypeError('FrozenSet is immutable')
-  }
+	/**
+	 * Rejected: a FrozenSet cannot change.
+	 * @throws {TypeError}
+	 */
+	override add(_value: T): this {
+		throw new TypeError("FrozenSet is immutable");
+	}
 
-  /**
-   * Rejected: a FrozenSet cannot change.
-   * @throws {TypeError}
-   */
-  override delete(_value: T): boolean {
-    throw new TypeError('FrozenSet is immutable')
-  }
+	/**
+	 * Rejected: a FrozenSet cannot change.
+	 * @throws {TypeError}
+	 */
+	override delete(_value: T): boolean {
+		throw new TypeError("FrozenSet is immutable");
+	}
 
-  /**
-   * Rejected: a FrozenSet cannot change.
-   * @throws {TypeError}
-   */
-  override clear(): void {
-    throw new TypeError('FrozenSet is immutable')
-  }
+	/**
+	 * Rejected: a FrozenSet cannot change.
+	 * @throws {TypeError}
+	 */
+	override clear(): void {
+		throw new TypeError("FrozenSet is immutable");
+	}
 
-  /** `'FrozenSet'`, for `Object.prototype.toString`. */
-  override get [Symbol.toStringTag](): string {
-    return 'FrozenSet'
-  }
+	/** `'FrozenSet'`, for `Object.prototype.toString`. */
+	override get [Symbol.toStringTag](): string {
+		return "FrozenSet";
+	}
 }

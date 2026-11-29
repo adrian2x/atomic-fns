@@ -2,17 +2,17 @@
  * Reading and writing by path: `get`, `set`, `has`, `unset`.
  */
 
-import { isCanonicalArrayIndex } from '../internal/sparse.ts'
-import { isPlainObject } from '../is/isPlainObject.ts'
-import { DANGEROUS_KEYS, type Path, parsePath, writeKey } from './parsePath.ts'
+import { isCanonicalArrayIndex } from "../internal/sparse.ts";
+import { isPlainObject } from "../is/isPlainObject.ts";
+import { DANGEROUS_KEYS, type Path, parsePath, writeKey } from "./parsePath.ts";
 
 function isContainer(x: unknown): x is object {
-  return (typeof x === 'object' && x !== null) || typeof x === 'function'
+	return (typeof x === "object" && x !== null) || typeof x === "function";
 }
 
 function isOwnData(base: object, key: PropertyKey): boolean {
-  const desc = Object.getOwnPropertyDescriptor(base, key)
-  return desc !== undefined && 'value' in desc
+	const desc = Object.getOwnPropertyDescriptor(base, key);
+	return desc !== undefined && "value" in desc;
 }
 
 /**
@@ -20,16 +20,22 @@ function isOwnData(base: object, key: PropertyKey): boolean {
  * `prototype`, unless it is an own data property of an object that is not a function.
  */
 export function reachesPrototype(base: object, key: PropertyKey): boolean {
-  return DANGEROUS_KEYS.has(key) && (typeof base === 'function' || !isOwnData(base, key))
+	return (
+		DANGEROUS_KEYS.has(key) &&
+		(typeof base === "function" || !isOwnData(base, key))
+	);
 }
 
 function unsafeWrite(base: object, key: PropertyKey): boolean {
-  if (!DANGEROUS_KEYS.has(key)) return false
-  return !((Array.isArray(base) || isPlainObject(base)) && isOwnData(base, key))
+	if (!DANGEROUS_KEYS.has(key)) return false;
+	return !(
+		(Array.isArray(base) || isPlainObject(base)) &&
+		isOwnData(base, key)
+	);
 }
 
 function refuse(key: PropertyKey): TypeError {
-  return new TypeError(`refusing to write through "${String(key)}"`)
+	return new TypeError(`refusing to write through "${String(key)}"`);
 }
 
 /**
@@ -52,16 +58,16 @@ function refuse(key: PropertyKey): TypeError {
  * ```
  */
 export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
-  const segments = parsePath(path)
-  if (segments.length === 0) return defaultValue
-  let cur: unknown = obj
-  for (const key of segments) {
-    if (cur === null || cur === undefined) return defaultValue
-    const base = Object(cur) as object
-    if (reachesPrototype(base, key)) return defaultValue
-    cur = (base as Record<PropertyKey, unknown>)[key]
-  }
-  return cur === undefined ? defaultValue : cur
+	const segments = parsePath(path);
+	if (segments.length === 0) return defaultValue;
+	let cur: unknown = obj;
+	for (const key of segments) {
+		if (cur === null || cur === undefined) return defaultValue;
+		const base = Object(cur) as object;
+		if (reachesPrototype(base, key)) return defaultValue;
+		cur = (base as Record<PropertyKey, unknown>)[key];
+	}
+	return cur === undefined ? defaultValue : cur;
 }
 
 /**
@@ -81,41 +87,56 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
  * ```
  */
 export function has(obj: unknown, path: Path): boolean {
-  const segments = parsePath(path)
-  if (segments.length === 0) return false
-  let cur: unknown = obj
-  for (let i = 0; i < segments.length; i++) {
-    const key = segments[i]
-    if (cur === null || cur === undefined) return false
-    const base = Object(cur) as object
-    if (reachesPrototype(base, key) || !Object.hasOwn(base, key)) return false
-    if (i < segments.length - 1) cur = (base as Record<PropertyKey, unknown>)[key]
-  }
-  return true
+	const segments = parsePath(path);
+	if (segments.length === 0) return false;
+	let cur: unknown = obj;
+	for (let i = 0; i < segments.length; i++) {
+		const key = segments[i];
+		if (cur === null || cur === undefined) return false;
+		const base = Object(cur) as object;
+		if (reachesPrototype(base, key) || !Object.hasOwn(base, key)) return false;
+		if (i < segments.length - 1)
+			cur = (base as Record<PropertyKey, unknown>)[key];
+	}
+	return true;
 }
 
-function growsArray(target: unknown[], key: PropertyKey, value: unknown): boolean {
-  if (key === 'length') return Object(value) === value || Number(value) > target.length
-  return typeof key === 'string' && isCanonicalArrayIndex(key) && Number(key) > target.length
+function growsArray(
+	target: unknown[],
+	key: PropertyKey,
+	value: unknown,
+): boolean {
+	if (key === "length")
+		return Object(value) === value || Number(value) > target.length;
+	return (
+		typeof key === "string" &&
+		isCanonicalArrayIndex(key) &&
+		Number(key) > target.length
+	);
 }
 
-function write(target: object, key: PropertyKey, value: unknown, terminal: boolean): void {
-  if (terminal && (key === 'constructor' || key === 'prototype')) {
-    const desc = Object.getOwnPropertyDescriptor(target, key)
-    if (desc && (!('value' in desc) || !desc.writable)) throw refuse(key)
-    if (desc === undefined) {
-      writeKey(target, key, value)
-      return
-    }
-  } else if (unsafeWrite(target, key)) throw refuse(key)
-  if (Array.isArray(target) && growsArray(target, key, value)) {
-    throw new RangeError(
-      key === 'length'
-        ? 'array length can only shrink, to a primitive number'
-        : `array index ${String(key)} is past the end`
-    )
-  }
-  ;(target as Record<PropertyKey, unknown>)[key] = value
+function write(
+	target: object,
+	key: PropertyKey,
+	value: unknown,
+	terminal: boolean,
+): void {
+	if (terminal && (key === "constructor" || key === "prototype")) {
+		const desc = Object.getOwnPropertyDescriptor(target, key);
+		if (desc && (!("value" in desc) || !desc.writable)) throw refuse(key);
+		if (desc === undefined) {
+			writeKey(target, key, value);
+			return;
+		}
+	} else if (unsafeWrite(target, key)) throw refuse(key);
+	if (Array.isArray(target) && growsArray(target, key, value)) {
+		throw new RangeError(
+			key === "length"
+				? "array length can only shrink, to a primitive number"
+				: `array index ${String(key)} is past the end`,
+		);
+	}
+	(target as Record<PropertyKey, unknown>)[key] = value;
 }
 
 /**
@@ -140,30 +161,33 @@ function write(target: object, key: PropertyKey, value: unknown, terminal: boole
  * ```
  */
 export function set<T>(obj: T, path: Path, value: unknown): T {
-  const segments = parsePath(path)
-  if (!isContainer(obj) || segments.length === 0) return obj
-  const last = segments.length - 1
-  let cur: object = obj
-  let depth = 0
-  for (; depth < last; depth++) {
-    const key = segments[depth]
-    if (unsafeWrite(cur, key)) throw refuse(key)
-    if (!Object.hasOwn(cur, key) && key in cur) {
-      throw new TypeError(`refusing to write through inherited "${String(key)}"`)
-    }
-    const next = (cur as Record<PropertyKey, unknown>)[key]
-    if (!isContainer(next)) break
-    cur = next
-  }
-  let tail = value
-  for (let i = last; i > depth; i--) {
-    const key = segments[i]
-    const fresh = typeof key === 'string' && isCanonicalArrayIndex(key) ? [] : {}
-    write(fresh, key, tail, i === last)
-    tail = fresh
-  }
-  write(cur, segments[depth], tail, depth === last)
-  return obj
+	const segments = parsePath(path);
+	if (!isContainer(obj) || segments.length === 0) return obj;
+	const last = segments.length - 1;
+	let cur: object = obj;
+	let depth = 0;
+	for (; depth < last; depth++) {
+		const key = segments[depth];
+		if (unsafeWrite(cur, key)) throw refuse(key);
+		if (!Object.hasOwn(cur, key) && key in cur) {
+			throw new TypeError(
+				`refusing to write through inherited "${String(key)}"`,
+			);
+		}
+		const next = (cur as Record<PropertyKey, unknown>)[key];
+		if (!isContainer(next)) break;
+		cur = next;
+	}
+	let tail = value;
+	for (let i = last; i > depth; i--) {
+		const key = segments[i];
+		const fresh =
+			typeof key === "string" && isCanonicalArrayIndex(key) ? [] : {};
+		write(fresh, key, tail, i === last);
+		tail = fresh;
+	}
+	write(cur, segments[depth], tail, depth === last);
+	return obj;
 }
 
 /**
@@ -183,18 +207,18 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * ```
  */
 export function unset(obj: unknown, path: Path): boolean {
-  const segments = parsePath(path)
-  if (segments.length === 0) return true
-  let cur: unknown = obj
-  for (let i = 0; i < segments.length - 1; i++) {
-    if (!isContainer(cur)) return true
-    const key = segments[i]
-    if (unsafeWrite(cur, key)) return false
-    if (!Object.hasOwn(cur, key)) return !(key in cur)
-    cur = (cur as Record<PropertyKey, unknown>)[key]
-  }
-  if (!isContainer(cur)) return true
-  const key = segments[segments.length - 1]
-  if (unsafeWrite(cur, key)) return false
-  return Reflect.deleteProperty(cur, key)
+	const segments = parsePath(path);
+	if (segments.length === 0) return true;
+	let cur: unknown = obj;
+	for (let i = 0; i < segments.length - 1; i++) {
+		if (!isContainer(cur)) return true;
+		const key = segments[i];
+		if (unsafeWrite(cur, key)) return false;
+		if (!Object.hasOwn(cur, key)) return !(key in cur);
+		cur = (cur as Record<PropertyKey, unknown>)[key];
+	}
+	if (!isContainer(cur)) return true;
+	const key = segments[segments.length - 1];
+	if (unsafeWrite(cur, key)) return false;
+	return Reflect.deleteProperty(cur, key);
 }
