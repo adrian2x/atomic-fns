@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Trie } from "../../src/collections/index.ts";
 
 describe("Trie", () => {
-	it("empty", () => {
+	it("an empty trie has size 0 and does not contain the empty word", () => {
 		const tree = new Trie();
 		expect(tree.size).toBe(0);
 		expect(tree.has("")).toBe(false);
@@ -81,7 +81,7 @@ describe("Trie", () => {
 		expect(tree.delete("")).toBe(false);
 	});
 
-	it("200k-char word", () => {
+	it("a 200k-char word adds, finds and deletes", () => {
 		const word = "x".repeat(200_000);
 		const tree = new Trie();
 		tree.add(word);

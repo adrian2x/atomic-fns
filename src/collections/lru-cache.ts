@@ -7,8 +7,6 @@ interface Entry<K, V> {
 
 // Recency lives in a linked list. Keeping it in a Map's insertion order would need a delete and a
 // set per hit, and V8 scans the slots those leave behind, so hot keys and evictions cost O(capacity).
-// State lives in a plain non-enumerable property rather than `#private` fields, so a cache wrapped
-// in a `Proxy` keeps working.
 interface State<K, V> {
 	readonly items: Map<K, Entry<K, V>>;
 	readonly capacity: number;
@@ -61,6 +59,8 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
  * ```
  */
 export class LRUCache<K = unknown, V = unknown> {
+	// State lives in a plain non-enumerable property rather than `#private` fields, so a cache wrapped
+	// in a `Proxy` keeps working.
 	declare private readonly state: State<K, V>;
 
 	/**
@@ -145,7 +145,8 @@ export class LRUCache<K = unknown, V = unknown> {
 		const entry = state.items.get(key);
 		if (entry === undefined) return false;
 		unlink(state, entry);
-		return state.items.delete(key);
+		state.items.delete(key);
+		return true;
 	}
 
 	/** The number of entries. */
@@ -193,7 +194,7 @@ export class LRUCache<K = unknown, V = unknown> {
 			Reflect.apply(callback, thisArg, [v, k, this]);
 	}
 
-	/** `[key, value]` pairs, least to most recently used. */
+	/** Same as {@link entries}. */
 	[Symbol.iterator](): IteratorObject<[K, V]> {
 		return this.entries();
 	}

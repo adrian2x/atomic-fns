@@ -1,8 +1,11 @@
-import { assertNotHugeSparse } from "./internal/arrayKeys.ts";
 import { sameValueZero } from "../internal/compare.ts";
+import { assertNotHugeSparse } from "../internal/sparse.ts";
+import { MAX_ECHO } from "../internal/truncate.ts";
 import { iteratesAsArray, requireIterable } from "./internal/iterable.ts";
 
 const MIN_CAPACITY = 8;
+
+type Storage<T> = { [i: number]: T; length: number };
 
 /**
  * A double-ended queue on a ring buffer, with Array's method names: `push` and `pop` at the end,
@@ -19,17 +22,13 @@ const MIN_CAPACITY = 8;
  * ```
  */
 export class Deque<T> {
-	#buf: { [i: number]: T; length: number };
+	#buf: Storage<T>;
 	#cap: number;
 	#head = 0;
 	#size = 0;
 	readonly #maxlen: number | undefined;
-	readonly #arrType:
-		| (new (
-				n: number,
-		  ) => { [i: number]: T; length: number })
-		| undefined;
-	readonly #empty: T;
+	readonly #arrType: (new (n: number) => Storage<T>) | undefined;
+	readonly #emptySlot: T;
 
 	/**
 	 * Create a deque holding `items`, in order.
@@ -67,7 +66,7 @@ export class Deque<T> {
 		}
 		this.#maxlen = maxlen === Infinity ? undefined : maxlen;
 		this.#arrType = options?.arrType;
-		this.#empty = this.#alloc(1)[0];
+		this.#emptySlot = this.#alloc(1)[0];
 
 		const source = requireIterable<T>(items ?? []);
 		if (iteratesAsArray(source)) assertNotHugeSparse(source);
@@ -129,7 +128,7 @@ export class Deque<T> {
 		if (this.#size === 0) return undefined;
 		const j = this.#phys(this.#size - 1);
 		const x = this.#buf[j];
-		this.#buf[j] = this.#empty;
+		this.#buf[j] = this.#emptySlot;
 		this.#size--;
 		return x;
 	}
@@ -140,7 +139,7 @@ export class Deque<T> {
 	shift(): T | undefined {
 		if (this.#size === 0) return undefined;
 		const x = this.#buf[this.#head];
-		this.#buf[this.#head] = this.#empty;
+		this.#buf[this.#head] = this.#emptySlot;
 		this.#head = (this.#head + 1) % this.#cap;
 		this.#size--;
 		return x;
@@ -151,7 +150,7 @@ export class Deque<T> {
 	 * The index coerces as in `Array.prototype.at`; values that coerce to `NaN` mean `0`.
 	 */
 	at(i: number): T | undefined {
-		const idx = this.#fromEnd(i);
+		const idx = this.#normalizeIndex(i);
 		if (idx < 0 || idx >= this.#size) return undefined;
 		return this.#buf[this.#phys(idx)];
 	}
@@ -162,9 +161,11 @@ export class Deque<T> {
 	 * @throws {RangeError} when the index is out of range.
 	 */
 	set(i: number, v: T): this {
-		const idx = this.#fromEnd(i);
+		const idx = this.#normalizeIndex(i);
 		if (idx < 0 || idx >= this.#size) {
-			throw new RangeError(`index ${String(i).slice(0, 40)} out of range`);
+			throw new RangeError(
+				`index ${String(i).slice(0, MAX_ECHO)} out of range`,
+			);
 		}
 		this.#buf[this.#phys(idx)] = v;
 		return this;
@@ -200,13 +201,13 @@ export class Deque<T> {
 		for (let i = 0; i < this.#size; i++) yield [i, this.#buf[this.#phys(i)]];
 	}
 
-	/** The elements, front to back. */
+	/** Same as {@link values}. */
 	[Symbol.iterator](): Generator<T> {
 		return this.values();
 	}
 
 	/** Index `i` as `Array.prototype.at` reads it: truncated, `NaN` as `0`, negative from the end. */
-	#fromEnd(i: number): number {
+	#normalizeIndex(i: number): number {
 		const idx = Math.trunc(i) || 0;
 		return idx < 0 ? idx + this.#size : idx;
 	}
@@ -215,7 +216,7 @@ export class Deque<T> {
 		return (this.#head + i) % this.#cap;
 	}
 
-	#alloc(n: number): { [i: number]: T; length: number } {
+	#alloc(n: number): Storage<T> {
 		if (this.#arrType) return new this.#arrType(n);
 		return new Array<T>(n);
 	}
@@ -242,7 +243,7 @@ export class Deque<T> {
 		const j = this.#phys(this.#size);
 		this.#buf[j] = x;
 		if (atMaxlen) {
-			if (j !== this.#head) this.#buf[this.#head] = this.#empty;
+			if (j !== this.#head) this.#buf[this.#head] = this.#emptySlot;
 			this.#head = (this.#head + 1) % this.#cap;
 		} else {
 			this.#size++;
@@ -257,7 +258,7 @@ export class Deque<T> {
 		this.#buf[j] = x;
 		if (atMaxlen) {
 			const back = this.#phys(this.#size - 1);
-			if (j !== back) this.#buf[back] = this.#empty;
+			if (j !== back) this.#buf[back] = this.#emptySlot;
 		} else {
 			this.#size++;
 		}

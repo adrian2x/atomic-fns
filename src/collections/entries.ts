@@ -1,7 +1,4 @@
-/**
- * What a collection holds: `keys`, `values`, `entries`, `size`, `isEmpty`, `includes`.
- */
-
+import { sameValueZero } from "../internal/compare.ts";
 import {
 	isMap,
 	isSet,
@@ -148,8 +145,5 @@ export function includes<C extends Collection>(
 	if (typeof collection === "string")
 		return collection.includes(value as string);
 	if (isSet(collection)) return Set.prototype.has.call(collection, value);
-	return eachEntry(
-		collection,
-		(v) => v === value || (v !== v && value !== value),
-	);
+	return eachEntry(collection, (v) => sameValueZero(v, value));
 }

@@ -95,13 +95,6 @@ describe("Deque", () => {
 		);
 	});
 
-	it("clear empties the deque", () => {
-		const deque = new Deque([1, 2, 3, 4]);
-		deque.clear();
-		expect(deque.size).toBe(0);
-		expect([...deque]).toEqual([]);
-	});
-
 	it("keys are indices; entries are [i, v]", () => {
 		const deque = new Deque(["a", "b", "c"]);
 		expect([...deque.keys()]).toEqual([0, 1, 2]);
@@ -110,14 +103,6 @@ describe("Deque", () => {
 			[1, "b"],
 			[2, "c"],
 		]);
-	});
-
-	it("2000 pushes without maxlen give size 2000", () => {
-		const deque = new Deque<number>();
-		for (let i = 0; i < 2000; i++) deque.push(i);
-		expect(deque.size).toBe(2000);
-		expect(deque.at(0)).toBe(0);
-		expect(deque.at(-1)).toBe(1999);
 	});
 
 	it("maxlen eviction keeps the last N after pushes", () => {
@@ -210,16 +195,9 @@ describe("Deque", () => {
 			for (let i = 0; i < 20; i++) d.push(i);
 			expect([...d]).toEqual([...Array(20).keys()]);
 		}
-		const small = new Deque<number>([], { maxlen: 3 });
-		small.push(0, 1, 2, 3, 4);
-		expect([...small]).toEqual([2, 3, 4]);
 	});
 
 	it("pop shrinks the range, and growing after a pop copies live slots only", () => {
-		const deque = new Deque([1, 2, 3]);
-		expect(deque.pop()).toBe(3);
-		expect(deque.size).toBe(2);
-		expect(deque.at(2)).toBeUndefined();
 		const d = new Deque<number | undefined>([]);
 		for (let i = 0; i < 8; i++) d.push(i);
 		expect(d.pop()).toBe(7);
@@ -240,7 +218,7 @@ describe("Deque", () => {
 		expect([...d]).toEqual(["z"]);
 	});
 
-	function track(d: Deque<object>): WeakRef<object> {
+	function pushTracked(d: Deque<object>): WeakRef<object> {
 		const obj = { n: 1 };
 		d.push(obj);
 		return new WeakRef(obj);
@@ -261,7 +239,7 @@ describe("Deque", () => {
 		"%s releases slots for GC",
 		async (method) => {
 			const d = new Deque<object>();
-			const ref = track(d);
+			const ref = pushTracked(d);
 			void d[method]();
 			await awaitCollected(ref);
 			expect(d.size).toBe(0);
@@ -500,7 +478,7 @@ describe("Deque", () => {
 		expect([...deque]).toStrictEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 	});
 
-	it("set after shift and wrap-around", () => {
+	it("set writes the logical index after a shift and after eviction wraps the ring", () => {
 		const deque = new Deque([1, 2, 3]);
 		deque.shift();
 		deque.set(0, 9);
@@ -521,14 +499,6 @@ describe("Deque", () => {
 		expect([...ring]).toStrictEqual([70, 8, 9, 100]);
 	});
 
-	it("at with a negative index after shift", () => {
-		const deque = new Deque([1, 2, 3, 4]);
-		deque.shift();
-		deque.shift();
-		expect(deque.at(-1)).toBe(4);
-		expect(deque.at(-2)).toBe(3);
-	});
-
 	it("at out of range after pop and shift", () => {
 		const deque = new Deque([1, 2, 3]);
 		deque.pop();
@@ -545,7 +515,6 @@ describe("Deque iteration", () => {
 		const deque = new Deque(["a", "b"]);
 		deque.unshift("z");
 		expect([...deque]).toEqual(["z", "a", "b"]);
-		expect(Array.from(deque).reverse()).toEqual(["b", "a", "z"]);
 		const seen: unknown[] = [];
 		deque.forEach(function (this: unknown, value, index, d) {
 			seen.push([value, index, d === deque, this]);

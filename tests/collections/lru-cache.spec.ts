@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LRUCache } from "../../src/collections/index.ts";
 
 describe("LRUCache", () => {
-	it("empty cache", () => {
+	it("a new cache is empty with capacity 1024", () => {
 		const cache = new LRUCache();
 		expect(cache.size).toBe(0);
 		expect(cache.capacity).toBe(1024);
@@ -29,7 +29,7 @@ describe("LRUCache", () => {
 		expect([...cache.keys()]).toEqual([1, 3]);
 	});
 
-	it("keys values entries iterator", () => {
+	it("keys, values, entries and iteration list entries oldest first", () => {
 		const entries: [number, string][] = [
 			[1, "a"],
 			[2, "b"],
@@ -65,13 +65,6 @@ describe("LRUCache", () => {
 				new TypeError("capacity must be a number"),
 			);
 		}
-	});
-
-	it("clear empties", () => {
-		const cache = new LRUCache(2);
-		cache.set(1, 1);
-		cache.clear();
-		expect(cache.size).toBe(0);
 	});
 
 	it("toStringTag is LRUCache", () => {

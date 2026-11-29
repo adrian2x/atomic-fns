@@ -73,7 +73,7 @@ export class Trie {
 	}
 
 	/**
-	 * Add `word`. Non-strings throw. A duplicate is a no-op for size.
+	 * Add `word`. A duplicate is a no-op for size.
 	 * @throws {TypeError} when `word` is not a string.
 	 */
 	add(word: string): this {
@@ -213,7 +213,7 @@ export class Trie {
 			Reflect.apply(callback, thisArg, [w, w, this]);
 	}
 
-	/** Every word, in child insertion order. */
+	/** Same as {@link values}. */
 	[Symbol.iterator](): IteratorObject<string> {
 		return this.values();
 	}

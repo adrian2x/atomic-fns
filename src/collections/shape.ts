@@ -75,7 +75,7 @@ export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 }
 
 /**
- * Visit the entries of `collection` as `(value, key)`, by the shape rules of `fns/collection`,
+ * Visit the entries of `collection` as `(value, key)`, by the shape rules of `atomic-fns/collections`,
  * until `visit` returns `true`. Returns whether it stopped early. A number, boolean, bigint or
  * symbol has no entries, as `Object.keys(5)` has none.
  */

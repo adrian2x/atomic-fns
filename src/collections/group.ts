@@ -1,10 +1,5 @@
-/**
- * Grouping and ordering by key: `groupBy`, `countBy`, `keyBy`, `partition`, `sortBy`, `orderBy`,
- * `minBy`, `maxBy`, `sumBy`, `meanBy`.
- */
-
 import { isNil } from "../is/isNil.ts";
-import { compareKeys, type KeyKind, keyKind } from "./order.ts";
+import { assertSortKey, compareKeys, type KeyKind, keyKind } from "./order.ts";
 import {
 	type Collection,
 	type CollectionCallback,
@@ -243,7 +238,7 @@ function extremum(
 	eachEntry(collection, (value, key) => {
 		const k = keyOf(value, key, collection);
 		if (isNil(k)) return;
-		keyKind(k);
+		assertSortKey(k);
 		if (bestKey === undefined || compareKeys(k, bestKey, direction) < 0) {
 			best = value;
 			bestKey = k;

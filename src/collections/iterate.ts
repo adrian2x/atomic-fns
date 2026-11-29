@@ -1,7 +1,3 @@
-/**
- * Iteration over every shape: `forEach`, `map`, `filter`, `find`, `some`, `reduce` and friends.
- */
-
 import {
 	type Collection,
 	type CollectionCallback,
@@ -60,8 +56,10 @@ export function forEachRight<C extends Collection>(
 ): void {
 	const fn = callback as Callback;
 	const list = entryList(collection);
-	for (let i = list.length - 1; i >= 0; i--)
-		fn(list[i][1], list[i][0], collection);
+	for (let i = list.length - 1; i >= 0; i--) {
+		const [key, value] = list[i];
+		fn(value, key, collection);
+	}
 }
 
 /**
@@ -238,8 +236,8 @@ export function findLast<C extends Collection>(
 	const fn = predicate as Callback;
 	const list = entryList(collection);
 	for (let i = list.length - 1; i >= 0; i--) {
-		if (fn(list[i][1], list[i][0], collection))
-			return list[i][1] as CollectionValue<C>;
+		const [key, value] = list[i];
+		if (fn(value, key, collection)) return value as CollectionValue<C>;
 	}
 	return undefined;
 }
@@ -370,7 +368,16 @@ export function reduceRight<C extends Collection, A>(
 	const hasInitial = initial.length > 0;
 	if (!hasInitial && list.length === 0) throw emptyReduceError();
 	let i = list.length - 1;
-	let acc: unknown = hasInitial ? initial[0] : list[i--][1];
-	for (; i >= 0; i--) acc = fn(acc, list[i][1], list[i][0], collection);
+	let acc: unknown;
+	if (hasInitial) {
+		acc = initial[0];
+	} else {
+		acc = list[i][1];
+		i--;
+	}
+	for (; i >= 0; i--) {
+		const [key, value] = list[i];
+		acc = fn(acc, value, key, collection);
+	}
 	return acc as A;
 }

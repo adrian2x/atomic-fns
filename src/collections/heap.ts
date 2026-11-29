@@ -5,6 +5,10 @@ import {
 } from "../internal/compare.ts";
 import { arrayFromIterable } from "./internal/iterable.ts";
 
+function assertDefaultOrderable(item: unknown): void {
+	defaultCompare(item, item);
+}
+
 /**
  * Hole-based sift-up: compare while finding the final index, then shift and place once, so a
  * throwing comparator writes nothing.
@@ -45,7 +49,7 @@ function undoSiftUp<T>(heap: T[], start: number, pos: number): void {
 	heap.length = start;
 }
 
-/** Hole-based sift-down over `heap[0..end)`, placing `item` at `start`. */
+/** Hole-based sift-down over `heap[0..end)`, sifting `item` down from `start`. */
 function siftDown<T>(
 	heap: T[],
 	start: number,
@@ -113,7 +117,8 @@ export class Heap<T> {
 		this.#compare = compareFn ?? defaultCompare;
 		this.#checksItems = compareFn == null;
 		const heap = arrayFromIterable<T>(items ?? []);
-		if (this.#checksItems) for (const item of heap) defaultCompare(item, item);
+		if (this.#checksItems)
+			for (const item of heap) assertDefaultOrderable(item);
 		for (let parent = (heap.length - 1) >> 1; parent >= 0; --parent) {
 			siftDown(heap, parent, heap.length, heap[parent], this.#compare);
 		}
@@ -142,7 +147,7 @@ export class Heap<T> {
 		const landed: number[] = [];
 		try {
 			for (const item of items) {
-				if (this.#checksItems) defaultCompare(item, item);
+				if (this.#checksItems) assertDefaultOrderable(item);
 				landed.push(siftUp(heap, heap.length, item, this.#compare));
 			}
 		} catch (error) {
@@ -226,7 +231,7 @@ export class Heap<T> {
 			Reflect.apply(callback, thisArg, [v, v, this]);
 	}
 
-	/** The items, in heap order. */
+	/** Same as {@link values}. */
 	[Symbol.iterator](): IteratorObject<T> {
 		return this.values();
 	}

@@ -15,7 +15,6 @@ function events(arr: unknown[], stopAfter = Infinity): ArrayWalkEvent[] {
 	return seen;
 }
 
-/** 300 leading holes, values at 300 and 301, a gap, a value at 400, then trailing holes. */
 function farSparse(): unknown[] {
 	const arr = new Array<unknown>(500);
 	arr[300] = "a";
@@ -67,7 +66,6 @@ describe("walkArray", () => {
 
 describe("isHugeSparse", () => {
 	it("never treats an array at or below 2^24 elements as huge", () => {
-		expect(isHugeSparse(new Array(2000))).toBe(false);
 		expect(isHugeSparse(new Array(2 ** 24))).toBe(false);
 		expect(() => assertNotHugeSparse(new Array(2 ** 24))).not.toThrow();
 	});

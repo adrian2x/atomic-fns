@@ -36,6 +36,10 @@ function ascendingOrder<T extends number | bigint | string>(
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
+export function assertSortKey(x: unknown): void {
+	keyKind(x);
+}
+
 /**
  * Order two keys in `direction` (`1` ascending, `-1` descending): numbers and bigints by value
  * (`<` is exact across the two), strings by UTF-16 code units as `<` does, and `null` /

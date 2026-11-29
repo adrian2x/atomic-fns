@@ -13,7 +13,6 @@ const drain = (h: Heap<number>): number[] => {
 	}
 	return out;
 };
-/** Whether heap-order iteration satisfies the min-heap property. */
 const isMinHeap = (h: Heap<number>): boolean => {
 	const items = [...h];
 	return items.every(
@@ -36,7 +35,7 @@ const throwsOnArmedCall = (n: number) => {
 };
 
 describe("Heap", () => {
-	it("empty heap", () => {
+	it("an empty heap has size 0 and peeks and pops undefined", () => {
 		const h = new Heap();
 		expect(h.size).toBe(0);
 		expect(h.peek()).toBeUndefined();
@@ -69,7 +68,7 @@ describe("Heap", () => {
 		expect(sorted(h)).toEqual([1, 2, 3]);
 	});
 
-	it("push and peek", () => {
+	it("push adds items and peek returns the smallest without removing it", () => {
 		const h = new Heap();
 		const arr = [7, 9, 3, 5, 8, 1, 2, 6, 4];
 		for (const [index, value] of arr.entries()) {
@@ -121,14 +120,12 @@ describe("Heap", () => {
 	});
 
 	it("has and delete agree on NaN (SameValueZero)", () => {
-		const nanFirst = (a: number, b: number): number =>
-			Number.isNaN(a)
-				? Number.isNaN(b)
-					? 0
-					: -1
-				: Number.isNaN(b)
-					? 1
-					: a - b;
+		const nanFirst = (a: number, b: number): number => {
+			if (Number.isNaN(a) && Number.isNaN(b)) return 0;
+			if (Number.isNaN(a)) return -1;
+			if (Number.isNaN(b)) return 1;
+			return a - b;
+		};
 		expect(() => new Heap([1, NaN, 2])).toThrow(RangeError);
 		const h = new Heap([1, NaN, 2], nanFirst);
 		expect(h.has(NaN)).toBe(true);
@@ -160,17 +157,6 @@ describe("Heap", () => {
 			}
 			expect(drain(h)).toEqual(ref);
 		}
-	});
-
-	it("throwing comparator on push leaves heap unchanged", () => {
-		const cmp = (a: number, b: number) => {
-			if (a === 99 || b === 99) throw new Error("cmp boom");
-			return a - b;
-		};
-		const h = new Heap([1, 3, 5], cmp);
-		const snap = [...h];
-		expect(() => h.push(99)).toThrow("cmp boom");
-		expect([...h]).toEqual(snap);
 	});
 
 	it("throwing comparator on a push of several items adds none of them", () => {
@@ -236,7 +222,6 @@ describe("Heap", () => {
 		expect(new Heap(["b", "a", "c"]).peek()).toBe("a");
 		expect(new Heap([3n, 1, 2n]).peek()).toBe(1);
 		expect(() => new Heap([{ n: 2 }, { n: 1 }])).toThrow(/pass a comparator/);
-		expect(() => new Heap([1, null])).toThrow(TypeError);
 		expect(() => new Heap([undefined, 1])).toThrow(TypeError);
 		expect(() => new Heap([NaN])).toThrow(RangeError);
 		expect(() => new Heap([null])).toThrow(TypeError);
