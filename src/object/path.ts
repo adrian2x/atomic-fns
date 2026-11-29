@@ -18,8 +18,8 @@ function isOwnData(base: object, key: PropertyKey): boolean {
 }
 
 /**
- * True when `key` would lead from `base` to a prototype: `__proto__`, `constructor` or
- * `prototype`, unless it is an own data property of an object that is not a function.
+ * Returns `true` when `key` would lead from `base` to a prototype: when `key` is `__proto__`,
+ * `constructor`, or `prototype` and is not an own data property of a non-function object.
  */
 export function reachesPrototype(base: object, key: PropertyKey): boolean {
 	return (
@@ -41,13 +41,14 @@ function refuse(key: PropertyKey): TypeError {
 }
 
 /**
- * The value at `path` in `obj`, or `defaultValue` when the path is missing or the value is
- * `undefined`. Every segment reads a property as `obj[key]` does, own or inherited, and a string
- * reads as its boxed form, so `get('abc', 'length')` is 3. A `__proto__`, `constructor` or
- * `prototype` segment that is not own data of a non-function object reads as missing, so a path
- * cannot reach a prototype. An empty path names no property and reads as missing.
+ * Returns the value at `path` in `obj`, or `defaultValue` when the path is missing or the value is
+ * `undefined`. Each segment reads own or inherited properties as `obj[key]` does, and strings are
+ * read in their boxed form, so `get('abc', 'length')` is 3. A `__proto__`, `constructor`, or
+ * `prototype` segment that is not an own data property of a non-function object is treated as
+ * missing, so a path cannot reach a prototype. An empty path names no property and is treated as
+ * missing.
  * @param obj The object to read.
- * @param path A dotted string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @param defaultValue Returned when nothing is found.
  * @returns The value found, or `defaultValue`.
  * @throws {TypeError} for a malformed path.
@@ -73,12 +74,12 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
 }
 
 /**
- * True when every segment of `path` is an own property along the way, as lodash's `has` checks.
- * A `__proto__`, `constructor` or `prototype` segment that is not own data of a non-function
- * object does not count. The terminal value is not read. An empty path names no property, so it
- * is never present.
+ * Returns `true` when every segment of `path` is an own property along the way, as lodash's `has`
+ * checks. A `__proto__`, `constructor`, or `prototype` segment that is not an own data property of
+ * a non-function object does not count. The terminal value is not read. An empty path names no
+ * property, so it is never present.
  * @param obj The object to test.
- * @param path A dotted string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @returns Whether the path is present.
  * @throws {TypeError} for a malformed path.
  * @example
@@ -122,18 +123,18 @@ function write(
 }
 
 /**
- * Set the value at `path` in `obj` and return `obj`, as lodash's `set` does. A missing or
- * primitive step is replaced by a new array when the next segment is an index, and by a plain
- * object otherwise. The last segment is assigned, so setters run, except a terminal
- * `constructor` or `prototype` is written as own data. An empty path names no property, so `obj`
- * is returned unchanged.
- * @param obj The object to change. A `null`, `undefined` or primitive `obj` is returned as it is.
- * @param path A dotted string with `[0]` and `['key']` segments, or an array of keys.
+ * Sets the value at `path` in `obj` and returns `obj`, as lodash's `set` does. A missing or
+ * primitive step is replaced with a new array when the next segment is an index, and with a plain
+ * object otherwise. The last segment is assigned so setters run, except a terminal `constructor` or
+ * `prototype` is written as an own data property. An empty path names no property, so `obj` is
+ * returned unchanged.
+ * @param obj The object to modify. A `null`, `undefined`, or primitive `obj` is returned unchanged.
+ * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @param value The value to store.
  * @returns `obj`.
  * @throws {TypeError} when a `__proto__` or non-terminal `constructor` or `prototype` segment is
- * not own data of a plain object or array; a terminal `constructor` or `prototype` is an own
- * accessor or non-writable property; or a step is inherited.
+ * not an own data property of a plain object or array; when a terminal `constructor` or `prototype`
+ * is an own accessor or non-writable property; or when a step is inherited.
  * @throws {RangeError} for an array index past the end, or a `length` that would grow an array,
  * so a short path cannot allocate a huge array.
  * @example
@@ -173,13 +174,13 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
 }
 
 /**
- * Delete the property at `path` in `obj`, as lodash's `unset` does.
- * @param obj The object to change.
- * @param path A dotted string with `[0]` and `['key']` segments, or an array of keys.
- * @returns `true` when the property is gone (or was never there), `false` when it could not be
- * deleted or the path crosses a `__proto__`, `constructor` or `prototype` segment that is not own
- * data of a plain object or array, or an inherited step. An empty path names no property, so
- * nothing is deleted and the result is `true`.
+ * Deletes the property at `path` in `obj`, as lodash's `unset` does.
+ * @param obj The object to modify.
+ * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @returns `true` when the property is removed (or was never there); `false` when it could not be
+ * deleted, or when the path crosses an inherited step or a `__proto__`, `constructor`, or
+ * `prototype` segment that is not an own data property of a plain object or array. An empty path
+ * names no property, so nothing is deleted and the result is `true`.
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts

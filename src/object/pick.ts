@@ -9,7 +9,7 @@ import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { type Path, parsePath, writeKey } from "./parsePath.ts";
 import { isObjectOrFunction, reachesPrototype } from "./path.ts";
 
-/** One path or a list of them; in a list, each entry is a path or a single key. */
+/** A single path, or a list where each entry is a path or a single key. */
 export type Paths = string | readonly (Path | PropertyKey)[];
 
 /**
@@ -27,7 +27,7 @@ export type PlainKey<T> = T extends readonly unknown[]
 				: Exclude<keyof T, `${string}${"." | "[" | "]"}${string}`>;
 
 /**
- * What {@link pickBy} and {@link omitBy} return: a plain object, so an array's elements come back
+ * The result of {@link pickBy} and {@link omitBy}: a plain object, so an array's elements appear
  * under their index keys.
  */
 export type PickedBy<T> = T extends readonly unknown[]
@@ -52,7 +52,7 @@ interface Trie {
 	kids?: Map<PropertyKey, Trie>;
 	/** A path ends here. */
 	leaf?: boolean;
-	/** The output node built for this trie node, by `pick`. */
+	/** The output node built by `pick` for this trie node. */
 	out?: object;
 }
 
@@ -71,12 +71,12 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
 }
 
 /**
- * A new object with the values at `paths` in `obj`. Each path is read as {@link has} reads it:
- * own properties only, never through a prototype-reaching segment, and a path that is missing is
- * left out. The containers on the way are new, arrays where the source has an array and the next
- * segment is an index; the values at the end of each path are the source's own, not copies.
- * Tuples of individual plain keys have precise result types; union keys and index signatures
- * keep partial results.
+ * Returns a new object containing the values at `paths` in `obj`. Each path is read as {@link has}
+ * does: own properties only, never through a prototype-reaching segment, with missing paths
+ * omitted. Intermediate containers are newly created (as arrays where the source has an array and
+ * the next segment is an index), while values at the end of each path come directly from the source
+ * and are not copied. Tuples of individual plain keys produce precise result types; union keys and
+ * index signatures produce partial results.
  * @param obj The object to read.
  * @param paths A path, or a list of paths or keys.
  * @returns A new object.
@@ -118,7 +118,9 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 		if (parts.length === 0) continue;
 		let src: unknown = obj;
 		let node = root;
-		/** `nodes[i]` is the trie node for `parts[i]`, `sources[i]` the container it is read from. */
+		/**
+		 * `nodes[i]` is the trie node for `parts[i]`, and `sources[i]` is the container it is read from.
+		 */
 		const nodes: Trie[] = [];
 		const sources: unknown[] = [];
 		for (const key of parts) {
@@ -151,7 +153,7 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 	return root.out as Partial<T>;
 }
 
-/** An array whose prototype is `Array.prototype` of this realm or of another one: not a subclass. */
+/** An array whose prototype is `Array.prototype` (from this realm or another), not a subclass. */
 function isUnsubclassedArray(x: unknown): x is unknown[] {
 	if (!Array.isArray(x)) return false;
 	const proto: unknown = Object.getPrototypeOf(x);
@@ -223,18 +225,18 @@ function omitStep(value: unknown, trie: Trie): unknown {
 }
 
 /**
- * A copy of `obj` without the values at `paths`. Copies own enumerable string and symbol keys
- * of an object; the elements and own enumerable symbol keys of an array. The plain objects and
- * arrays along each path are copied too, so `obj` is never changed; every other value is kept by
- * reference. A null-prototype object copies to a null-prototype object.
- * Tuples of individual plain keys have precise result types; union keys and index signatures
- * keep partial results.
+ * Returns a copy of `obj` without the values at `paths`. For an object, copies own enumerable
+ * string and symbol keys; for an array, copies its elements and own enumerable symbol keys. Plain
+ * objects and arrays along each path are also copied so `obj` is never modified; every other value
+ * is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples of
+ * individual plain keys produce precise result types; union keys and index signatures produce
+ * partial results.
  * @param obj A plain object or array.
  * @param paths A path, or a list of paths or keys.
  * @returns A new plain object or array.
- * @throws {TypeError} when `obj`, or a value a path walks into, is not a plain object or array, or
- * has its own `toJSON` function or accessor: copying a class instance into a plain object would
- * lose its prototype, and a copy would lose or misbind any `toJSON` that hides fields.
+ * @throws {TypeError} when `obj` or any value a path traverses is not a plain object or array, or
+ * has an own `toJSON` function or accessor. Copying a class instance into a plain object would lose
+ * its prototype, and a copy would lose or misbind any `toJSON` that hides fields.
  * @throws {RangeError} for a path more than 1000 levels deep.
  * @example
  * ```ts
@@ -283,7 +285,8 @@ export function omit<T extends object>(
 }
 
 /**
- * A new plain object with the own enumerable string keys of `obj` for which `predicate` is truthy.
+ * Returns a new plain object containing the own enumerable string keys of `obj` for which
+ * `predicate` returns a truthy value.
  * @param obj The object to read.
  * @param predicate Called with `(value, key, obj)`.
  * @returns A new object.
@@ -308,8 +311,8 @@ export function pickBy<T extends object>(
 }
 
 /**
- * A new plain object with the own enumerable string keys of `obj` for which `predicate` is falsy:
- * the complement of {@link pickBy}.
+ * Returns a new plain object containing the own enumerable string keys of `obj` for which
+ * `predicate` returns a falsy value (the complement of {@link pickBy}).
  * @param obj The object to read.
  * @param predicate Called with `(value, key, obj)`.
  * @returns A new object.

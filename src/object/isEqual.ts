@@ -16,9 +16,9 @@ import { walkArrayIndices } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
- * Decides one pair for {@link isEqualWith}: `true` or `false` to answer, `undefined` to let
- * `isEqualWith` compare the pair itself. `key` is the key, index or Map key the pair was found
- * under, and `undefined` for the two values passed in.
+ * Decides a pair for {@link isEqualWith}: return `true` or `false` to give an answer, or
+ * `undefined` to let `isEqualWith` compare the pair itself. `key` is the key, index, or Map key the
+ * pair was found under, or `undefined` for the two values passed in.
  */
 export type EqualityCustomizer = (
 	a: unknown,
@@ -26,23 +26,27 @@ export type EqualityCustomizer = (
 	key: unknown,
 ) => boolean | undefined;
 
-/** Past this many tracked objects, or pairs with a customizer, a comparison throws `RangeError`. */
+/**
+ * Maximum number of tracked objects (or pairs, with a customizer) before a comparison throws
+ * `RangeError`.
+ */
 const MAX_TRACKED = 2 ** 24;
 
 const getTime = Date.prototype.getTime;
 
 /**
- * The pairs one comparison has taken to be equal, so shared and cyclic structures are not walked
- * again. A difference anywhere ends the whole comparison, so an assumption never needs undoing.
+ * The pairs assumed to be equal during a comparison, so shared and cyclic structures are not walked
+ * again. Any difference ends the whole comparison, so an assumption never needs to be undone.
  */
 interface Assumptions {
-	/** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
+	/** Returns whether `a` and `b` are already assumed to be equal; if not, marks them as such. */
 	assumed(a: object, b: object): boolean;
 }
 
 /**
- * Equal pairs as a union-find over the objects met. `isEqual`'s own rules are an equivalence, so a
- * pair in one class is equal without a walk, and each object is walked once.
+ * Tracks equal pairs with a union-find over encountered objects. Because `isEqual`'s own rules form
+ * an equivalence relation, a pair in the same class is equal without walking it, and each object is
+ * walked once.
  */
 class EqualClasses implements Assumptions {
 	readonly #ids = new Map<object, number>();
@@ -83,8 +87,9 @@ class EqualClasses implements Assumptions {
 }
 
 /**
- * Equal pairs exactly as walked. A customizer need not be transitive (`a` near `b` and `b` near `c`
- * says nothing of `a` and `c`), so only a pair already walked is equal without a walk.
+ * Tracks equal pairs exactly as walked. A customizer need not be transitive (`a` near `b` and `b`
+ * near `c` says nothing about `a` and `c`), so only a pair already walked is equal without walking
+ * it again.
  */
 class EqualPairs implements Assumptions {
 	readonly #partners = new Map<object, Set<object>>();
@@ -157,7 +162,7 @@ function recordsEqual(
 	);
 }
 
-/** Own elements from `from` on, so holes cost nothing and read as `undefined`. */
+/** Own elements starting at `from`, so holes cost nothing and read as `undefined`. */
 function sparseArraysEqual(
 	a: unknown[],
 	b: unknown[],
@@ -216,7 +221,7 @@ function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
 }
 
 /**
- * Name, message, an own `cause` and `errors`, and own enumerable properties but the location keys
+ * Name, message, own `cause` and `errors`, and own enumerable properties except the location keys
  * an engine adds, as `isDeepStrictEqual` reads them.
  */
 function errorsEqual(a: Error, b: Error, session: Session): boolean {
@@ -308,17 +313,18 @@ function equalValues(
 }
 
 /**
- * Deep structural equality, lodash's `isEqual` with the platform's rules. Primitives compare by
- * SameValueZero, so `NaN` equals `NaN`, `0` equals `-0`, and `1` does not equal `1n`. Plain objects
- * compare by own enumerable keys (symbols included), arrays by index (a hole equals `undefined`;
- * other keys are ignored), `Map` by key membership and then value, `Set` by membership, Dates by
- * time, RegExps by source, flags and `lastIndex` (SameValueZero), typed arrays, `DataView` and
- * `ArrayBuffer` by content, boxed primitives by their primitive, `arguments` like an array, and
- * errors by name, message, own `cause` and `errors` and own enumerable properties (not `stack`,
- * nor JavaScriptCore's `line`, `column` and `sourceURL`), as Node's `isDeepStrictEqual` does.
- * Both sides must be of one class,
- * or its twin from another realm. Any other object (a class instance, a function, a promise) equals
- * only itself; use {@link isEqualWith} to compare such types.
+ * Checks deep structural equality, matching lodash's `isEqual` with the platform's rules.
+ * Primitives compare by SameValueZero, so `NaN` equals `NaN`, `0` equals `-0`, and `1` does not
+ * equal `1n`. Plain objects compare by own enumerable keys (including symbols), arrays by index (a
+ * hole equals `undefined`; other keys are ignored), `Map` by key membership and then value, and
+ * `Set` by membership. Dates compare by time, RegExps by source, flags, and `lastIndex`
+ * (SameValueZero), and boxed primitives by their primitive. Typed arrays, `DataView`, and
+ * `ArrayBuffer` compare by content, and `arguments` compares like an array. Errors compare by name,
+ * message, own `cause` and `errors`, and own enumerable properties (excluding `stack`, as well as
+ * JavaScriptCore's `line`, `column`, and `sourceURL`), as Node's `isDeepStrictEqual` does. Both
+ * sides must be of the same class, or its counterpart from another realm. Any other object (a class
+ * instance, function, or promise) equals only itself; use {@link isEqualWith} to compare such
+ * types.
  *
  * Cycles and shared objects are compared once each. Nesting past 1000 levels, or more than 2^24
  * objects in one comparison, throws `RangeError`.
@@ -344,17 +350,17 @@ export function isEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
- * {@link isEqual} with a `customizer` that may decide any pair first. It sees the two values passed
- * in, then every nested pair with the key it was found under; returning `true` or `false` answers
- * that pair, and `undefined` leaves it to `isEqual`'s rules. This is how to compare class instances
- * by their fields, or values of a type like `Decimal` by its own `equals`. Set members and Map keys
- * still match by SameValueZero and never reach the customizer; to compare those by content, decide
- * the Set or Map pair itself.
+ * Like {@link isEqual}, with a `customizer` that may decide any pair first. The customizer receives
+ * the two values passed in, then each nested pair along with the key it was found under. Returning
+ * `true` or `false` decides that pair, while returning `undefined` falls back to `isEqual`'s rules.
+ * Use this to compare class instances by their fields, or values of a type like `Decimal` by its
+ * own `equals`. Set members and Map keys still match by SameValueZero and never reach the
+ * customizer; to compare those by content, decide the Set or Map pair itself.
  *
  * The customizer need not be transitive (a tolerance such as `Math.abs(a - b) <= 1` works), so each
- * pair of objects is remembered as walked rather than joined into a class: a shared pair is walked
- * once, and two cycles of different lengths are walked until they line up, which counts toward the
- * nesting limit. Nesting past 1000 levels, or more than 2^24 pairs in one comparison, throws
+ * walked object pair is tracked individually rather than grouped into a class. A shared pair is
+ * walked once, and two cycles of different lengths are walked until they align, which counts toward
+ * the nesting limit. Nesting past 1000 levels, or more than 2^24 pairs in one comparison, throws
  * `RangeError`.
  * @param a Any value.
  * @param b Any value.

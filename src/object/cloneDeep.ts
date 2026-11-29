@@ -123,7 +123,7 @@ function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 	const name = typedArrayName(src);
 	const isDataView = name === undefined;
 	const buffer = cloneBuffer(src.buffer, copies);
-	// The buffer's own keys can lead back to this view, which is then copied already.
+	// The buffer's own keys can lead back to this view, in which case it has already been copied.
 	const known = copies.get(src);
 	if (known !== undefined) return known;
 	let offset = 0;
@@ -234,21 +234,24 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 }
 
 /**
- * A deep copy of `value`. Plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays,
- * `DataView`, `ArrayBuffer`, `SharedArrayBuffer` and boxed primitives are copied with their
- * prototype (a subclass stays a subclass) and their own enumerable symbol keys; all but typed
- * arrays, `DataView` and `String` wrappers also keep their own enumerable string keys, and arrays
- * keep their holes. `Map` keys keep their identity while values are copied. A subclass copy gets
- * the prototype only: its constructor does not run, so it has none of its private fields. A
- * resizable or growable buffer stays so, and a detached one copies as an empty buffer. Class
- * instances, functions, errors, promises and every other object are kept by reference:
- * `structuredClone` throws on them, and copying their fields would produce an object whose private
- * state and invariants are gone. An object reached twice is copied once, so shared references and
- * cycles stay shared and cyclic in the copy, and views over one buffer share one copied buffer.
+ * Returns a deep copy of `value`. Plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed
+ * arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`, and boxed primitives are copied with
+ * their prototype (so subclasses stay subclasses) and their own enumerable symbol keys. All of
+ * these except typed arrays, `DataView`, and `String` wrappers also keep their own enumerable
+ * string keys, and arrays keep their holes. `Map` keys keep their identity, while values are
+ * copied. Subclass copies receive only the prototype: the constructor does not run, so the copy has
+ * none of its private fields. A resizable or growable buffer remains so, and a detached buffer
+ * copies as an empty buffer.
+ *
+ * Class instances, functions, errors, promises, and all other objects are kept by reference:
+ * `structuredClone` throws on them, and copying their fields would produce an object without its
+ * private state and invariants. An object reached more than once is copied only once, so shared
+ * references and cycles stay shared and cyclic in the copy, and views over the same buffer share a
+ * single copied buffer.
  * @param value The value to copy.
  * @returns The copy.
- * @throws {RangeError} past 1000 levels of nesting.
- * @throws {TypeError} for a typed array kind this runtime has no constructor for.
+ * @throws {RangeError} if nesting exceeds 1000 levels.
+ * @throws {TypeError} for a typed array kind with no constructor in this runtime.
  * @example
  * ```ts
  * const src = { when: new Date(0), tags: new Set(["a"]), list: [{ id: 1 }] };

@@ -2,9 +2,9 @@
  * Lazy power-of-ten caches for Decimal arithmetic and normalization.
  * Built on first use so importing decimal does not allocate large bigints.
  *
- * Bounded: linear powers below 64, blocks of 64 below 1024, and a squares table
- * persisted through 10^16384 (15 entries) under Decimal's public bounds.
- * Larger powers are built by binary decomposition and are never stored.
+ * Bounded: linear powers below 64, blocks of 64 below 1024, and a squares table kept through
+ * 10^16384 (15 entries) under Decimal's public bounds. Larger powers are built by binary
+ * decomposition and never stored.
  */
 
 const LINEAR_BITS = 6;
@@ -17,7 +17,7 @@ const POW10_BLOCK_TABLE: bigint[] = [1n];
 
 const POW10_SQUARE_TABLE: bigint[] = [];
 
-/** First entry is `10n` (10^(2^0)); each further entry squares the previous. */
+/** First entry is `10n` (10^(2^0)); each subsequent entry squares the previous one. */
 function ensureSquares(minLength: number): void {
 	if (POW10_SQUARE_TABLE.length === 0 && minLength > 0) {
 		POW10_SQUARE_TABLE.push(10n);
@@ -63,7 +63,7 @@ export function pow10(k: number): bigint {
 	return result;
 }
 
-/** Return the memoized `10^(2^k)` table, with at least the powers through 10^8192. */
+/** Return the memoized `10^(2^k)` table, containing at least the powers through 10^8192. */
 export function pow10Squares(): readonly bigint[] {
 	// Stripping up to 10000 trailing zeros (Decimal's digit bound) needs squares through 2^13 = 8192.
 	ensureSquares(14);

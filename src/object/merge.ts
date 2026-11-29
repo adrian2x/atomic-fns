@@ -18,17 +18,17 @@ function assertTarget(target: unknown, name: string): asserts target is object {
 	}
 }
 
-/** State of one deep walk over one source argument. */
+/** State for a deep walk over a single source argument. */
 interface WalkState {
 	/** Sources on the active copy path and the object each is being copied into. */
 	readonly copies: WeakMap<object, object>;
 	/** (source, target) pairs already walked within one source argument. */
 	readonly pairs: WeakMap<object, WeakSet<object>>;
-	/** Shared by every source argument of one call. */
+	/** Shared across all source arguments in a single call. */
 	readonly budget: RevisitBudget;
 }
 
-/** Marks the pair as walked; true if it was marked already. */
+/** Marks the pair as walked and returns true if it was already marked. */
 function markWalked(t: object, s: object, state: WalkState): boolean {
 	let targets = state.pairs.get(s);
 	if (targets?.has(t)) return true;
@@ -43,9 +43,9 @@ function markWalked(t: object, s: object, state: WalkState): boolean {
 type WalkMode = "existing" | "copy";
 
 /**
- * Write each key of source `s` into target `t` with `writeEntry`, one level deeper. An `existing`
- * target (one `target` already held, not a fresh copy) is walked once per source object. Charges
- * the revisit budget and grows an array target to an array source's length.
+ * Write each key of source `s` into target `t` using `writeEntry`, one level deeper. An `existing`
+ * target (one already in `target`, not a fresh copy) is walked once per source object. Charges the
+ * revisit budget and grows an array target to match an array source's length.
  */
 function walkInto(
 	t: object,
@@ -70,8 +70,8 @@ function walkInto(
 }
 
 /**
- * Copy `source` with `fill`, into an empty array or an object with the prototype of `source`.
- * While `fill` runs, `source` maps to the copy, so a cycle in `source` points back at the copy.
+ * Copy `source` with `fill` into an empty array or an object with the prototype of `source`. While
+ * `fill` runs, `source` maps to the copy, so a cycle in `source` points back to the copy.
  */
 function copyWith(
 	state: WalkState,
@@ -137,22 +137,22 @@ function mergeInto(
 }
 
 /**
- * Merge the own enumerable string and symbol keys of each source into `target`, deeply, and
- * return `target`, as lodash's `merge` does. A plain object merges into a plain object and an array
- * into an array; anything else, or a container of the other kind, is assigned in its place (a
- * plain object or array from a source is copied first, with its prototype, so `target` never
- * shares it). An `undefined` source value does not replace a key the target has. Keys are
- * assigned, so setters run; `__proto__`, `constructor` and `prototype` are defined as own data.
- * Replacing an own `constructor` function with an object is refused.
- * Each key gets its own copy of a source object it shares with another key.
- * @param target The object to change.
+ * Deeply merges the own enumerable string and symbol keys of each source into `target` and returns
+ * `target`, like lodash's `merge`. Plain objects merge into plain objects, and arrays merge into
+ * arrays; anything else, or a container of the other kind, is assigned directly. A plain object or
+ * array from a source is copied first, with its prototype, so `target` never shares it. An
+ * `undefined` source value does not replace a key the target already has. Keys are assigned, so
+ * setters run; `__proto__`, `constructor`, and `prototype` are defined as own data properties.
+ * Replacing an own `constructor` function with an object is refused. When multiple keys share a
+ * source object, each key gets its own copy.
+ * @param target The object to modify.
  * @param sources Objects to merge in, left to right; sources that are not objects are skipped.
  * @returns `target`.
- * @throws {TypeError} when `target` is not an object, or for a key of it that is read-only or
- * has only a getter.
- * @throws {RangeError} past 1000 levels of nesting, for an array index or `length` that would
- * grow an array past its end, for a huge sparse source array, or when shared objects would be
- * copied past 500000 units of work.
+ * @throws {TypeError} when `target` is not an object, or when a target key is read-only or has only
+ * a getter.
+ * @throws {RangeError} if nesting exceeds 1000 levels, an array index or `length` would grow an
+ * array past its end, a source is a huge sparse array, or copying shared objects would exceed
+ * 500000 units of work.
  * @example
  * ```ts
  * merge({ a: [{ b: 2 }], d: 1 }, { a: [{ c: 3 }] }); // { a: [{ b: 2, c: 3 }], d: 1 }
@@ -191,8 +191,8 @@ function descriptorAlongChain(
 }
 
 /**
- * Whether `defaults` fills `key` of `target`: it reads `undefined`, or it is a string key only
- * `Object.prototype` has, and it is not a getter without a setter.
+ * Whether `defaults` fills `key` on `target`: it must not be a getter without a setter, and it must
+ * either read as `undefined` or be a string key present only on `Object.prototype`.
  */
 function needsDefault(
 	target: object,
@@ -223,12 +223,12 @@ function writeDefault(target: object, key: PropertyKey, value: unknown): void {
 }
 
 /**
- * Fill each key of `target` that reads `undefined` with the first source that has it, and return
- * `target`, as lodash's `defaults` does. A string key only inherited from `Object.prototype`
- * (such as `toString`) also counts as missing; one inherited from a class does not. A key `target`
- * has only a getter for is left alone. Only the own enumerable string and symbol keys of each
- * source are considered.
- * Existing own symbol data properties keep their descriptors when filled.
+ * Fills each key on `target` that reads as `undefined` with the value from the first source that
+ * has it, and returns `target`, like lodash's `defaults`. A string key inherited only from
+ * `Object.prototype` (such as `toString`) also counts as missing, whereas one inherited from a
+ * class does not. Keys on `target` that have only a getter are left alone. Only the own enumerable
+ * string and symbol keys of each source are considered. Existing own symbol data properties keep
+ * their descriptors when filled.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
@@ -259,7 +259,10 @@ export function defaults<T extends object>(
 	return target;
 }
 
-/** `value`, or a copy of it filled the way `defaultsDeep` fills, when it is a plain object or array. */
+/**
+ * When `value` is a plain object or array, returns a copy filled by `defaultsDeep`'s rules;
+ * otherwise, returns `value`.
+ */
 function copyOf(value: unknown, state: WalkState): unknown {
 	if (!Array.isArray(value) && !isPlainObject(value)) return value;
 	return (
@@ -300,20 +303,19 @@ function fillInto(
 }
 
 /**
- * {@link defaults}, all the way down: where `target` and a source both hold a plain object (or
- * both an array) at a key, the source fills the missing keys inside it. A filled plain object or
- * array is copied, with its prototype, so `target` never shares it with a source; a cycle back to
- * a source itself points at `target`.
- * Filling `__proto__` is refused unless the target has a null prototype; `constructor` and
- * `prototype` are filled as own data, and inherited values are never descended into.
- * Only own enumerable string and symbol keys of each source are considered.
+ * {@link defaults}, recursively: when `target` and a source both have a plain object (or both have
+ * an array) at a key, the source fills the missing keys inside it. A filled plain object or array
+ * is copied with its prototype so `target` never shares it with a source; a cycle back to a source
+ * itself points to `target`. Filling `__proto__` is refused unless the target has a null prototype.
+ * `constructor` and `prototype` are filled as own data properties, and inherited values are never
+ * descended into. Only own enumerable string and symbol keys of each source are considered.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
  * @returns `target`.
  * @throws {TypeError} when `target` is not an object.
- * @throws {RangeError} past 1000 levels of nesting, for an index past the end of an array, for a
- * huge sparse source array, or when shared objects would be copied past 500000 units of work.
+ * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array, a
+ * source is a huge sparse array, or copying shared objects would exceed 500000 units of work.
  * @example
  * ```ts
  * defaultsDeep({ a: { b: 2 } }, { a: { b: 1, c: 3 } }); // { a: { b: 2, c: 3 } }

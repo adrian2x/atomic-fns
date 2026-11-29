@@ -8,12 +8,12 @@ import {
 } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 
-/** A dotted string with `[0]` and `['key']` segments, or an array of keys. */
+/** A dot-notation string with `[0]` and `['key']` segments, or an array of keys. */
 export type Path = string | readonly PropertyKey[];
 
 const MAX_PATH_LENGTH = 2 ** 20;
 
-/** Segments that lead to a prototype unless they are own data. */
+/** Segments that lead to a prototype unless they are own data properties. */
 export const DANGEROUS_KEYS: ReadonlySet<PropertyKey> = new Set([
 	"__proto__",
 	"constructor",
@@ -21,9 +21,9 @@ export const DANGEROUS_KEYS: ReadonlySet<PropertyKey> = new Set([
 ]);
 
 /**
- * Write `value` under `key`: a plain assignment for an ordinary string key, so a setter on `target`
- * runs, and an own data property for a symbol or one of {@link DANGEROUS_KEYS}, so `__proto__`
- * stays a key and no write reaches a prototype.
+ * Writes `value` under `key`. Uses plain assignment for an ordinary string key so a setter on
+ * `target` runs, and writes an own data property for a symbol or one of {@link DANGEROUS_KEYS} so
+ * `__proto__` stays a key and no write reaches a prototype.
  */
 export function writeKey(
 	target: object,
@@ -56,7 +56,7 @@ function growsArray(
 	);
 }
 
-/** Throws when an index or `length` write would grow the array `target` past its end. */
+/** Throws when writing an index or `length` would grow the array `target` past its end. */
 export function assertArrayInRange(
 	target: object,
 	key: PropertyKey,
@@ -74,7 +74,10 @@ function malformed(path: string): TypeError {
 	return new TypeError(`malformed path ${truncateForError(path)}`);
 }
 
-/** Read the bracket segment at `path[i]` (`[0]`, `['key']`, `["key"]`); returns it and the end. */
+/**
+ * Reads the bracket segment at `path[i]` (`[0]`, `['key']`, or `["key"]`), returning it and the
+ * end.
+ */
 function readBracket(path: string, i: number): [segment: string, end: number] {
 	const quote = path[i + 1];
 	if (quote === "'" || quote === '"') {
@@ -93,7 +96,7 @@ function readBracket(path: string, i: number): [segment: string, end: number] {
 	return [index, close + 1];
 }
 
-/** Split a string path: `a.b[0]['c.d']` is `a`, `b`, `0`, `c.d`. */
+/** Splits a string path: `a.b[0]['c.d']` becomes `a`, `b`, `0`, `c.d`. */
 function splitString(path: string): string[] {
 	const out: string[] = [];
 	let i = 0;
@@ -121,10 +124,10 @@ function splitString(path: string): string[] {
 }
 
 /**
- * The segments of `path`. A string splits on `.`, on `[0]` index segments and on `['key']` or
- * `["key"]` segments (with `\\` escaping a quote); an array is taken as its keys, a number segment
- * as its string.
- * @throws {TypeError} for a malformed string path or a segment that is not a string, number or
+ * Returns the segments of `path`. A string splits on `.`, `[0]` index segments, and `['key']` or
+ * `["key"]` segments (with `\\` escaping a quote). An array is taken as its keys, with number
+ * segments converted to strings.
+ * @throws {TypeError} for a malformed string path or a segment that is not a string, number, or
  * symbol.
  * @throws {RangeError} for a string path over 2^20 characters or a huge sparse array.
  */

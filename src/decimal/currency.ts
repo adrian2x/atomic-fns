@@ -7,7 +7,9 @@ import {
 import { quoteForError } from "./internal/echo.ts";
 import { isoMinorUnits } from "./internal/minor-units.ts";
 
-/** Fraction digits {@link Currency.format} shows by default, so an exact amount keeps its digits. */
+/**
+ * Default fraction digits shown by {@link Currency.format}, so an exact amount keeps its digits.
+ */
 const EXACT_FRACTION_DIGITS = 20;
 
 const CURRENCY_CODE = /^[A-Za-z]{3}$/;
@@ -37,8 +39,8 @@ function assertCurrency(value: unknown): asserts value is Currency {
 }
 
 /**
- * An exact amount of money in one ISO 4217 currency, as the TC39 Amount proposal pairs a value
- * with its unit. Arithmetic and ordering with another currency throw `RangeError`; nothing
+ * An exact amount of money in one ISO 4217 currency, pairing a value with its unit as the TC39
+ * Amount proposal does. Arithmetic and ordering with another currency throw `RangeError`; nothing
  * converts between currencies.
  *
  * @example
@@ -50,7 +52,7 @@ function assertCurrency(value: unknown): asserts value is Currency {
  */
 export class Currency {
 	/**
-	 * Orders two amounts of the same currency, for `toSorted` and sorted collections.
+	 * Orders two amounts of the same currency, for use with `toSorted` and sorted collections.
 	 * @throws {TypeError} when `a` or `b` is not a Currency.
 	 * @throws {RangeError} when the currencies differ.
 	 * @example
@@ -71,10 +73,10 @@ export class Currency {
 
 	/**
 	 * Pairs an amount with a currency code.
-	 * @param amount The amount, read as {@link Decimal} reads it.
-	 * @param currency A three-letter ISO 4217 code, in any case.
-	 * @throws {TypeError} when `currency` is not a string, or `amount` not a Decimal input.
-	 * @throws {RangeError} when `currency` is not three letters, or `amount` is malformed.
+	 * @param amount The amount, read the same way as {@link Decimal}.
+	 * @param currency A three-letter ISO 4217 code (case-insensitive).
+	 * @throws {TypeError} when `currency` is not a string or `amount` is not a Decimal input.
+	 * @throws {RangeError} when `currency` is not three letters or `amount` is malformed.
 	 * @example
 	 * ```ts
 	 * new Currency("12.50", "usd").currency; // "USD"
@@ -98,7 +100,7 @@ export class Currency {
 		return this.#amount;
 	}
 
-	/** The upper-case ISO 4217 code, such as `'USD'`. */
+	/** The uppercase ISO 4217 code, such as `'USD'`. */
 	get currency(): string {
 		return this.#currency;
 	}
@@ -155,8 +157,8 @@ export class Currency {
 	}
 
 	/**
-	 * This amount divided by a plain divisor, rounded as {@link Decimal.divide} rounds, to 34
-	 * significant digits by default; follow with {@link Currency.round} for the minor unit.
+	 * This amount divided by a plain divisor, rounded like {@link Decimal.divide} (to 34 significant
+	 * digits by default); follow with {@link Currency.round} for the minor unit.
 	 * @throws {RangeError} for a zero divisor.
 	 * @example
 	 * ```ts
@@ -190,13 +192,13 @@ export class Currency {
 	}
 
 	/**
-	 * Rounds the amount, by default to the currency's ISO 4217 minor unit (2 digits for USD, 0 for
-	 * JPY, 3 for IQD). The mode defaults to `'halfEven'`, while {@link Currency.format} rounds what
-	 * it shows half away from zero, as `Intl.NumberFormat` does.
+	 * Rounds the amount to the currency's ISO 4217 minor unit by default (2 digits for USD, 0 for JPY,
+	 * 3 for IQD). The rounding mode defaults to `'halfEven'`, whereas {@link Currency.format} rounds
+	 * displayed values half away from zero, like `Intl.NumberFormat`.
 	 * @param digits Fractional digits (may be negative); defaults to the minor unit.
 	 * @param roundingMode One of the `Intl.NumberFormat` rounding modes; defaults to `'halfEven'`.
-	 * @throws {RangeError} when `digits` is left out and ISO 4217 gives the code no minor unit, as
-	 * for XAU or a code it does not list.
+	 * @throws {RangeError} when `digits` is omitted and ISO 4217 defines no minor unit for the code
+	 * (such as XAU or an unlisted code).
 	 * @example
 	 * ```ts
 	 * new Currency("2.675", "USD").round().toString(); // "2.68 USD"
@@ -293,13 +295,14 @@ export class Currency {
 	}
 
 	/**
-	 * Formats with `Intl.NumberFormat` in currency style. Unless `options` set the digits, the
-	 * amount keeps its own fraction digits, up to 20, instead of rounding to the minor unit, so
-	 * `0.125` dollars show as `$0.125`; pass `{ maximumFractionDigits: 2 }` or {@link Currency.round}
-	 * first for minor units. A `roundingMode` alone changes nothing, since no digits are cut; pair it
-	 * with `maximumFractionDigits`. `style` and `currency` always come from this amount.
-	 * @throws {RangeError} when the amount is beyond `Number.MAX_VALUE`, which `Intl` shows as `∞`,
-	 * or the locale is malformed or longer than 255 characters.
+	 * Formats with `Intl.NumberFormat` in currency style. Unless `options` specifies digits, the
+	 * amount keeps its own fraction digits (up to 20) instead of rounding to the minor unit, so
+	 * `0.125` dollars show as `$0.125`. Pass `{ maximumFractionDigits: 2 }` or call
+	 * {@link Currency.round} first for minor units. Passing `roundingMode` alone has no effect because
+	 * no digits are dropped; pair it with `maximumFractionDigits`. `style` and `currency` always come
+	 * from this amount.
+	 * @throws {RangeError} when the amount is beyond `Number.MAX_VALUE` (which `Intl` shows as `∞`),
+	 * or when the locale is malformed or longer than 255 characters.
 	 * @example
 	 * ```ts
 	 * new Currency("1234.5", "EUR").format("de-DE"); // "1.234,50 €"
@@ -325,7 +328,7 @@ export class Currency {
 	}
 
 	/**
-	 * The same as {@link Currency.format}, under the name `Intl` and Temporal use.
+	 * Same as {@link Currency.format}, matching the name used by `Intl` and Temporal.
 	 * @example
 	 * ```ts
 	 * new Currency(5, "GBP").toLocaleString("en-GB"); // "£5.00"
@@ -339,7 +342,7 @@ export class Currency {
 	}
 
 	/**
-	 * The amount's canonical string and the code, such as `'12.5 USD'`, for logs and keys.
+	 * The amount's canonical string and currency code, such as `'12.5 USD'`, for logs and keys.
 	 * @example
 	 * ```ts
 	 * new Currency("12.50", "usd").toString(); // "12.5 USD"
@@ -355,9 +358,9 @@ export class Currency {
 	}
 
 	/**
-	 * What `console.log` and `util.inspect` show, such as `Currency { 12.5 USD }`. The symbol is
-	 * the runtime's own inspection hook, read by Node and runtimes compatible with it, not a
-	 * protocol of this package.
+	 * What `console.log` and `util.inspect` show, such as `Currency { 12.5 USD }`. The symbol is the
+	 * runtime's own inspection hook, read by Node and compatible runtimes, not a protocol of this
+	 * package.
 	 * @example
 	 * ```ts
 	 * console.log(new Currency("12.50", "USD")); // Currency { 12.5 USD }

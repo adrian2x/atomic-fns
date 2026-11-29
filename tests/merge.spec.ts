@@ -2,7 +2,7 @@ import { describe, expect, it, test } from "vitest";
 import { defaults, defaultsDeep, merge } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
-/** A source of `levels` levels where each object holds the one below at two keys. */
+/** A source `levels` levels deep, where each object holds the one below it under two keys. */
 function sharedDag(levels: number): object {
 	let dag: object = { leaf: 1 };
 	for (let i = 0; i < levels; i++) dag = { a: dag, b: dag };

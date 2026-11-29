@@ -1,6 +1,6 @@
 /**
- * Objects by path, structure and shape: `get`, `set`, `has`, `unset`, deep equality, and the
- * object helpers that copy, merge and match.
+ * Object utilities for paths, structure, and shape: `get`, `set`, `has`, `unset`, deep equality,
+ * and helpers that copy, merge, and match objects.
  * @module object
  */
 export { cloneDeep } from "./cloneDeep.ts";

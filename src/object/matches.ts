@@ -4,33 +4,39 @@ import { walkArray } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { isEqual } from "./isEqual.ts";
 
-/** Steps one call may take before it throws, so no input can keep it running for long. */
+/** Steps a single call may take before throwing, so no input can keep it running for long. */
 const MAX_MATCH_STEPS = 2 ** 25;
 
 const STEPS_ERROR = `matching took more than ${String(MAX_MATCH_STEPS)} steps`;
 
-/** Answers one call remembers; past this it stops remembering, so only time grows, not memory. */
+/**
+ * Number of answers a single call caches; past this limit it stops caching, so only time grows, not
+ * memory.
+ */
 const MAX_REMEMBERED_PAIRS = 2 ** 20;
 
-/** A pair found to match while it rested on an open pair, which may still turn out not to. */
+/** A pair found to match while depending on an open pair, which may still fail to match. */
 interface Tentative {
 	readonly shape: object;
 	readonly target: object;
-	/** Depth of the shallowest open pair the answer rests on. */
+	/** Depth of the shallowest open pair that the answer depends on. */
 	low: number;
 }
 
 /**
- * The state of one `isMatch` call. Matching is monotone (a pair taken to match never makes another
- * pair fail), so a pair met again while it is open is assumed to match, and a pair that fails under
- * such assumptions fails for good. A pair that matches is final once no pair above it was assumed;
- * until then it is {@link Tentative}, reused while the pairs it rests on stay open, and kept or
- * dropped with the shallowest of them. Every pair is thus answered once, however shared or cyclic.
+ * State for a single `isMatch` call. Matching is monotone (assuming a pair matches never causes
+ * another pair to fail), so a pair encountered again while open is assumed to match, and any pair
+ * that fails under those assumptions fails permanently. A match is final once no pair above it was
+ * assumed; until then it is {@link Tentative}, reused while the pairs it depends on stay open, and
+ * kept or dropped with the shallowest of them. As a result, every pair is answered once, regardless
+ * of shared references or cycles.
  */
 interface MatchState {
-	/** Pairs on the current path, by source shape and then target, with the depth each opened at. */
+	/**
+	 * Pairs on the current path, by source shape and then target, with the depth at which each opened.
+	 */
 	readonly open: Map<object, Map<object, number>>;
-	/** Final answers, and tentative ones, by source shape and then target. */
+	/** Final and tentative answers, by source shape and then target. */
 	readonly answers: WeakMap<object, WeakMap<object, boolean | Tentative>>;
 	/** Tentative answers, in the order they were found. */
 	readonly tentative: Tentative[];
@@ -38,7 +44,7 @@ interface MatchState {
 	remembered: number;
 	/** Depth of the innermost open pair. */
 	depth: number;
-	/** Depth of the shallowest open pair the innermost open pair's answer rests on so far. */
+	/** Depth of the shallowest open pair that the innermost open pair's answer depends on so far. */
 	low: number;
 	steps: number;
 }
@@ -69,7 +75,9 @@ function remember(
 	return true;
 }
 
-/** Settle the answer of a pair that opened at `depth` when the tentative list was `mark` long. */
+/**
+ * Settle the answer for a pair that opened at `depth`, when the tentative list had length `mark`.
+ */
 function settle(
 	state: MatchState,
 	shape: object,
@@ -102,7 +110,7 @@ function settle(
 	if (remember(state, shape, target, entry)) tentative.push(entry);
 }
 
-/** Match a plain-object or array `shape` against an object `target` below the top. */
+/** Match a plain-object or array `shape` against an object `target` below the top level. */
 function matchPair(target: object, shape: object, state: MatchState): boolean {
 	const known = state.answers.get(shape)?.get(target);
 	if (known !== undefined) {
@@ -145,8 +153,8 @@ function matchPair(target: object, shape: object, state: MatchState): boolean {
 }
 
 /**
- * Whether each shape in `wanted` can have a candidate of its own, by augmenting paths (Kuhn's
- * algorithm), so the answer does not depend on the order of either array.
+ * Checks whether each shape in `wanted` can be matched to its own candidate using augmenting paths
+ * (Kuhn's algorithm), so the result does not depend on the order of either array.
  */
 function canPlaceAll(
 	candidates: object[],
@@ -297,21 +305,22 @@ function matchValue(
 }
 
 /**
- * True when `obj` has every key of `source`, deeply, with an {@link isEqual} value, as lodash's
- * `isMatch` checks. A plain object in `source` matches an object with at least its own enumerable
- * keys, symbols included, and a key whose source value is `undefined` must be present with the
- * value `undefined`. An array in `source` matches an array that holds a match for each of its
- * elements, each element of `obj` serving one, so arrays match as subsets in any order. A hole is
- * not an element: it wants nothing in `source` and offers nothing in `obj`, as an absent key does.
- * Anything else in `source`, a `Date` or `Map` included, must be {@link isEqual} to the value found.
- * At the top, `obj` may be any value: a primitive is read as its boxed form, and `null` or
- * `undefined` matches only a `source` with no keys.
+ * Returns true when `obj` deeply has every key of `source` with an {@link isEqual} value, as
+ * lodash's `isMatch` checks. A plain object in `source` matches an object that has at least all own
+ * enumerable keys of that source object (including symbols), and a key whose source value is
+ * `undefined` must be present with the value `undefined`. An array in `source` matches an array
+ * with a match for each of its elements, using each element of `obj` at most once, so arrays match
+ * as subsets in any order. Holes are not elements: like absent keys, a hole requires nothing in
+ * `source` and matches nothing in `obj`. Anything else in `source` (including a `Date` or `Map`)
+ * must be {@link isEqual} to the corresponding value. At the top level, `obj` may be any value:
+ * primitives are treated as their boxed form, and `null` or `undefined` matches only a `source`
+ * with no keys.
  *
  * Cycles are assumed to match, and each pair of objects is answered once.
  * @param obj The value to test.
  * @param source The partial shape to look for.
  * @returns Whether `obj` matches.
- * @throws {RangeError} past 1000 levels of nesting, or past 33554432 steps of work.
+ * @throws {RangeError} if nesting exceeds 1000 levels or work exceeds 33554432 steps.
  * @example
  * ```ts
  * isMatch({ a: 1, b: { c: 2, d: 3 } }, { b: { c: 2 } }); // true
@@ -336,8 +345,8 @@ export function isMatch(obj: unknown, source: unknown): boolean {
 }
 
 /**
- * A predicate that tells whether a value matches `source`, by the rules of {@link isMatch}; it is
- * lodash's `matches` shorthand as a function to pass to `filter`, `find` and the like.
+ * Returns a predicate that checks whether a value matches `source` by the rules of {@link isMatch};
+ * this is lodash's `matches` shorthand for passing to `filter`, `find`, and the like.
  * @param source The partial shape to look for.
  * @returns `(obj) => isMatch(obj, source)`.
  * @example

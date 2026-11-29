@@ -1,8 +1,8 @@
 /**
- * Active ISO 4217 codes by minor-unit digits, from the ISO 4217 list one published 2026-09-17.
- * Codes the list gives no minor unit (XAU, XDR, XXX and the other funds and metals) are absent.
- * `Intl` cannot stand in: it reports CLDR display digits, which differ from ISO 4217 (0 for IQD
- * and HUF) and change with the runtime's ICU version.
+ * Active ISO 4217 codes by minor-unit digits, from the ISO 4217 list one, published 2026-09-17.
+ * Codes with no minor unit in the list (XAU, XDR, XXX, and the other funds and metals) are omitted.
+ * `Intl` cannot be used instead: it reports CLDR display digits, which differ from ISO 4217 (0 for
+ * IQD and HUF) and change with the runtime's ICU version.
  */
 const CODES_BY_MINOR_UNITS: readonly (readonly [number, string])[] = [
 	[0, "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF"],

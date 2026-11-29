@@ -5,15 +5,15 @@ import { canonicalLocales } from "./internal/locale.ts";
 import { pow10, pow10Squares } from "./internal/pow10.ts";
 
 /**
- * How {@link Decimal.divide}, {@link Decimal.round}, {@link Decimal.sqrt} and
- * {@link Decimal.toFixed} round, with the names `Intl.NumberFormat` uses:
+ * Rounding modes for {@link Decimal.divide}, {@link Decimal.round}, {@link Decimal.sqrt}, and
+ * {@link Decimal.toFixed}, matching the names used by `Intl.NumberFormat`:
  * - `ceil`: toward +Infinity.
  * - `floor`: toward -Infinity.
  * - `expand`: away from zero.
  * - `trunc`: toward zero.
- * - `halfCeil`: nearest, ties toward +Infinity (as `Math.round`).
+ * - `halfCeil`: nearest, ties toward +Infinity (like `Math.round`).
  * - `halfFloor`: nearest, ties toward -Infinity.
- * - `halfExpand`: nearest, ties away from zero (as `Number.prototype.toFixed`).
+ * - `halfExpand`: nearest, ties away from zero (like `Number.prototype.toFixed`).
  * - `halfTrunc`: nearest, ties toward zero.
  * - `halfEven`: nearest, ties to the even neighbor (the default).
  */
@@ -44,8 +44,8 @@ const ROUNDING_MODES: Readonly<Record<RoundingMode, true>> = {
 /** Options for {@link Decimal.divide} and {@link Decimal.sqrt}. */
 export interface DivideOptions {
 	/**
-	 * Significant digits of the result, from 1 to `Decimal.MAX_DIGITS` (default 34, as the TC39
-	 * draft's 128-bit decimals carry). It counts significant digits, not fractional ones.
+	 * Significant digits in the result, from 1 to `Decimal.MAX_DIGITS` (default 34, matching the TC39
+	 * draft's 128-bit decimals). This counts significant digits, not fractional ones.
 	 */
 	precision?: number;
 	/** How the last digit rounds (default `'halfEven'`). */
@@ -53,7 +53,7 @@ export interface DivideOptions {
 }
 
 /**
- * A value {@link Decimal} reads: a Decimal, a decimal string, a bigint or a finite number.
+ * A value accepted by {@link Decimal}: a Decimal, a decimal string, a bigint, or a finite number.
  * @example
  * ```ts
  * const inputs: DecimalInput[] = [new Decimal("1.5"), "2.5", 3n, 4.5];
@@ -81,12 +81,14 @@ const LOG10_OF_2 = Math.LOG10E * Math.LN2;
 /** No Decimal reaches `10^MAX_VALUE_DIGITS`. */
 const MAX_VALUE_DIGITS = MAX_DIGITS + MAX_EXPONENT;
 
-/** Zeros {@link Decimal.toString} pads a coefficient with before it turns scientific. */
+/**
+ * Zeros {@link Decimal.toString} pads a coefficient with before switching to scientific notation.
+ */
 const MAX_PLAIN_PADDING = 64;
 
 /**
- * Unambiguous decimal grammar: a mandatory digit run or dot separates the two whitespace runs and no
- * two optional digit runs overlap, so matching is linear.
+ * Unambiguous decimal grammar: a mandatory digit run or dot separates the two whitespace runs, and
+ * no two optional digit runs overlap, so matching is linear.
  */
 const PARSE_LEADING_DIGITS =
 	/^\s*([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?\s*$/i;
@@ -96,7 +98,7 @@ function absBig(n: bigint): bigint {
 	return n < 0n ? -n : n;
 }
 
-/** Strips trailing decimal zeros with bulk divides by cached powers of ten. */
+/** Strips trailing decimal zeros using bulk divisions by cached powers of ten. */
 function normalize(i: bigint, e: number): { i: bigint; e: number } {
 	if (i === 0n) return { i: 0n, e: 0 };
 	if (i % 10n !== 0n) return { i, e };
@@ -115,9 +117,9 @@ function normalize(i: bigint, e: number): { i: bigint; e: number } {
 }
 
 /**
- * Digit count of a non-zero absolute bigint from its bit length and one compare against a power
- * of ten, without a base-10 conversion. Saturates past {@link MAX_VALUE_DIGITS}, where the value
- * is already longer than every Decimal.
+ * Digit count of a non-zero absolute bigint, derived from its bit length and one comparison against
+ * a power of ten without a base-10 conversion. Saturates past {@link MAX_VALUE_DIGITS}, where the
+ * value is already longer than any Decimal.
  */
 function digitLengthAbs(a: bigint): number {
 	if (a < 10n) return 1;
@@ -146,8 +148,8 @@ function orderBySign(smallerMagnitude: boolean, negative: boolean): -1 | 1 {
 }
 
 /**
- * Orders `a.i * 10^a.e` and `b.i * 10^b.e`: sign first, then order of magnitude, and only when
- * those tie does it scale one coefficient, by a gap no wider than the digit-count difference.
+ * Orders `a.i * 10^a.e` and `b.i * 10^b.e` by sign first, then order of magnitude. Only when those
+ * tie does it scale one coefficient, by a gap no wider than the digit-count difference.
  */
 function compareIE(a: Operand, b: Operand): -1 | 0 | 1 {
 	if (a.i === 0n && b.i === 0n) return 0;
@@ -255,11 +257,11 @@ function assertExponent(e: number): void {
 }
 
 /**
- * An exact decimal number, shaped after the TC39 Decimal proposal: immutable, with arithmetic
- * methods instead of operators. Values carry up to {@link Decimal.MAX_DIGITS} significant digits
- * and an exponent within {@link Decimal.MAX_EXPONENT}; a result past either throws `RangeError`.
- * Each operation costs time that grows with the digits of its operands, so size-limit untrusted
- * lists before summing them.
+ * An exact decimal number, modeled on the TC39 Decimal proposal: immutable, with arithmetic methods
+ * instead of operators. Values hold up to {@link Decimal.MAX_DIGITS} significant digits and an
+ * exponent within {@link Decimal.MAX_EXPONENT}; a result past either throws `RangeError`. The time
+ * for each operation grows with the number of digits in its operands, so limit the size of
+ * untrusted lists before summing them.
  *
  * @example
  * ```ts
@@ -269,23 +271,25 @@ function assertExponent(e: number): void {
  * ```
  */
 export class Decimal {
-	/** Significant digits a Decimal holds; longer inputs and results throw `RangeError`. */
+	/** Significant digits a Decimal can hold; longer inputs and results throw `RangeError`. */
 	static get MAX_DIGITS(): number {
 		return MAX_DIGITS;
 	}
 
-	/** Largest absolute exponent a Decimal stores; larger values throw `RangeError`. */
+	/** Largest absolute exponent a Decimal can store; larger values throw `RangeError`. */
 	static get MAX_EXPONENT(): number {
 		return MAX_EXPONENT;
 	}
 
-	/** Largest fractional `digits` {@link Decimal.round} and {@link Decimal.toFixed} take. */
+	/**
+	 * Largest fractional `digits` value accepted by {@link Decimal.round} and {@link Decimal.toFixed}.
+	 */
 	static get MAX_PRECISION(): number {
 		return MAX_PRECISION;
 	}
 
 	/**
-	 * Orders two values, for `toSorted` and sorted collections.
+	 * Orders two values, for use with `toSorted` and sorted collections.
 	 * @example
 	 * ```ts
 	 * ["10", "9", "9.5"]
@@ -304,11 +308,11 @@ export class Decimal {
 	#digits: number;
 
 	/**
-	 * Reads a Decimal, a decimal string (`'-1.5'`, `'.5'`, `'2e-3'`, surrounding spaces allowed),
-	 * a bigint, or a finite number through its shortest round-trip string, so `new Decimal(0.1)`
-	 * is exactly `0.1`.
+	 * Reads a Decimal, a decimal string (`'-1.5'`, `'.5'`, `'2e-3'`, surrounding spaces allowed), a
+	 * bigint, or a finite number. Finite numbers are read through their shortest round-trip string, so
+	 * `new Decimal(0.1)` is exactly `0.1`.
 	 * @throws {TypeError} for any other type.
-	 * @throws {RangeError} for a malformed string, a non-finite number, or a value past the bounds.
+	 * @throws {RangeError} for a malformed string, a non-finite number, or a value out of bounds.
 	 * @example
 	 * ```ts
 	 * new Decimal("1.50").toString(); // "1.5"
@@ -352,7 +356,7 @@ export class Decimal {
 		);
 	}
 
-	/** Keeps a bigint too long for any Decimal away from the quadratic {@link normalize}. */
+	/** Prevents a bigint too long for any Decimal from reaching the quadratic {@link normalize}. */
 	static #assertBigintSpan(value: bigint): void {
 		if (digitLengthAbs(absBig(value)) <= MAX_VALUE_DIGITS) return;
 		if (value % pow10(MAX_EXPONENT + 1) === 0n) {
@@ -408,7 +412,7 @@ export class Decimal {
 		return Decimal.#of(n.i, n.e, digits);
 	}
 
-	/** A Decimal from parts that are already normalized and within the bounds. */
+	/** A Decimal from parts that are already normalized and within bounds. */
 	static #of(i: bigint, e: number, digits: number): Decimal {
 		const d = new Decimal(0n);
 		d.#i = i;
@@ -475,13 +479,13 @@ export class Decimal {
 	}
 
 	/**
-	 * The quotient rounded to `precision` significant digits (default 34), as the TC39 draft
-	 * rounds, so `new Decimal('1e-30').divide(3)` keeps its scale. An exact quotient with fewer
-	 * digits is returned whole.
-	 * @throws {TypeError} for `options` that is not an object.
-	 * @throws {RangeError} for a zero divisor, a `precision` out of range, an unknown mode, or a
-	 * rounded quotient past the exponent bound: one too large, or one whose last digit falls below
-	 * `10^-Decimal.MAX_EXPONENT`, as `new Decimal('1e-9990').divide(3)` does at 34 digits.
+	 * The quotient rounded to `precision` significant digits (default 34), as in the TC39 draft, so
+	 * `new Decimal('1e-30').divide(3)` keeps its scale. An exact quotient with fewer digits is
+	 * returned in full.
+	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {RangeError} for a zero divisor, an out-of-range `precision`, an unknown mode, or a
+	 * rounded quotient past the exponent bound (too large, or whose last digit falls below
+	 * `10^-Decimal.MAX_EXPONENT`, as with `new Decimal('1e-9990').divide(3)` at 34 digits).
 	 * @example
 	 * ```ts
 	 * new Decimal(1).divide(3).toString(); // "0.3333333333333333333333333333333333"
@@ -498,7 +502,8 @@ export class Decimal {
 		const b = Decimal.#from(other);
 		if (b.#i === 0n) throw new RangeError("division by zero");
 		if (this.#i === 0n) return this;
-		// The quotient's order of magnitude is the difference of the operands', or one less.
+		// The quotient's order of magnitude is the difference between the operands' orders of magnitude,
+		// or one less.
 		const dividendMantissa = {
 			i: absBig(this.#i),
 			e: 1 - this.#digits,
@@ -526,7 +531,7 @@ export class Decimal {
 	}
 
 	/**
-	 * The exact remainder of truncating division, with the sign of this value, as `%` gives.
+	 * The exact remainder of truncating division, with the sign of this value, matching `%`.
 	 * @throws {RangeError} for a zero divisor.
 	 * @example
 	 * ```ts
@@ -588,10 +593,10 @@ export class Decimal {
 	}
 
 	/**
-	 * The square root rounded to `precision` significant digits (default 34). An exact root with
-	 * fewer digits is returned whole.
-	 * @throws {TypeError} for `options` that is not an object.
-	 * @throws {RangeError} for a negative value, a `precision` out of range, an unknown mode, or a
+	 * The square root rounded to `precision` significant digits (default 34). An exact root with fewer
+	 * digits is returned in full.
+	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {RangeError} for a negative value, an out-of-range `precision`, an unknown mode, or a
 	 * rounded root whose last digit falls below `10^-Decimal.MAX_EXPONENT`.
 	 * @example
 	 * ```ts
@@ -699,9 +704,9 @@ export class Decimal {
 	}
 
 	/**
-	 * The canonical string: plain notation while that pads at most 64 zeros, scientific past that
-	 * (`'1e+65'`, `'1.5e-70'`), so its length follows the significant digits and not the exponent.
-	 * The constructor reads both forms back.
+	 * The canonical string: plain notation when that pads at most 64 zeros, and scientific notation
+	 * beyond that (`'1e+65'`, `'1.5e-70'`), so its length follows the significant digits rather than
+	 * the exponent. The constructor reads both forms back.
 	 * @example
 	 * ```ts
 	 * new Decimal("1.50").toString(); // "1.5"
@@ -740,8 +745,8 @@ export class Decimal {
 
 	/**
 	 * Plain notation with exactly `digits` fractional digits. Ties round half away from zero
-	 * (`'halfExpand'`), as `Number.prototype.toFixed` rounds, not half to even as
-	 * {@link Decimal.round} does by default; pass `roundingMode` to choose another.
+	 * (`'halfExpand'`), matching `Number.prototype.toFixed` rather than {@link Decimal.round}'s
+	 * default of half to even; pass `roundingMode` to choose another.
 	 * @param digits Fractional digits, from 0 to `Decimal.MAX_PRECISION` (default 0).
 	 * @param roundingMode How the last digit rounds (default `'halfExpand'`).
 	 * @throws {RangeError} for `digits` out of range or an unknown mode.
@@ -760,7 +765,9 @@ export class Decimal {
 		return digits === 0 ? whole : `${whole}.${fraction.padEnd(digits, "0")}`;
 	}
 
-	/** The canonical string, as {@link Decimal.toString}, so `JSON.stringify` keeps every digit. */
+	/**
+	 * The same canonical string as {@link Decimal.toString}, so `JSON.stringify` keeps every digit.
+	 */
 	toJSON(): string {
 		return this.toString();
 	}
@@ -768,10 +775,10 @@ export class Decimal {
 	/**
 	 * Formats the exact value with `Intl.NumberFormat`, which reads decimal strings without going
 	 * through a `Number`, so digits past 2^53 survive.
-	 * @throws {RangeError} when the value is beyond `Number.MAX_VALUE`, which `Intl` shows as `∞`,
-	 * or so close to zero that it rounds to a `Number` zero, which `Intl` may show as `0`.
+	 * @throws {RangeError} when the value is beyond `Number.MAX_VALUE` (which `Intl` shows as `∞`), or
+	 * so close to zero that it rounds to zero as a `Number` (which `Intl` may show as `0`).
 	 * @throws {RangeError} for a malformed locale tag, or a locale list longer than 255 characters
-	 * joined, which `Intl` canonicalizes in quadratic time.
+	 * when joined (which `Intl` canonicalizes in quadratic time).
 	 * @throws {TypeError} for a locale that is neither a string nor an `Intl.Locale`.
 	 * @example
 	 * ```ts
@@ -827,8 +834,8 @@ export class Decimal {
 
 	/**
 	 * What `console.log` and `util.inspect` show, such as `Decimal { 1.5 }`. The symbol is the
-	 * runtime's own inspection hook, read by Node and runtimes compatible with it, not a protocol of
-	 * this package.
+	 * runtime's own inspection hook, read by Node and compatible runtimes, not a protocol of this
+	 * package.
 	 * @example
 	 * ```ts
 	 * console.log(new Decimal("1.50")); // Decimal { 1.5 }

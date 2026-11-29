@@ -3,7 +3,9 @@ import { seededRandom } from "./helpers.ts";
 
 type Pow10Module = typeof import("../../src/decimal/internal/pow10.ts");
 
-/** A fresh copy of the module, so each test starts from empty tables whatever ran before. */
+/**
+ * A fresh copy of the module, so each test starts with empty tables regardless of what ran before.
+ */
 async function freshPow10(): Promise<Pow10Module> {
 	vi.resetModules();
 	return import("../../src/decimal/internal/pow10.ts");

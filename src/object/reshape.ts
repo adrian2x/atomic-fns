@@ -8,9 +8,12 @@ import { isObjectOrFunction } from "./path.ts";
 const FLATTEN_BUDGET = 250_000;
 const MAX_KEY_CHARS = 2 ** 27;
 
-/** Options of {@link flattenObject}. */
+/** Options for {@link flattenObject}. */
 export interface FlattenOptions {
-	/** What joins the keys of nested objects; `'.'` by default. Array indices are written `[0]`. */
+	/**
+	 * Delimiter used to join nested object keys (defaults to `'.'`). Array indices are written as
+	 * `[0]`.
+	 */
 	delimiter?: string;
 }
 
@@ -22,20 +25,21 @@ interface Frame {
 }
 
 /**
- * A one-level object whose keys are the paths to the leaves of `obj`: nested plain-object keys
- * joined by `delimiter`, array elements as `[index]`, so with the default delimiter every key is a
- * path {@link get} reads. An own key of an array that is not an index (the `index` of a RegExp
- * match) is joined by `delimiter` like an object key. A leaf is any value that is not a plain object
- * or array (`null`, a `Date` and class instances included); empty containers give no key.
+ * Flattens `obj` into a single-level object whose keys are paths to its leaves. Nested plain-object
+ * keys are joined with `delimiter` and array elements are written as `[index]`, so with the default
+ * delimiter every key is a path {@link get} can read. Non-index own keys on an array (such as the
+ * `index` of a RegExp match) are joined with `delimiter` like object keys. A leaf is any value that
+ * is not a plain object or array (including `null`, a `Date`, and class instances); empty
+ * containers produce no keys.
  * @param obj A plain object or array.
- * @param options `delimiter`, `'.'` by default.
+ * @param options Options; `delimiter` defaults to `'.'`.
  * @returns A new plain object.
- * @throws {TypeError} when `delimiter` is not a non-empty string, or `obj` is not a plain object or
- * array; for a cycle; for a key that is empty or holds the delimiter, `[` or `]`, since its path
- * would read as another one; and when two paths flatten to the same key (a delimiter of several
- * characters can join different keys alike), which is the same unrepresentable-key case.
- * @throws {RangeError} past 1000 levels of nesting, when shared objects repeat past 250000 units
- * of work, or for output keys over 2^27 characters in all.
+ * @throws {TypeError} when `delimiter` is not a non-empty string or `obj` is not a plain object or
+ * array; on a cycle; when a key is empty or contains the delimiter, `[`, or `]` (since its path
+ * would read as another); or when two paths flatten to the same key (a multi-character delimiter
+ * can join different keys identically), which is the same unrepresentable-key case.
+ * @throws {RangeError} when nesting exceeds 1000 levels, when repeated shared objects exceed 250000
+ * units of work, or when total output key length exceeds 2^27 characters.
  * @example
  * ```ts
  * flattenObject({ a: { b: 1, c: [2, { d: 3 }] } }); // { "a.b": 1, "a.c[0]": 2, "a.c[1].d": 3 }
@@ -112,17 +116,18 @@ export function flattenObject(
 			}
 			return out;
 		} finally {
-			// A throw leaves frames open; leave them so a walk this one runs inside keeps its depth count.
+			// A throw leaves frames open; preserve them so a walk enclosing this one keeps its depth count.
 			for (let i = stack.length - 1; i >= 0; i--) ancestors.leave(stack[i].obj);
 		}
 	});
 }
 
 /**
- * A new object whose keys are the values of `obj` and whose values are its keys, as lodash's
- * `invert` builds it; a later key wins when two values are the same. A primitive value becomes a
- * key as property keys do, so `1` and `'1'` are one key, and a symbol stays a symbol key.
- * @param obj The object to read; its own enumerable string keys. `null` and `undefined` give `{}`.
+ * Returns a new object with the values of `obj` as keys and its keys as values, as lodash's
+ * `invert` does; when two values are the same, the later key wins. Primitive values become keys
+ * just like property keys, so `1` and `'1'` map to the same key, while symbols stay symbol keys.
+ * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
+ * `{}`.
  * @returns A new plain object.
  * @throws {TypeError} for a value that is an object or a function, since turning it into a key
  * would call its own `toString`.
@@ -148,10 +153,11 @@ export function invert(
 }
 
 /**
- * A new object with the values of `obj` under the keys `keyOf` returns.
- * @param obj The object to read; its own enumerable string keys. `null` and `undefined` give `{}`.
+ * Returns a new object with the values of `obj` under the keys returned by `keyOf`.
+ * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
+ * `{}`.
  * @param keyOf Called with `(value, key, obj)`; returns the new key.
- * @returns A new plain object; a later entry wins when two keys are the same.
+ * @returns A new plain object; when two keys are the same, the later entry wins.
  * @example
  * ```ts
  * mapKeys({ a: 1, b: 2 }, (_value, key) => key.toUpperCase()); // { A: 1, B: 2 }
@@ -161,7 +167,7 @@ export function mapKeys<V, K extends PropertyKey>(
 	obj: readonly V[] | null | undefined,
 	keyOf: (value: V, key: string, obj: readonly V[]) => K,
 ): Record<K, V>;
-/** {@link mapKeys} for an object: `keyOf` gets each own enumerable string key and its value. */
+/** {@link mapKeys} for an object: `keyOf` receives each own enumerable string key and its value. */
 export function mapKeys<T extends object, K extends PropertyKey>(
 	obj: T | null | undefined,
 	keyOf: (value: T[keyof T], key: keyof T & string, obj: T) => K,
@@ -186,9 +192,10 @@ export function mapKeys(
 }
 
 /**
- * A new object with the keys of `obj` and the values `valueOf` returns, as lodash's `mapValues`
- * builds it. For an array the result is a plain object keyed by index, not an array.
- * @param obj The object to read; its own enumerable string keys. `null` and `undefined` give `{}`.
+ * Returns a new object with the keys of `obj` and the values returned by `valueOf`, as lodash's
+ * `mapValues` does. For an array, the result is a plain object keyed by index, not an array.
+ * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
+ * `{}`.
  * @param valueOf Called with `(value, key, obj)`; returns the new value.
  * @returns A new plain object.
  * @example

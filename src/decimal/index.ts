@@ -1,5 +1,5 @@
 /**
- * Exact decimal arithmetic shaped after the TC39 Decimal draft, with Currency.
+ * Exact decimal arithmetic modeled on the TC39 Decimal draft, with Currency.
  *
  * @example
  * ```ts

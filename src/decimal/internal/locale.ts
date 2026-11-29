@@ -1,11 +1,11 @@
-/** Longest locale list, joined, that `Intl` is asked to canonicalize. */
+/** Longest joined locale list that `Intl` is asked to canonicalize. */
 const MAX_LOCALE_LENGTH = 255;
 
 /**
  * Canonical tags for `locales`; an empty list means the runtime's locale.
  * @throws {TypeError} for an entry that is neither a string nor an `Intl.Locale`.
- * @throws {RangeError} for a list longer than 255 characters, which the engine canonicalizes in
- * quadratic time, or a malformed tag.
+ * @throws {RangeError} for a malformed tag, or a list longer than 255 characters (which the engine
+ * canonicalizes in quadratic time).
  */
 export function canonicalLocales(locales: Intl.LocalesArgument): string[] {
 	if (locales === undefined) return [];

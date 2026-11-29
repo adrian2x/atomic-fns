@@ -1,8 +1,8 @@
 import { bitLength } from "./bits.ts";
 
 /**
- * Adjust `x` so `x*x <= n < (x+1)*(x+1)` (one +-1 step).
- * Returns the root and whether `x*x === n` (avoids a second full square in callers).
+ * Adjust `x` so that `x*x <= n < (x+1)*(x+1)` (one +-1 step). Returns the root and whether
+ * `x*x === n`, avoiding a second full square in callers.
  */
 function isqrtFix(x: bigint, n: bigint): { root: bigint; exact: boolean } {
 	let y = x;
@@ -19,9 +19,9 @@ function isqrtFix(x: bigint, n: bigint): { root: bigint; exact: boolean } {
 }
 
 /**
- * Floor integer square root via precision doubling.
- * Below 2^52 uses `Math.sqrt` with an exact fix-up; larger n recurse on
- * `n >> 2k` then one Newton step and one +-1 correction.
+ * Floor integer square root via precision doubling. Below 2^52, this uses `Math.sqrt` with an exact
+ * fix-up; for larger n, it recurses on `n >> 2k`, followed by one Newton step and one +-1
+ * correction.
  */
 export function isqrtRoot(n: bigint): { root: bigint; exact: boolean } {
 	if (n <= 1n) return { root: n, exact: true };
