@@ -10,15 +10,17 @@ import {
 
 type Callback = (value: unknown, key: unknown, collection: unknown) => unknown;
 
-/** A key a key helper can order: a number, a bigint, a string, or `null` / `undefined` (last). */
+/**
+ * A key that a key helper can order: a number, a bigint, a string, or `null` / `undefined` (last).
+ */
 export type SortKey = number | bigint | string | null | undefined;
 
 /**
- * The values of `collection` grouped under the key `keyOf` returns for each, in a
- * `null`-prototype object, as `Object.groupBy` builds it.
+ * The values of `collection` grouped by the key returned by `keyOf` for each entry, in a
+ * `null`-prototype object, like `Object.groupBy`.
  * @param collection The collection to group.
  * @param keyOf Returns the group key of one entry.
- * @returns An object from each key to its values, in order of first appearance.
+ * @returns An object mapping each key to its values, in order of first appearance.
  * @example
  * ```ts
  * groupBy([6.1, 4.2, 6.3], (n) => Math.floor(n)); // { 4: [4.2], 6: [6.1, 6.3] }
@@ -38,11 +40,11 @@ export function groupBy<C extends Collection, K extends PropertyKey>(
 }
 
 /**
- * How many values of `collection` fall under each key `keyOf` returns, in a `null`-prototype
+ * The number of values in `collection` under each key returned by `keyOf`, in a `null`-prototype
  * object.
  * @param collection The collection to count.
  * @param keyOf Returns the key of one entry.
- * @returns An object from each key to its count.
+ * @returns An object mapping each key to its count.
  * @example
  * ```ts
  * countBy(["one", "two", "three"], (s) => s.length); // { 3: 2, 5: 1 }
@@ -62,11 +64,11 @@ export function countBy<C extends Collection, K extends PropertyKey>(
 }
 
 /**
- * The values of `collection` under the key `keyOf` returns for each, in a `null`-prototype
- * object; a later value replaces an earlier one with the same key.
+ * The values of `collection` indexed by the key returned by `keyOf` for each entry, in a
+ * `null`-prototype object; later values replace earlier ones with the same key.
  * @param collection The collection to index.
  * @param keyOf Returns the key of one entry.
- * @returns An object from each key to the last value with it.
+ * @returns An object mapping each key to the last value with that key.
  * @example
  * ```ts
  * keyBy([{ id: "a", n: 1 }], (row) => row.id); // { a: { id: "a", n: 1 } }
@@ -85,7 +87,7 @@ export function keyBy<C extends Collection, K extends PropertyKey>(
 }
 
 /**
- * The values of `collection` split into those `predicate` passes and those it fails.
+ * The values of `collection` split into those that pass `predicate` and those that fail it.
  * @param collection The collection to split.
  * @param predicate Tests one entry.
  * @returns `[pass, fail]`, each in order.
@@ -120,7 +122,7 @@ export function partition<C extends Collection>(
 	return [pass, fail] as [CollectionValue<C>[], CollectionValue<C>[]];
 }
 
-/** `'asc'` or `'desc'`: the direction {@link orderBy} sorts one key in. */
+/** `'asc'` or `'desc'`: the sort direction for a key in {@link orderBy}. */
 export type SortOrder = "asc" | "desc";
 
 function directionsOf(
@@ -174,14 +176,14 @@ function sortEntries(
 }
 
 /**
- * The values of `collection` in ascending order of the keys `keyOf` returns, compared with the
+ * The values of `collection` sorted in ascending order by the keys returned by `keyOf`, using the
  * default key order: numbers and bigints by value, strings by UTF-16 code units, `null` and
- * `undefined` last. The sort is stable, and several key functions break ties in turn.
+ * `undefined` last. The sort is stable, and multiple key functions break ties in turn.
  * @param collection The collection to sort.
  * @param keyOf One key function, or a list of them.
  * @returns A new sorted array.
  * @throws {RangeError} when a key is `NaN`.
- * @throws {TypeError} when a key is a string against a number, or of any other type.
+ * @throws {TypeError} when a key is a string compared against a number, or is of any other type.
  * @example
  * ```ts
  * sortBy([{ n: 2 }, { n: 1 }], (row) => row.n); // [{ n: 1 }, { n: 2 }]
@@ -204,8 +206,8 @@ export function sortBy<C extends Collection>(
  * @param keyOf The key functions, in priority order.
  * @param orders The direction of each key.
  * @returns A new sorted array.
- * @throws {TypeError} when `keyOf` or `orders` is not an array, for an unknown order or more
- *   orders than key functions, or for a key {@link sortBy} cannot order.
+ * @throws {TypeError} when `keyOf` or `orders` is not an array, an order is unknown, there are
+ *   more orders than key functions, or a key cannot be ordered by {@link sortBy}.
  * @throws {RangeError} when a key is `NaN`.
  * @example
  * ```ts
@@ -248,8 +250,8 @@ function extremum(
 }
 
 /**
- * The value of `collection` with the smallest key, by the default key order; the first one on a
- * tie. Entries whose key is `null` or `undefined` are skipped.
+ * The value in `collection` with the smallest key, using the default key order (the first on a
+ * tie). Entries whose key is `null` or `undefined` are skipped.
  * @param collection The collection to search.
  * @param keyOf Returns the key of one entry.
  * @returns The value found, or `undefined` when no entry has a key.
@@ -269,8 +271,8 @@ export function minBy<C extends Collection>(
 }
 
 /**
- * The value of `collection` with the largest key, by the default key order; the first one on a
- * tie. Entries whose key is `null` or `undefined` are skipped.
+ * The value in `collection` with the largest key, using the default key order (the first on a
+ * tie). Entries whose key is `null` or `undefined` are skipped.
  * @param collection The collection to search.
  * @param keyOf Returns the key of one entry.
  * @returns The value found, or `undefined` when no entry has a key.
@@ -306,7 +308,7 @@ function total(
 }
 
 /**
- * The sum of the numbers `valueOf` returns for the entries of `collection`; `0` when empty.
+ * The sum of the numbers returned by `valueOf` for the entries of `collection`, or `0` when empty.
  * @param collection The collection to add up.
  * @param valueOf Returns the number of one entry.
  * @returns The sum.
@@ -324,7 +326,8 @@ export function sumBy<C extends Collection>(
 }
 
 /**
- * The mean of the numbers `valueOf` returns for the entries of `collection`; `NaN` when empty.
+ * The mean of the numbers returned by `valueOf` for the entries of `collection`, or `NaN` when
+ * empty.
  * @param collection The collection to average.
  * @param valueOf Returns the number of one entry.
  * @returns The mean.

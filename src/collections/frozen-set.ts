@@ -2,10 +2,10 @@ import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
 
 /**
  * A `Set` whose contents cannot change after construction: `add`, `delete` and `clear` throw
- * `TypeError`. Membership is SameValueZero, as for any `Set`, and every read method and the ES2025
- * set algebra (`union`, `intersection`, ...) are inherited; those return a plain, mutable `Set`.
- * `Set.prototype.add.call(frozen, x)`, `Set.prototype.delete.call(frozen, x)` and
- * `Set.prototype.clear.call(frozen)` still mutate, as with any `Set` subclass. Because it is a
+ * `TypeError`. Membership uses SameValueZero, like any `Set`. All read methods and the ES2025 set
+ * algebra (`union`, `intersection`, ...) are inherited; the set algebra methods return a plain,
+ * mutable `Set`. `Set.prototype.add.call(frozen, x)`, `Set.prototype.delete.call(frozen, x)` and
+ * `Set.prototype.clear.call(frozen)` still mutate it, as with any `Set` subclass. Because it is a
  * `Set`, a FrozenSet type-checks wherever a `Set` is expected, and code there that mutates it
  * throws.
  *

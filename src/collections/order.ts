@@ -1,10 +1,10 @@
 /**
- * The default key order of the key helpers.
+ * The default key order used by the key helpers.
  */
 
 import { isNil } from "../is/isNil.ts";
 
-/** The two families of keys the default order compares: numbers with bigints, and strings. */
+/** The two key families compared by the default order: numbers with bigints, and strings. */
 export type KeyKind = "number" | "string";
 
 /**
@@ -41,11 +41,11 @@ export function assertSortKey(x: unknown): void {
 }
 
 /**
- * Order two keys in `direction` (`1` ascending, `-1` descending): numbers and bigints by value
- * (`<` is exact across the two), strings by UTF-16 code units as `<` does, and `null` /
+ * Order two keys in `direction` (`1` for ascending, `-1` for descending): numbers and bigints by
+ * value (`<` is exact across both), strings by UTF-16 code units as with `<`, and `null` /
  * `undefined` after everything else in either direction.
  * @throws {RangeError} for `NaN`.
- * @throws {TypeError} for any other type, or a number against a string.
+ * @throws {TypeError} for any other type, or when comparing a number against a string.
  */
 export function compareKeys(
 	a: unknown,

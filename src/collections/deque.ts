@@ -8,10 +8,10 @@ const MIN_CAPACITY = 8;
 type Storage<T> = { [i: number]: T; length: number };
 
 /**
- * A double-ended queue on a ring buffer, with Array's method names: `push` and `pop` at the end,
- * `unshift` and `shift` at the front, `at` and `set` by index, all O(1) amortized. It grows by
- * doubling when unbounded; with `maxlen` it evicts from the opposite end, as Python's `deque` does.
- * `includes` uses SameValueZero.
+ * A double-ended queue backed by a ring buffer, using Array's method names: `push` and `pop` at
+ * the end, `unshift` and `shift` at the front, and `at` and `set` by index, all amortized O(1).
+ * When unbounded, it grows by doubling; with `maxlen`, it evicts from the opposite end, like
+ * Python's `deque`. `includes` uses SameValueZero.
  *
  * @example
  * ```ts
@@ -33,9 +33,9 @@ export class Deque<T> {
 	/**
 	 * Create a deque holding `items`, in order.
 	 * @param items Initial elements, read one at a time. When longer than `maxlen`, only the last
-	 * `maxlen` remain.
-	 * @param options.maxlen Maximum size; overflow evicts from the opposite end. `0` makes push/unshift
-	 * no-ops. `null`, `undefined` and `Infinity` mean unbounded.
+	 * `maxlen` elements remain.
+	 * @param options.maxlen Maximum size; overflow evicts from the opposite end. `0` makes push and
+	 * unshift no-ops. `null`, `undefined` and `Infinity` mean unbounded.
 	 * @param options.arrType Typed-array (or similar) constructor used for storage.
 	 * @throws {TypeError} when `items` is not iterable, or `maxlen` is not a number, `null` or
 	 * `undefined`.
@@ -95,7 +95,7 @@ export class Deque<T> {
 		return "Deque";
 	}
 
-	/** Remove every element and give back the buffer a burst grew. */
+	/** Remove all elements and release the buffer grown by a burst. */
 	clear(): void {
 		this.#cap = MIN_CAPACITY;
 		this.#buf = this.#alloc(this.#cap);
@@ -104,7 +104,7 @@ export class Deque<T> {
 	}
 
 	/**
-	 * Append one or more elements at the end.
+	 * Append one or more elements to the end.
 	 * @returns The new size.
 	 */
 	push(...xs: T[]): number {
@@ -146,8 +146,9 @@ export class Deque<T> {
 	}
 
 	/**
-	 * Element at index `i` (negative from the end). Out of range or empty -> `undefined`.
-	 * The index coerces as in `Array.prototype.at`; values that coerce to `NaN` mean `0`.
+	 * The element at index `i` (negative indices count from the end), or `undefined` when out of
+	 * range or empty. The index is coerced as in `Array.prototype.at`; values that coerce to `NaN`
+	 * are treated as `0`.
 	 */
 	at(i: number): T | undefined {
 		const idx = this.#normalizeIndex(i);
@@ -156,7 +157,8 @@ export class Deque<T> {
 	}
 
 	/**
-	 * Replace the element at index `i` (negative from the end). The index coerces as in {@link at}.
+	 * Replace the element at index `i` (negative indices count from the end). The index is coerced as
+	 * in {@link at}.
 	 * @returns `this`
 	 * @throws {RangeError} when the index is out of range.
 	 */
@@ -206,7 +208,10 @@ export class Deque<T> {
 		return this.values();
 	}
 
-	/** Index `i` as `Array.prototype.at` reads it: truncated, `NaN` as `0`, negative from the end. */
+	/**
+	 * Index `i` as interpreted by `Array.prototype.at`: truncated, `NaN` as `0` and negative values
+	 * counted from the end.
+	 */
 	#normalizeIndex(i: number): number {
 		const idx = Math.trunc(i) || 0;
 		return idx < 0 ? idx + this.#size : idx;
@@ -232,9 +237,9 @@ export class Deque<T> {
 		this.#head = 0;
 	}
 
-	// Both inserts write the new slot before they move `#head` or `#size`, so a value that typed
-	// storage rejects leaves the deque as it was, the element it would evict included. At `maxlen`
-	// with a full buffer the new slot is the one being evicted, so the write itself evicts it.
+	// Both inserts write the new slot before updating `#head` or `#size`, so if typed storage rejects
+	// a value, the deque remains unchanged, including the element it would evict. When the buffer is
+	// full at `maxlen`, the new slot is the one being evicted, so the write itself evicts it.
 
 	#pushOne(x: T): void {
 		if (this.#maxlen === 0) return;

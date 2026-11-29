@@ -7,12 +7,11 @@ import {
 } from "../../internal/sparse.ts";
 
 /**
- * Walk `arr` without expanding huge hole runs index-by-index.
- * Dense indices use `i in arr`. Once holes pass {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements
- * seen so far, take `Object.keys` once and continue over remaining canonical indices only, so
- * cost stays proportional to the elements however they are spaced.
- * Holes are reported as a single `holeRun` event (`end` exclusive).
- * Return `false` from `visit` to stop.
+ * Walk `arr` without expanding huge runs of holes index by index. Dense indices are checked with
+ * `i in arr`. Once the hole count passes {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements seen so
+ * far, call `Object.keys` once and continue over only the remaining canonical indices, keeping
+ * cost proportional to the elements however they are spaced. Holes are reported as a single
+ * `holeRun` event (`end` is exclusive). Return `false` from `visit` to stop.
  */
 export function walkArray(
 	arr: unknown[],
@@ -67,10 +66,11 @@ export function walkArray(
 }
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds
- * `2 * visitedIndexCount` plus {@link HUGE_SPARSE_SLACK}, so a dense `0..length` walk would spend most of its time on holes.
- * At or below {@link HUGE_SPARSE_ABOVE_LENGTH}, consumers walk with their existing hole semantics.
- * Counts the values visited by {@link walkArray}; dense arrays exit early once they cannot qualify.
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds
+ * `2 * visitedIndexCount` plus {@link HUGE_SPARSE_SLACK}, so a dense `0..length` walk would spend
+ * most of its time on holes. At or below {@link HUGE_SPARSE_ABOVE_LENGTH}, consumers walk with
+ * their existing hole semantics. Counts the values visited by {@link walkArray}; dense arrays exit
+ * early once they cannot qualify.
  */
 export function isHugeSparse(arr: unknown[]): boolean {
 	const len = arr.length;
@@ -84,7 +84,7 @@ export function isHugeSparse(arr: unknown[]): boolean {
 	return len > 2 * own + HUGE_SPARSE_SLACK;
 }
 
-/** Throw when `arr` is a huge sparse array that must not be expanded per-index. */
+/** Throw if `arr` is a huge sparse array that must not be expanded index by index. */
 export function assertNotHugeSparse(arr: unknown[]): void {
 	if (isHugeSparse(arr)) {
 		throw new RangeError("sparse array too large");

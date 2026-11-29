@@ -1,18 +1,20 @@
 import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
 
 /**
- * A set whose values stay sorted, on the same B+ tree as {@link SortedMap}. It has `Set`'s core
- * method names (`has`, `add`, `delete`, `keys`, ...), so it can be the argument of `Set`'s ES2025
- * set algebra (`union`, `intersection`, ...) but has none of those methods itself. It iterates in
- * order, and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank` and range
- * queries in O(log n). Values the comparator calls equal are the same value: `add` of one keeps the
- * value already there. A `-0` is stored as `+0`, as `Set` does. With the default comparator, values
- * are numbers, bigints or strings: `NaN` throws `RangeError`, and `null`, `undefined` and other
- * values throw `TypeError`; pass a comparator to order them.
+ * A set whose values stay sorted, backed by the same B+ tree as {@link SortedMap}. It has `Set`'s
+ * core method names (`has`, `add`, `delete`, `keys`, ...), so it can be passed to `Set`'s ES2025
+ * set algebra (`union`, `intersection`, ...), though it has none of those methods itself. It
+ * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
+ * and range queries in O(log n). Values that the comparator treats as equal are considered the
+ * same value: calling `add` with an equal value keeps the one already in the set. `-0` is stored
+ * as `+0`, as in `Set`. With the default comparator, values are numbers, bigints or strings: `NaN`
+ * throws `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a
+ * comparator to order them.
  *
- * Every lookup runs the comparator, so `has` of a value it cannot order throws instead of returning
- * `false`. The same goes for `Set` methods that call `has` on a `SortedSet` argument: with the
- * default comparator, `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws `TypeError`.
+ * Every lookup runs the comparator, so calling `has` with a value it cannot order throws instead
+ * of returning `false`. The same applies to `Set` methods that call `has` on a `SortedSet`
+ * argument: with the default comparator, `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws
+ * `TypeError`.
  *
  * @example
  * ```ts
@@ -109,15 +111,16 @@ export class SortedSet<T = unknown> {
 	}
 
 	/**
-	 * The value at `index` in order, with `Array.prototype.at` rules, or `undefined` out of range.
-	 * O(log n).
+	 * The value at `index` in order (following `Array.prototype.at` rules), or `undefined` if out of
+	 * range. O(log n).
 	 */
 	at(index: number): T | undefined {
 		return this.#map.at(index)?.[0];
 	}
 
 	/**
-	 * How many values sort before `value`: its index when present, else where it would go. O(log n).
+	 * The number of values that sort before `value`: its index when present, or where it would go
+	 * otherwise. O(log n).
 	 * @throws {TypeError} when the comparator cannot order `value`.
 	 */
 	rank(value: T): number {
@@ -125,7 +128,7 @@ export class SortedSet<T = unknown> {
 	}
 
 	/**
-	 * The values in `[from, to)`, or `[from, to]` with `inclusiveEnd`, in order.
+	 * The values in `[from, to)` (or `[from, to]` with `inclusiveEnd`), in order.
 	 * @param options `inclusiveEnd` includes `to` (default false); `limit` caps how many values are
 	 * collected (a non-negative integer or `Infinity`, the default).
 	 * @throws {TypeError} when `options` is neither `undefined` nor an object, `limit` is not a

@@ -24,7 +24,7 @@ function probed(): {
 	return { tree, depth };
 }
 
-/** The deepest key's depth, read through `depth` for every key in `0..n-1`. */
+/** The maximum depth, read through `depth` for every key in `0..n-1`. */
 function heightOf(depth: (key: number) => number, n: number): number {
 	let height = 0;
 	for (let key = 0; key < n; key++) height = Math.max(height, depth(key));

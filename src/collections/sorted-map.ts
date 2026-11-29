@@ -34,7 +34,7 @@ interface Cursor<K, V> {
 	index: number;
 }
 
-/** Where a seek lands: at `key` or past it in the walk's direction, or only past it when `exclusive`. */
+/** Where a seek lands: at or past `key` in the walk's direction, or strictly past it when `exclusive`. */
 interface SeekStart<K> {
 	key: K;
 	exclusive: boolean;
@@ -53,7 +53,7 @@ function itemCount<K, V>(n: TreeNode<K, V>): number {
 	return n.kind === "leaf" ? n.keys.length : n.children.length;
 }
 
-/** The largest key under `n`. Only an empty root leaf holds no key, and nothing asks it. */
+/** The largest key under `n`. Only an empty root leaf has no key, and it is never queried. */
 function lastKeyOf<K, V>(n: TreeNode<K, V>): K {
 	return n.kind === "leaf"
 		? n.keys[n.keys.length - 1]
@@ -82,7 +82,7 @@ function positiveZero<K>(key: K): K {
 	return key === 0 ? (0 as K) : key;
 }
 
-/** Columns rather than `[key, value]` boxes: a bulk load holds every item at once. */
+/** Columns rather than `[key, value]` pairs, since a bulk load holds every item at once. */
 function readEntries<K, V>(
 	entries: Iterable<readonly [K, V]>,
 ): { keys: K[]; values: V[] } {
@@ -106,13 +106,13 @@ function resolveLimit(limit: number | undefined): number {
 	return limit;
 }
 
-/** Assigned in the `SortedMap` static block, the only code that can reach its private state. */
+/** Assigned in the `SortedMap` static block, the only code with access to its private state. */
 export let createSetMap: <T>(
 	values?: Iterable<T> | null,
 	compareFn?: Comparator<T> | null,
 ) => SortedMap<T, true>;
 
-/** Assigned in the `SortedMap` static block, the only code that can reach its private state. */
+/** Assigned in the `SortedMap` static block, the only code with access to its private state. */
 export let insertIfAbsent: <K, V>(
 	map: SortedMap<K, V>,
 	key: K,
@@ -120,23 +120,23 @@ export let insertIfAbsent: <K, V>(
 ) => boolean;
 
 /**
- * A map whose keys stay sorted, on a copy-on-write B+ tree with subtree counts. It has `Map`'s
- * method names and iterates in key order, adds order queries (`firstKey`, `lastKey`, `lower`,
- * `higher`, `floor`, `ceiling`), position queries (`at`, `rank`) and range operations
- * (`entriesBetween`, `updateRange`, `removeRange`), and clones in O(1): a clone shares nodes with
- * its source until either one writes. Keys the comparator calls equal are the
- * same key, and a `-0` key is stored as `+0`, as `Map` does. With the default comparator, keys are
- * numbers, bigints or strings: `NaN` throws `RangeError`, and `null`, `undefined` and other values
- * throw `TypeError`; pass a comparator to order them.
+ * A map that keeps its keys sorted, backed by a copy-on-write B+ tree with subtree counts. It uses
+ * `Map`'s method names and iterates in key order. It also provides order queries (`firstKey`,
+ * `lastKey`, `lower`, `higher`, `floor`, `ceiling`), position queries (`at`, `rank`) and range
+ * operations (`entriesBetween`, `updateRange`, `removeRange`), and clones in O(1) by sharing nodes
+ * with the source until either map writes. Keys the comparator considers equal are treated as the
+ * same key, and `-0` is stored as `+0`, as in `Map`. With the default comparator, keys are
+ * numbers, bigints or strings: `NaN` throws `RangeError`, while `null`, `undefined` and other
+ * values throw `TypeError`. Pass a comparator to order them.
  *
- * The comparator must be pure, return a finite number for every pair, and return 0 for a key
- * compared with itself. Only the last two are checked: a non-finite result or a nonzero
- * self-compare throws `TypeError` and leaves the map unchanged. Subtracting numbers fails for
+ * The comparator must be pure, return a finite number for every pair, and return 0 when comparing
+ * a key with itself. Only the last two rules are checked: a non-finite result or a nonzero
+ * self-comparison throws `TypeError` and leaves the map unchanged. Subtracting numbers fails for
  * `Infinity` and `NaN` keys (`Infinity - x` is not finite); the default comparator handles every
- * number but `NaN`.
+ * number except `NaN`.
  *
- * Under a strict total order, changing the map while iterating it never repeats a key: after a
- * structural change the cursor re-seeks to the key after the last one it yielded. The walk ends
+ * Under a strict total order, modifying the map while iterating never repeats a key: after a
+ * structural change, the cursor re-seeks to the key following the last one yielded. Iteration ends
  * unless the loop keeps inserting keys ahead of the cursor, as with `Map`.
  *
  * @example
@@ -181,12 +181,12 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * Create a map holding `entries`. Sorted input loads in linear time; when keys repeat, the last
-	 * entry wins, as for `Map`.
+	 * Create a map from `entries`. Sorted input loads in linear time; for duplicate keys, the last
+	 * entry wins, as in `Map`.
 	 * @param entries Initial `[key, value]` pairs. `null` means none, as for `Map`.
 	 * @param compareFn Key comparator. Defaults to the primitive order (numbers, bigints and strings).
-	 * @throws {TypeError} when `entries` is not iterable or holds something that is not an entry,
-	 * or the comparator cannot order a key.
+	 * @throws {TypeError} when `entries` is not iterable, contains a value that is not an entry, or
+	 * the comparator cannot order a key.
 	 */
 	constructor(
 		entries?: Iterable<readonly [K, V]> | null,
@@ -282,8 +282,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * The entry at `index` in key order, with `Array.prototype.at` rules (negative counts from the
-	 * end), or `undefined` out of range. O(log n), with no comparator calls.
+	 * The entry at `index` in key order, following `Array.prototype.at` rules (negative indices count
+	 * from the end), or `undefined` if out of range. O(log n), with no comparator calls.
 	 */
 	at(index: number): [K, V] | undefined {
 		let i = Math.trunc(index) || 0;
@@ -303,8 +303,8 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/**
 	 * `[key, value]` pairs in ascending key order.
-	 * @param lowestKey Start at the first key not below it. Omitted (or `undefined`) means the first
-	 * key.
+	 * @param lowestKey Start at the first key at or above it. Omitted (or `undefined`) means the
+	 * first key.
 	 */
 	entries(lowestKey?: K): IteratorObject<[K, V]> {
 		const start =
@@ -316,7 +316,7 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/**
 	 * `[key, value]` pairs in descending key order.
-	 * @param highestKey Start at the last key not above it. Omitted (or `undefined`) means the last
+	 * @param highestKey Start at the last key at or below it. Omitted (or `undefined`) means the last
 	 * key.
 	 */
 	entriesDescending(highestKey?: K): IteratorObject<[K, V]> {
@@ -352,7 +352,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * How many keys sort before `key`: its index when present, else where it would go. O(log n).
+	 * The number of keys that sort before `key`: its index when present, or where it would go
+	 * otherwise. O(log n).
 	 * @throws {TypeError} when the comparator cannot order `key`.
 	 */
 	rank(key: K): number {
@@ -402,7 +403,7 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * The entries whose keys lie in `[from, to)`, or `[from, to]` with `inclusiveEnd`, in key order.
+	 * The entries with keys in `[from, to)` (or `[from, to]` with `inclusiveEnd`), in key order.
 	 * @param options `inclusiveEnd` includes `to` (default false); `limit` caps how many entries are
 	 * collected (a non-negative integer or `Infinity`, the default).
 	 * @throws {TypeError} when `limit` is not a number.
@@ -434,14 +435,14 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * Visit the entries whose keys lie in `[from, to)`, or `[from, to]` with `inclusiveEnd`, in key
-	 * order, and change them in one atomic step: if `update` or the comparator throws, the map is
-	 * left as it was. `update(value, key, map)` returns `{ replace: value }`, `{ remove: true }`,
-	 * either with `stop: true` to end after this entry, `{ stop: true }`, or `null`/`undefined` to
-	 * leave the entry alone.
+	 * Visit the entries with keys in `[from, to)` (or `[from, to]` with `inclusiveEnd`) in key order,
+	 * and change them in one atomic step: if `update` or the comparator throws, the map is left
+	 * unchanged. `update(value, key, map)` returns `{ replace: value }`, `{ remove: true }`,
+	 * `{ stop: true }` or `null`/`undefined` to leave the entry alone; `stop: true` on either of the
+	 * first two ends after this entry.
 	 * @returns The number of entries visited.
 	 * @throws {TypeError} when `update` returns a primitive, an object with none of `replace`,
-	 * `remove` and `stop`, or both `replace` and a truthy `remove`.
+	 * `remove` and `stop`, or an object with both `replace` and a truthy `remove`.
 	 * @example
 	 * ```ts
 	 * const stock = new SortedMap([
@@ -504,8 +505,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * Remove the entries whose keys lie in `[from, to)`, or `[from, to]` with `inclusiveEnd`, in one
-	 * atomic step: a comparator that throws leaves the map unchanged.
+	 * Remove the entries with keys in `[from, to)` (or `[from, to]` with `inclusiveEnd`) in one
+	 * atomic step: if the comparator throws, the map is left unchanged.
 	 * @returns The number of entries removed.
 	 * @example
 	 * ```ts
@@ -522,10 +523,10 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * A copy in O(1): the two maps share nodes until either one writes, which copies only the path
-	 * it changes. The copy keeps the class and comparator.
-	 * @throws {TypeError} when the constructed copy does not end up with this map's comparator,
-	 * for example because a subclass constructor does not pass `compareFn` on to `SortedMap`.
+	 * An O(1) copy: the two maps share nodes until either one writes, copying only the path it
+	 * changes. The copy keeps the class and comparator.
+	 * @throws {TypeError} when the constructed copy does not have this map's comparator (for example,
+	 * because a subclass constructor does not pass `compareFn` to `SortedMap`).
 	 */
 	clone(): this {
 		const copy = Reflect.construct(this.constructor, [
@@ -654,7 +655,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		return { path, leaf: node, pos, found };
 	}
 
-	/** `node` itself when this map owns it, else a copy this map owns. */
+	/** `node` itself when this map owns it, or a copy owned by this map otherwise. */
 	#own<N extends TreeNode<K, V>>(node: N): N {
 		if (node.owner === this.#token) return node;
 		const copy: TreeNode<K, V> =
@@ -701,7 +702,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 	}
 
-	/** Move the upper half of an over-full `node` into a new right sibling, and return it. */
+	/** Move the upper half of an overfull `node` into a new right sibling and return that sibling. */
 	#splitOff(node: TreeNode<K, V>): TreeNode<K, V> {
 		const mid = Math.ceil(itemCount(node) / 2);
 		if (node.kind === "leaf") {
@@ -725,7 +726,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		};
 	}
 
-	/** Split `leaf` and then each ancestor on `path` while it holds more than the capacity. */
+	/** Split `leaf` and then each ancestor on `path` while it exceeds capacity. */
 	#splitOverfull(path: PathFrame<K, V>[], leaf: LeafNode<K, V>): void {
 		let node: TreeNode<K, V> = leaf;
 		for (
@@ -754,7 +755,7 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/**
 	 * Refill `leaf` and then each ancestor on `path` while it holds less than the minimum fill, by
-	 * borrowing one item from a sibling that can spare it or else merging with that sibling.
+	 * borrowing one item from a sibling that can spare it, or otherwise merging with that sibling.
 	 */
 	#mergeUnderfull(path: PathFrame<K, V>[], leaf: LeafNode<K, V>): void {
 		let node: TreeNode<K, V> = leaf;
@@ -784,8 +785,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * Move one item into `node` from `sibling`, a node at the same depth: the sibling's last item
-	 * when it sits before `node`, else its first.
+	 * Move one item into `node` from `sibling` (a node at the same depth): the sibling's last item
+	 * when it sits before `node`, or its first otherwise.
 	 */
 	#borrow(
 		node: TreeNode<K, V>,
@@ -840,7 +841,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		return [cursor.leaf.keys[cursor.index], valueAt(cursor.leaf, cursor.index)];
 	}
 
-	/** Descend from `node` to its first key (`ASCENDING`) or its last, pushing frames on `branches`. */
+	/** Descend from `node` to its first key (`ASCENDING`) or its last, pushing frames onto `branches`. */
 	#edge(
 		node: TreeNode<K, V>,
 		branches: PathFrame<K, V>[],
@@ -858,7 +859,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		};
 	}
 
-	/** The key position after `cursor` in `direction`, or `undefined` past the end. */
+	/** The key position after `cursor` in `direction`, or `undefined` if past the end. */
 	#step(cursor: Cursor<K, V>, direction: Direction): Cursor<K, V> | undefined {
 		const index = cursor.index + direction;
 		if (index >= 0 && index < cursor.leaf.keys.length)
@@ -877,9 +878,9 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * The first key position in `direction` from `start`: ascending, the least key at or above
-	 * `start.key`; descending, the greatest key at or below it; above or below only when `exclusive`.
-	 * With no `start`, the first or last key.
+	 * The first key position in `direction` from `start`: when ascending, the least key at or above
+	 * `start.key`; when descending, the greatest key at or below it (strictly above or below when
+	 * `exclusive`). With no `start`, the first or last key.
 	 */
 	#seek(
 		direction: Direction,

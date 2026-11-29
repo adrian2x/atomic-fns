@@ -2,8 +2,8 @@ import { type Comparator, defaultCompare } from "../internal/compare.ts";
 import { assertNotHugeSparse } from "./internal/arrayKeys.ts";
 
 /**
- * Check the search bounds and return the exclusive end of the search: `hi` clamped to the length
- * of `array`, or the length when `hi` is omitted. `lo` is checked first, as Python does.
+ * Check the search bounds and return the exclusive end: `hi` clamped to the length of `array`, or
+ * the length when `hi` is omitted. `lo` is checked first, as in Python.
  */
 function searchBounds(
 	array: ArrayLike<unknown>,
@@ -47,8 +47,8 @@ function search<T>(
 }
 
 /**
- * The leftmost index at which `value` can be inserted into the sorted `array` and keep it sorted:
- * before any elements equal to it, as Python's `bisect_left`.
+ * The leftmost index where `value` can be inserted into the sorted `array` while keeping it
+ * sorted: before any equal elements, like Python's `bisect_left`.
  *
  * @param array A sorted array or array-like.
  * @param value The value to locate.
@@ -84,9 +84,9 @@ export function bisectLeft<T>(
 }
 
 /**
- * The rightmost index at which `value` can be inserted into the sorted `array` and keep it sorted:
- * after any elements equal to it, as Python's `bisect_right`. Also exported as `bisect`, Python's
- * short name.
+ * The rightmost index where `value` can be inserted into the sorted `array` while keeping it
+ * sorted: after any equal elements, like Python's `bisect_right`. Also exported as `bisect`,
+ * Python's short name.
  *
  * @param array A sorted array or array-like.
  * @param value The value to locate.

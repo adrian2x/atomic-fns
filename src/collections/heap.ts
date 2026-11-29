@@ -77,12 +77,12 @@ function siftDown<T>(
 }
 
 /**
- * A binary min-heap: `peek` and `pop` give the smallest item by the comparator, so a reversed
- * comparator makes a max-heap. Iteration is in heap order, not sorted order. `has` and `delete`
- * use SameValueZero, as `Set` does. A comparator that throws leaves the heap unchanged, and a `push`
- * of several items then adds none of them. With the default comparator, items are numbers, bigints
- * or strings, checked as they enter: `NaN` throws `RangeError`, and `null`, `undefined` and other
- * values throw `TypeError`; pass a comparator to order them.
+ * A binary min-heap: `peek` and `pop` return the smallest item according to the comparator, so a
+ * reversed comparator creates a max-heap. Iteration follows heap order, not sorted order. `has`
+ * and `delete` use SameValueZero, like `Set`. If the comparator throws, the heap is left
+ * unchanged: a `push` of several items then adds none of them. With the default comparator, items
+ * are numbers, bigints or strings, checked as they enter: `NaN` throws `RangeError`, while `null`,
+ * `undefined` and other values throw `TypeError`; pass a comparator to order them.
  *
  * @example
  * ```ts
@@ -136,7 +136,7 @@ export class Heap<T> {
 	}
 
 	/**
-	 * Add one or more items. When the comparator throws, none of them is added.
+	 * Add one or more items. If the comparator throws, no items are added.
 	 * @returns The new size.
 	 * @throws {TypeError} when the default comparator cannot order an item.
 	 * @throws {RangeError} when an item is `NaN` under the default comparator.

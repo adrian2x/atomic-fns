@@ -5,16 +5,19 @@ function isIterable(x: unknown): x is Iterable<unknown> {
 	return typeof (x as Iterable<unknown>)[Symbol.iterator] === "function";
 }
 
-/** Return `value` typed as an iterable; throw `TypeError` before allocating when it is not one. */
+/**
+ * Return `value` typed as an iterable, or throw `TypeError` before allocating if it is not
+ * iterable.
+ */
 export function requireIterable<T>(value: unknown): Iterable<T> {
 	if (!isIterable(value)) throw new TypeError("expected an iterable");
 	return value as Iterable<T>;
 }
 
 /**
- * True when `value` is an array that iterates with the built-in array iterator, so iterating it
- * visits every index up to `length`, holes included. An array with its own or a subclass's
- * `[Symbol.iterator]` iterates however that method says and is treated as any other iterable.
+ * True when `value` is an array using the built-in array iterator, so iterating over it visits
+ * every index up to `length`, including holes. An array with its own or a subclass's
+ * `[Symbol.iterator]` iterates as that method defines and is treated like any other iterable.
  */
 export function iteratesAsArray(value: unknown): value is unknown[] {
 	return (
@@ -23,10 +26,10 @@ export function iteratesAsArray(value: unknown): value is unknown[] {
 }
 
 /**
- * Copy an iterable into a new plain array, as iterating it yields the values (holes read as
+ * Copy an iterable into a new plain array with the values yielded by iterating it (holes read as
  * `undefined`). The copy never goes through `slice`, so an Array subclass's `Symbol.species`
- * cannot choose its class. Non-iterables throw `TypeError` and huge sparse arrays throw
- * `RangeError`, both before allocating.
+ * cannot determine the result's class. Throws `TypeError` for non-iterables and `RangeError` for
+ * huge sparse arrays, both before allocating.
  */
 export function arrayFromIterable<T>(value: unknown): T[] {
 	const it = requireIterable<T>(value);
@@ -37,8 +40,8 @@ export function arrayFromIterable<T>(value: unknown): T[] {
 }
 
 /**
- * Map an iterable into a new array; non-iterables throw `TypeError` and huge sparse arrays throw
- * `RangeError`, both before allocating.
+ * Map an iterable into a new array. Throws `TypeError` for non-iterables and `RangeError` for huge
+ * sparse arrays, both before allocating.
  */
 export function arrayFromIterableMap<U>(
 	value: unknown,
@@ -56,8 +59,9 @@ export function arrayFromIterableMap<U>(
 }
 
 /**
- * Visit array elements in own-element time: each own value, and each hole run once as
- * `undefined` at the run's start index. Return `false` from `visit` to stop.
+ * Visit array elements in time proportional to the number of own elements: each own value, and
+ * each run of holes once as `undefined` at the run's start index. Return `false` from `visit` to
+ * stop.
  */
 export function forEachArrayElement<T>(
 	arr: T[],

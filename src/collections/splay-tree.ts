@@ -20,18 +20,18 @@ class Node<K, V> {
 }
 
 /**
- * An ordered map on a splay tree, a self-adjusting binary search tree that moves what you read to
- * the root, so recently used keys are quick to reach again. Insertion, lookup and removal take
- * O(log n) amortized time. It has `Map`'s method names, iterates in key order, and treats keys the
- * comparator calls equal as the same key. `get` and `has` splay with probability 0.5 (a randomized
- * splay tree); `firstKey`, `lastKey`, `lower`, `higher` and iterator re-seeks always splay. With
- * the default comparator, keys are numbers, bigints or strings: `NaN` throws `RangeError`, and
- * `null`, `undefined` and other values throw `TypeError`; pass a comparator to order them. A
- * comparator that returns anything but a finite number throws `TypeError`, and a comparator that
- * throws leaves every entry in place.
+ * An ordered map backed by a splay tree, a self-adjusting binary search tree that moves what you
+ * read to the root so recently used keys are quick to reach again. Insertion, lookup and removal
+ * take O(log n) amortized time. It has `Map`'s method names, iterates in key order, and treats
+ * keys that the comparator considers equal as the same key. `get` and `has` splay with probability
+ * 0.5 (a randomized splay tree); `firstKey`, `lastKey`, `lower`, `higher` and iterator re-seeks
+ * always splay. With the default comparator, keys are numbers, bigints or strings: `NaN` throws
+ * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
+ * order them. Returning anything other than a finite number from the comparator throws
+ * `TypeError`, and if the comparator throws, every entry is left in place.
  *
  * Iterators capture a structural version; splaying bumps it. A stale iterator re-seeks by splaying
- * its last yielded key's successor (O(log n) amortized).
+ * the successor of its last yielded key (O(log n) amortized).
  *
  * @see {@link https://en.wikipedia.org/wiki/Splay_tree Splay tree}
  * @see {@link https://web.archive.org/web/20220930173835/http://www14.in.tum.de/personen/albers/papers/ipl02.pdf Randomized Splay Trees}
@@ -347,7 +347,7 @@ export class SplayTree<K, V = unknown> {
 		return this.#find(key);
 	}
 
-	/** Throws when the comparator cannot order `key`, before a first node is stored. */
+	/** Throws when the comparator cannot order `key`, before the first node is stored. */
 	#assertOrderable(key: K): void {
 		this.#cmp(key, key);
 	}

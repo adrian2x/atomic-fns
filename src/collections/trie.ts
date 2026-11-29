@@ -1,7 +1,7 @@
 import { requireIterable } from "./internal/iterable.ts";
 
 interface TrieNode {
-	/** The whole prefix this node stands for. A non-root node without a word has at least two children. */
+	/** The full prefix this node represents. A non-root node without a word has at least two children. */
 	readonly path: string;
 	parent?: TrieNode;
 	/** Children by the UTF-16 code unit that follows `path`. */
@@ -43,9 +43,9 @@ function prune(node: TrieNode): void {
 }
 
 /**
- * Prefix tree for strings, path-compressed: memory grows with the number of words, not their
- * length. Insertions, lookups and removals in O(s) for string length s. Prefixes compare by UTF-16
- * code unit, as `startsWith` does.
+ * A path-compressed prefix tree for strings: memory grows with the number of words, not their
+ * length. Insertions, lookups and removals run in O(s) for string length s. Prefixes are compared
+ * by UTF-16 code unit, as `startsWith` does.
  *
  * @see {@link https://en.wikipedia.org/wiki/Radix_tree Radix tree}
  * @example
@@ -73,7 +73,7 @@ export class Trie {
 	}
 
 	/**
-	 * Add `word`. A duplicate is a no-op for size.
+	 * Add `word`. Adding a duplicate does not change the size.
 	 * @throws {TypeError} when `word` is not a string.
 	 */
 	add(word: string): this {
@@ -105,7 +105,7 @@ export class Trie {
 
 	/**
 	 * Remove `word` if present (including `''`) and prune empty branches.
-	 * @returns `true` iff the word was present.
+	 * @returns `true` if and only if the word was present.
 	 */
 	delete(word: string): boolean {
 		const node = this.#findWord(word);
@@ -123,8 +123,8 @@ export class Trie {
 
 	/**
 	 * Yield words that start with `prefix`, in child insertion order. The walk starts on the first
-	 * `next()`, so it sees words added before then. A `clear` ends the iterator, started or not. Use
-	 * `withPrefix(prefix).take(n)` for at most `n` words.
+	 * `next()`, so it sees words added before then. Calling `clear` ends the iterator, whether it has
+	 * started or not. Use `withPrefix(prefix).take(n)` for at most `n` words.
 	 * @throws {TypeError} when `prefix` is not a string.
 	 */
 	withPrefix(prefix: string): IteratorObject<string> {
@@ -172,7 +172,7 @@ export class Trie {
 			: undefined;
 	}
 
-	/** Remove every word, and end every iterator taken before. */
+	/** Remove every word and end every previously created iterator. */
 	clear(): void {
 		this.#root = newNode("");
 		this.#count = 0;

@@ -1,12 +1,15 @@
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import { walkArray } from "../internal/sparse.ts";
 
-/** Any value the collection helpers accept: an object, a string, or `null` / `undefined` as empty. */
+/**
+ * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
+ * (treated as empty).
+ */
 export type Collection = object | string | null | undefined;
 
 /**
  * The key a collection helper passes for `C`: an index for arrays, typed arrays, strings and other
- * iterables, the map key for a `Map`, the value for a `Set`, and an own string key otherwise.
+ * iterables; the map key for a `Map`; the value for a `Set`; and an own string key otherwise.
  */
 export type CollectionKey<C> = C extends string
 	? number
@@ -53,15 +56,15 @@ function isIterable(x: object): x is Iterable<unknown> {
 	);
 }
 
-/** A visitor of `(value, key)`; returning `true` stops the walk. */
+/** A visitor taking `(value, key)`; returning `true` stops the walk. */
 export type Visit = (
 	value: unknown,
 	key: unknown,
 ) => boolean | undefined | void;
 
 /**
- * Visit the present elements of `arr` in index order until `visit` returns `true`; the cost
- * follows the elements, not `length`. Returns whether it stopped early.
+ * Visit the present elements of `arr` in index order until `visit` returns `true`; cost scales
+ * with the elements, not `length`. Returns whether it stopped early.
  */
 export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 	let stopped = false;
@@ -75,9 +78,9 @@ export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 }
 
 /**
- * Visit the entries of `collection` as `(value, key)`, by the shape rules of `atomic-fns/collections`,
- * until `visit` returns `true`. Returns whether it stopped early. A number, boolean, bigint or
- * symbol has no entries, as `Object.keys(5)` has none.
+ * Visit the entries of `collection` as `(value, key)` following the shape rules of
+ * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
+ * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
  */
 export function eachEntry(collection: unknown, visit: Visit): boolean {
 	if (collection === null || collection === undefined) return false;
@@ -122,7 +125,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 }
 
 /**
- * Every `[key, value]` of `collection` in order, as `entries` lists them, for the helpers that
+ * Every `[key, value]` pair of `collection` in order (as listed by `entries`), for helpers that
  * walk from the end.
  */
 export function entryList(

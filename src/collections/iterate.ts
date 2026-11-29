@@ -18,7 +18,7 @@ type Reducer = (
 
 /**
  * Call `callback` with `(value, key, collection)` for every entry of `collection`, in order. Like
- * the native `forEach`, it visits every entry and ignores what the callback returns; use
+ * the native `forEach`, it visits every entry and ignores the callback's return value; use
  * {@link some}, {@link every} or `for...of` to stop early.
  * @param collection The collection to walk.
  * @param callback Called once per entry.
@@ -63,7 +63,7 @@ export function forEachRight<C extends Collection>(
 }
 
 /**
- * The results of `callback` for every entry of `collection`, as an array.
+ * The results of calling `callback` on every entry of `collection`, as an array.
  * @param collection The collection to walk.
  * @param callback Maps one entry.
  * @returns A new array with one result per entry.
@@ -169,8 +169,8 @@ export function reject<C extends Collection>(
 }
 
 /**
- * The first value of `collection` for which `predicate` is truthy, or `undefined`. It stops at
- * that entry, so it works on an endless iterable that has a match.
+ * The first value of `collection` for which `predicate` is truthy, or `undefined`. Stops at the
+ * matching entry, so it works on an endless iterable that has a match.
  * @param collection The collection to search.
  * @param predicate Tests one entry.
  * @returns The value found, or `undefined`.
@@ -243,7 +243,7 @@ export function findLast<C extends Collection>(
 }
 
 /**
- * True when `predicate` is truthy for some entry; stops at the first one.
+ * True when `predicate` is truthy for at least one entry; stops at the first match.
  * @param collection The collection to test.
  * @param predicate Tests one entry.
  * @returns Whether any entry passes. `false` for an empty collection.
@@ -263,7 +263,7 @@ export function some<C extends Collection>(
 }
 
 /**
- * True when `predicate` is truthy for every entry; stops at the first that fails.
+ * True when `predicate` is truthy for every entry; stops at the first entry that fails.
  * @param collection The collection to test.
  * @param predicate Tests one entry.
  * @returns Whether every entry passes. `true` for an empty collection.
@@ -280,7 +280,7 @@ export function every<C extends Collection>(
 	return !eachEntry(collection, (value, key) => !fn(value, key, collection));
 }
 
-/** `(accumulator, value, key, collection)`, as `Array.prototype.reduce` passes them plus the key. */
+/** `(accumulator, value, key, collection)`, as `Array.prototype.reduce` passes them, plus the key. */
 export type CollectionReducer<C, A> = (
 	accumulator: A,
 	value: CollectionValue<C>,

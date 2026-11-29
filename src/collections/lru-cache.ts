@@ -5,8 +5,9 @@ interface Entry<K, V> {
 	newer: Entry<K, V> | undefined;
 }
 
-// Recency lives in a linked list. Keeping it in a Map's insertion order would need a delete and a
-// set per hit, and V8 scans the slots those leave behind, so hot keys and evictions cost O(capacity).
+// Recency is tracked in a linked list. Keeping it in a Map's insertion order would require a
+// delete and a set on every hit, and V8 scans the slots those leave behind, making hot keys and
+// evictions cost O(capacity).
 interface State<K, V> {
 	readonly items: Map<K, Entry<K, V>>;
 	readonly capacity: number;
@@ -46,8 +47,8 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
 
 /**
  * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency;
- * `has` does not. Keys compare with SameValueZero, as in `Map`. Iterators and `forEach` walk a
- * snapshot taken when they start, so `get` and `set` inside a loop are safe.
+ * `has` does not. Keys are compared with SameValueZero, as in `Map`. Iterators and `forEach` walk
+ * a snapshot taken when they start, so calling `get` and `set` inside a loop is safe.
  *
  * @example
  * ```ts
@@ -59,8 +60,8 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
  * ```
  */
 export class LRUCache<K = unknown, V = unknown> {
-	// State lives in a plain non-enumerable property rather than `#private` fields, so a cache wrapped
-	// in a `Proxy` keeps working.
+	// State is stored in a plain non-enumerable property rather than `#private` fields, so a cache
+	// wrapped in a `Proxy` keeps working.
 	declare private readonly state: State<K, V>;
 
 	/**
@@ -85,8 +86,9 @@ export class LRUCache<K = unknown, V = unknown> {
 	}
 
 	/**
-	 * Set `key` to `value`. Setting an existing key updates its value and makes it the most recent,
-	 * without evicting. Inserting a new key at capacity evicts the least recently used entry.
+	 * Set `key` to `value`. Setting an existing key updates its value and marks it as most recently
+	 * used without evicting an entry. Inserting a new key at capacity evicts the least recently used
+	 * entry.
 	 */
 	set(key: K, value: V): this {
 		const { state } = this;

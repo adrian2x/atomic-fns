@@ -8,10 +8,10 @@ import {
 } from "./shape.ts";
 
 /**
- * The keys of `collection`: indices of an array (holes skipped), typed array, string (one per code
- * point) or other iterable, the keys of a `Map`, the members of a `Set`, and the own enumerable
- * string keys of any other object. `null`, `undefined`, numbers, booleans, bigints and symbols
- * have none. Other iterables are consumed to obtain positions.
+ * The keys of `collection`: indices for an array (skipping holes), typed array, string (one per
+ * code point) or other iterable; keys for a `Map`; members for a `Set`; and own enumerable string
+ * keys for any other object. `null`, `undefined`, numbers, booleans, bigints and symbols have no
+ * keys. Other iterables are consumed to obtain positions.
  * @param collection The collection to read.
  * @returns A new array of keys, in iteration order.
  * @example
@@ -30,7 +30,7 @@ export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
 }
 
 /**
- * The values of `collection`, in the order {@link keys} gives their keys.
+ * The values of `collection`, in the same order as {@link keys}.
  * @param collection The collection to read.
  * @returns A new array of values.
  * @example
@@ -72,10 +72,10 @@ export function entries<C extends Collection>(
 }
 
 /**
- * How many entries `collection` has: the `size` of a `Map` or `Set`, the present elements of an
- * array (holes do not count), the length of a typed array, the code points of a string, the own
- * enumerable string keys of an object. An iterable that is none of these is read to its end to
- * count it, so a one-shot iterator such as a generator is exhausted.
+ * The number of entries in `collection`: the `size` of a `Map` or `Set`, the present elements of
+ * an array (holes do not count), the length of a typed array, the code points of a string or the
+ * own enumerable string keys of an object. Any other iterable is read to its end to count its
+ * entries, so a one-shot iterator such as a generator is exhausted.
  * @param collection The collection to measure.
  * @returns The number of entries.
  * @example
@@ -100,9 +100,9 @@ export function size(collection: Collection): number {
 }
 
 /**
- * True when `collection` has no entries, by the rules of {@link size}. An iterable is read only
- * until its first element, and is then closed, so a one-shot iterator such as a generator has
- * nothing left to give.
+ * True when `collection` has no entries, following the rules of {@link size}. An iterable is read
+ * only until its first element and then closed, so a one-shot iterator such as a generator has
+ * nothing left.
  * @param collection The collection to test.
  * @returns Whether it has no entries.
  * @example
@@ -118,13 +118,13 @@ export function isEmpty(collection: Collection): boolean {
 }
 
 /**
- * True when `collection` holds `value`, compared with SameValueZero against its values (`NaN`
- * finds `NaN`, `0` finds `-0`). For a string, `value` is a substring, as
- * `String.prototype.includes` reads it. An iterable is read until the first match, where it is
- * closed, or to its end, so a one-shot iterator such as a generator is used up either way.
+ * True when `collection` contains `value`, compared with SameValueZero against its values (`NaN`
+ * matches `NaN`, `0` matches `-0`). For a string, `value` is treated as a substring, as in
+ * `String.prototype.includes`. An iterable is read until the first match (and then closed) or to
+ * its end, so a one-shot iterator such as a generator is exhausted either way.
  * @param collection The collection to search.
  * @param value The value to look for.
- * @returns Whether it is there.
+ * @returns Whether the value is present.
  * @example
  * ```ts
  * includes({ a: 1 }, 1); // true
