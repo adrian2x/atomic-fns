@@ -3,10 +3,9 @@ import { words } from "./words.ts";
 
 /** The words of `s` without apostrophes, as lodash's compound converters read them. */
 function toParts(s: unknown): string[] {
-	return words(s).map((w) => w.replace(/['’]/g, ""));
+	return words(s).map((w) => w.replace(/['\u2019]/g, ""));
 }
 
-/** The lowercased words of `s` joined with `separator`. */
 function joinLower(s: unknown, separator: string): string {
 	return toParts(s)
 		.map((w) => w.toLowerCase())

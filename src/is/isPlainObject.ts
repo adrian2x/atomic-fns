@@ -3,9 +3,9 @@ const OBJECT_SOURCE = Function.prototype.toString.call(Object);
 /**
  * `Object.prototype` of this realm or of another one: its constructor has `Object`'s source.
  */
-function isObjectPrototype(proto: object | null): boolean {
+function isObjectPrototype(proto: object): boolean {
 	if (proto === Object.prototype) return true;
-	if (proto === null || Object.getPrototypeOf(proto) !== null) return false;
+	if (Object.getPrototypeOf(proto) !== null) return false;
 	const ctor: unknown = Object.getOwnPropertyDescriptor(
 		proto,
 		"constructor",

@@ -89,10 +89,11 @@ const BINARY_UNITS = [
 
 /** Fraction digits that show three significant digits below 1000 and none above. */
 function fractionDigits(size: number): number {
-	return size < 10 ? 2 : size < 100 ? 1 : 0;
+	if (size < 10) return 2;
+	if (size < 100) return 1;
+	return 0;
 }
 
-/** Rounds a non-negative size to the digits {@link fractionDigits} picks for it. */
 function roundSize(size: number): number {
 	return round(size, fractionDigits(size));
 }
@@ -145,7 +146,7 @@ export function formatBytes(n: number, options?: FormatBytesOptions): string {
 	const size = Math.abs(n);
 	let exponent = 0;
 	let rounded = roundSize(size);
-	while (exponent < 8 && rounded >= base) {
+	while (exponent < units.length - 1 && rounded >= base) {
 		exponent++;
 		rounded = roundSize(size / base ** exponent);
 	}

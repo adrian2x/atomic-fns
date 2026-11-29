@@ -21,7 +21,11 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 	return typeof primitive === "symbol" ? value : primitive;
 }
 
-function write(value: unknown, path: Ancestors, out: string[]): boolean {
+function writeIfSerializable(
+	value: unknown,
+	path: Ancestors,
+	out: string[],
+): boolean {
 	switch (typeof value) {
 		case "string":
 			out.push(JSON.stringify(value));
@@ -53,18 +57,11 @@ function write(value: unknown, path: Ancestors, out: string[]): boolean {
 			out.push("[");
 			for (let i = 0; i < length; i++) {
 				if (i > 0) out.push(",");
-				if (
-					!write(
-						jsonValue(
-							value as unknown as Record<PropertyKey, unknown>,
-							String(i),
-						),
-						path,
-						out,
-					)
-				) {
-					out.push("null");
-				}
+				const item = jsonValue(
+					value as unknown as Record<PropertyKey, unknown>,
+					String(i),
+				);
+				if (!writeIfSerializable(item, path, out)) out.push("null");
 			}
 			out.push("]");
 			return true;
@@ -75,7 +72,7 @@ function write(value: unknown, path: Ancestors, out: string[]): boolean {
 		for (const key of Object.keys(record).sort()) {
 			const mark = out.length;
 			out.push(first ? "" : ",", JSON.stringify(key), ":");
-			if (write(jsonValue(record, key), path, out)) first = false;
+			if (writeIfSerializable(jsonValue(record, key), path, out)) first = false;
 			else out.length = mark;
 		}
 		out.push("}");
@@ -105,8 +102,8 @@ function write(value: unknown, path: Ancestors, out: string[]): boolean {
  */
 export function stableStringify(value: unknown): string | undefined {
 	const out: string[] = [];
-	const ok = guardDepth(() =>
-		write(jsonValue({ "": value }, ""), new Ancestors(), out),
+	const wrote = guardDepth(() =>
+		writeIfSerializable(jsonValue({ "": value }, ""), new Ancestors(), out),
 	);
-	return ok ? out.join("") : undefined;
+	return wrote ? out.join("") : undefined;
 }

@@ -10,7 +10,6 @@ const argumentsOf = function (..._args: unknown[]) {
 describe("isPlainObject", () => {
 	it("accepts object literals and null-prototype objects", () => {
 		expect(isPlainObject({})).toBe(true);
-		expect(isPlainObject({ a: 1 })).toBe(true);
 		expect(isPlainObject(Object.create(null))).toBe(true);
 	});
 

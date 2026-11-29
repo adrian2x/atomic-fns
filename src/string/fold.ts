@@ -43,7 +43,10 @@ const EXCESS_MARKS = /(?<!\p{M})(\p{M}{30})\p{M}+/gu;
 const MARK_RUN_AFTER_LATIN = /(?<=[\p{Script=Latin}0-9])\p{Mn}+/gu;
 /** Variation selectors are Mn but pick a presentation, such as VS16 in the keycap `1️⃣`. */
 const NOT_VARIATION_SELECTOR = /\P{Variation_Selector}/gu;
-const FOLDABLE_LETTER = /[\u00C6-\u017F\u1E9E]/g;
+const FOLDABLE_LETTER = new RegExp(
+	`[${Object.keys(CLDR_LATIN_ASCII_FOLDS).join("")}]`,
+	"g",
+);
 
 /**
  * Removes accents from Latin letters with a subset of the Unicode CLDR Latin-ASCII transform:

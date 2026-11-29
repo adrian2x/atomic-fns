@@ -1,7 +1,3 @@
-/**
- * Grapheme-safe truncation on `Intl.Segmenter`.
- * @module
- */
 import { toText } from "../internal/text.ts";
 
 /** Options for {@link truncate}. */
@@ -32,7 +28,7 @@ function getGraphemeSegmenter(): Intl.Segmenter {
  * @param s The string to shorten.
  * @param options `length` and `omission`.
  * @returns The shortened string.
- * @throws {RangeError} when `length` is not a non-negative integer.
+ * @throws {RangeError} when `length` is not a non-negative safe integer.
  * @example
  * ```ts
  * truncate("hi-diddly-ho there, neighborino", { length: 24 }); // "hi-diddly-ho there, n..."
@@ -44,7 +40,7 @@ export function truncate(s: unknown, options?: TruncateOptions): string {
 	const length = options?.length ?? 30;
 	const omission = toText(options?.omission ?? "...");
 	if (!Number.isSafeInteger(length) || length < 0) {
-		throw new RangeError("length must be a non-negative integer");
+		throw new RangeError("length must be a non-negative safe integer");
 	}
 	const segmenter = getGraphemeSegmenter();
 	const keep = Math.max(length - [...segmenter.segment(omission)].length, 0);

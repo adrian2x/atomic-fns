@@ -53,6 +53,10 @@ function finish(state: number): number {
 	return (h ^ (h >>> 16)) >>> 0;
 }
 
+function addUnordered(sum: number, hash: number): number {
+	return (sum + hash) | 0;
+}
+
 function canHoldSymbols(): boolean {
 	try {
 		new WeakMap<WeakKey, number>().set(Symbol(), 0);
@@ -150,7 +154,7 @@ class Unfolding {
 			case "set": {
 				let sum = 0;
 				for (const v of Set.prototype.values.call(value))
-					sum = (sum + finish(memberHash(v))) | 0;
+					sum = addUnordered(sum, finish(memberHash(v)));
 				return mix(mix(Tag.Set, (value as Set<unknown>).size), sum);
 			}
 			case "date":
@@ -189,7 +193,10 @@ class Unfolding {
 			case "map": {
 				let sum = 0;
 				for (const [k, v] of Map.prototype.entries.call(value)) {
-					sum = (sum + finish(mix(memberHash(k), this.of(v, below)))) | 0;
+					sum = addUnordered(
+						sum,
+						finish(mix(memberHash(k), this.of(v, below))),
+					);
 				}
 				return mix(mix(Tag.Map, (value as Map<unknown, unknown>).size), sum);
 			}
@@ -218,8 +225,10 @@ class Unfolding {
 		let count = 0;
 		for (const key of enumerableKeys(value)) {
 			if (ignored?.has(key)) continue;
-			sum =
-				(sum + finish(mix(memberHash(key), this.of(record[key], below)))) | 0;
+			sum = addUnordered(
+				sum,
+				finish(mix(memberHash(key), this.of(record[key], below))),
+			);
 			count++;
 		}
 		return mix(mix(Tag.Plain, count), sum);
@@ -232,14 +241,14 @@ class Unfolding {
 		for (; i < value.length && i in value; i++) {
 			const item = value[i];
 			if (item !== undefined)
-				sum = (sum + finish(mix(i, this.of(item, below)))) | 0;
+				sum = addUnordered(sum, finish(mix(i, this.of(item, below))));
 		}
 		if (i === value.length) return mix(mix(tag, value.length), sum);
 		walkArrayIndices(value, (ev) => {
 			if (ev.kind !== "index" || ev.index < i) return;
 			const item = value[ev.index];
 			if (item !== undefined)
-				sum = (sum + finish(mix(ev.index, this.of(item, below)))) | 0;
+				sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
 		});
 		return mix(mix(tag, value.length), sum);
 	}
@@ -247,10 +256,9 @@ class Unfolding {
 	#view(value: ArrayBufferView): number {
 		const tag = mix(Tag.View, hashString(typedArrayName(value) ?? "DataView"));
 		if (!isFloatView(value)) return mix(tag, bytesHash(bytesOf(value)));
-		const floats = value as Float64Array;
-		const length = floats.length;
+		const length = value.length;
 		let state = mix(tag, length);
-		for (let i = 0; i < length; i++) state = mix(state, numberHash(floats[i]));
+		for (let i = 0; i < length; i++) state = mix(state, numberHash(value[i]));
 		return state;
 	}
 }

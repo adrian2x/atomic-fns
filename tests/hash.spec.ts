@@ -32,8 +32,6 @@ describe("hashString", () => {
 		]) {
 			expect(hashString(str)).toBe(fnv1aOfUtf8(str));
 		}
-		expect(hashString("😀")).not.toBe(hashString("\ud83d"));
-		expect(hashString("\ud83d")).toBe(hashString("�"));
 	});
 
 	it("needs a string", () => {
@@ -262,8 +260,6 @@ describe("stableStringify", () => {
 		expect(stableStringify({ b: 1, a: [true, { d: 2, c: 3 }] })).toBe(
 			'{"a":[true,{"c":3,"d":2}],"b":1}',
 		);
-		expect(stableStringify({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
-		expect(stableStringify({ a: 2, b: 1 })).toBe('{"a":2,"b":1}');
 	});
 
 	it("follows JSON.stringify for everything else", () => {

@@ -2,7 +2,7 @@
  * Random numbers and draws: `random`, `randomInt`, `sample`, `sampleSize` and `shuffle`. Every
  * function uses `Math.random` unless given `{ random }`, a function that returns numbers in
  * `[0, 1)`. `Math.random` is not cryptographically secure, so do not draw tokens, keys or anything
- * secret with it: use `fns/id` or `crypto.getRandomValues` for those.
+ * secret with it: use `atomic-fns/id` or `crypto.getRandomValues` for those.
  * @module random
  */
 import { values } from "../collections/entries.ts";
@@ -10,7 +10,7 @@ import type { Collection, CollectionValue } from "../collections/shape.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { typedArrayLength } from "../internal/kind.ts";
 
-/** The random source option every function in `fns/random` takes. */
+/** The random source option every function in `atomic-fns/random` takes. */
 export interface RandomOptions {
 	/** Returns numbers in `[0, 1)`, as `Math.random` does (the default). */
 	random?: () => number;
@@ -28,7 +28,10 @@ const TWO_53 = 2 ** 53;
 /** Redraws before accepting that a stubbed source keeps repeating a rejected draw. */
 const MAX_DRAWS = 64;
 
-function isRandomNumberOptions(x: unknown): x is RandomNumberOptions {
+/** Below this many values, a sample of a longer array reads only the drawn positions. */
+const MIN_COPY_SAMPLE = 5;
+
+function isOptionsArgument(x: unknown): x is RandomNumberOptions {
 	return typeof x === "object" && x !== null;
 }
 
@@ -63,9 +66,9 @@ function uniformInt(min: number, max: number, source: () => number): number {
 	// than 2^53 adds a coin flip for the top bit.
 	const narrow = max - min < TWO_32;
 	const wide = max - min >= TWO_53;
-	const range = narrow ? TWO_32 : TWO_53;
+	const drawSize = narrow ? TWO_32 : TWO_53;
 	const span = wide ? TWO_53 : max - min + 1;
-	const bucket = (range - (range % span)) / span;
+	const bucket = (drawSize - (drawSize % span)) / span;
 	for (let draws = 0; draws < MAX_DRAWS; draws++) {
 		const draw = narrow ? draw32(source) : draw53(source);
 		const top = wide && source() >= 0.5 ? TWO_53 : 0;
@@ -92,7 +95,7 @@ function indexedLength(collection: Collection): number | undefined {
 	return undefined;
 }
 
-function drawIndices(
+function drawPresentIndices(
 	collection: object,
 	length: number,
 	size: number,
@@ -181,10 +184,10 @@ export function random(
 	second?: number | RandomNumberOptions,
 	third?: RandomNumberOptions,
 ): number {
-	const options = [first, second, third].find(isRandomNumberOptions);
+	const options = [first, second, third].find(isOptionsArgument);
 	const bounds: number[] = [];
 	for (const bound of [first, second]) {
-		if (bound === undefined || isRandomNumberOptions(bound)) continue;
+		if (bound === undefined || isOptionsArgument(bound)) continue;
 		if (typeof bound !== "number")
 			throw new TypeError("min and max must be numbers");
 		bounds.push(bound);
@@ -209,11 +212,11 @@ export function random(
 
 /**
  * Returns a random value of a collection, or `undefined` when it has none. Collections follow the
- * fns/collection shapes: an object gives its own enumerable values, an array its elements (holes
- * skipped), a string its code points, a `Map` or `Set` its values, and any other iterable its
- * items. Arrays and typed arrays read only selected positions unless an array hole triggers a
- * full scan. Sparse arrays may consume extra draws, so their seeded results can differ from
- * sampling their collected values.
+ * `atomic-fns/collections` shapes: an object gives its own enumerable values, an array its
+ * elements (holes skipped), a string its code points, a `Map` or `Set` its values, and any other
+ * iterable its items. Arrays and typed arrays read only selected positions unless an array hole
+ * triggers a full scan. Sparse arrays may consume extra draws, so their seeded results can differ
+ * from sampling their collected values.
  * @param collection The collection to draw from.
  * @param options `random`, the source of randomness.
  * @returns The value drawn.
@@ -255,8 +258,8 @@ export function sample<C extends Collection>(
  * @returns The values drawn.
  * @throws {TypeError} when `n` is not a number, `random` is not a function or it returns a value
  *   that is not a number.
- * @throws {RangeError} when `n` is not a non-negative integer or `random` returns a number outside
- *   `[0, 1)`.
+ * @throws {RangeError} when `n` is not a non-negative safe integer or `random` returns a number
+ *   outside `[0, 1)`.
  * @example
  * ```ts
  * sampleSize([1, 2, 3], 2); // two of them, such as [3, 1]
@@ -270,17 +273,16 @@ export function sampleSize<C extends Collection>(
 ): CollectionValue<C>[] {
 	if (typeof n !== "number") throw new TypeError("n must be a number");
 	if (!Number.isSafeInteger(n) || n < 0)
-		throw new RangeError("n must be a non-negative integer");
+		throw new RangeError("n must be a non-negative safe integer");
 	const source = sourceOf(options);
 	if (n === 0) return [];
 	const length = indexedLength(collection);
-	if (length !== undefined && n < length && (n < 5 || n < length / 2)) {
-		const indices = drawIndices(
-			collection as object,
-			length,
-			Math.min(n, length),
-			source,
-		);
+	const readsDrawnPositionsOnly =
+		length !== undefined &&
+		n < length &&
+		(n < MIN_COPY_SAMPLE || n < length / 2);
+	if (readsDrawnPositionsOnly) {
+		const indices = drawPresentIndices(collection as object, length, n, source);
 		if (indices !== undefined) {
 			const items = collection as ArrayLike<CollectionValue<C>>;
 			return indices.map((index) => items[index]);

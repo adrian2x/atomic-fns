@@ -6,9 +6,14 @@ const URL_SYMBOLS = [...URL_ALPHABET];
 
 /** Longest id {@link nanoid} makes, so a size from input cannot allocate without bound. */
 const MAX_SIZE = 1024;
+const BATCH_OVERDRAW = 1.6;
 
 /** Most code points an alphabet may hold, since each draw indexes it with one random byte. */
 const MAX_SYMBOLS = 256;
+
+function bitMaskCovering(maxIndex: number): number {
+	return (2 << (31 - Math.clz32(maxIndex | 1))) - 1;
+}
 
 /** The code points of `alphabet`, or an error for an alphabet {@link nanoid} cannot draw from. */
 function symbolsOf(alphabet: string): string[] {
@@ -54,8 +59,8 @@ export function nanoid(size = 21, alphabet: string = URL_ALPHABET): string {
 		);
 	}
 	const symbols = symbolsOf(alphabet);
-	const mask = (2 << (31 - Math.clz32((symbols.length - 1) | 1))) - 1;
-	const batch = Math.ceil((1.6 * mask * size) / symbols.length);
+	const mask = bitMaskCovering(symbols.length - 1);
+	const batch = Math.ceil((BATCH_OVERDRAW * mask * size) / symbols.length);
 	let id = "";
 	let length = 0;
 	while (length < size) {

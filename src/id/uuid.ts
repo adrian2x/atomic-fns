@@ -24,6 +24,9 @@ export function uuid(): string {
 	return format(bytes);
 }
 
+const SEQUENCE_SEED_MASK = 0x7ff;
+const MAX_SEQUENCE = 0xfff;
+
 let lastTime = -1;
 let sequence = 0;
 
@@ -45,11 +48,11 @@ export function uuidv7(): string {
 	const bytes = randomBytes(16);
 	let time = Date.now();
 	if (time > lastTime) {
-		sequence = ((bytes[6] << 8) | bytes[7]) & 0x7ff;
+		sequence = ((bytes[6] << 8) | bytes[7]) & SEQUENCE_SEED_MASK;
 	} else {
 		time = lastTime;
 		sequence++;
-		if (sequence > 0xfff) {
+		if (sequence > MAX_SEQUENCE) {
 			time++;
 			sequence = 0;
 		}

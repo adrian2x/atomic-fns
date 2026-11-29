@@ -1,8 +1,3 @@
-/**
- * Unicode-aware word splitting on `Intl.Segmenter` with identifier case rules.
- * @module
- */
-
 import { isAsciiString, toText } from "../internal/text.ts";
 
 /** Lazy: Intl.Segmenter at module load fails where Intl is incomplete. */
@@ -29,29 +24,36 @@ const COMBINING_ENCLOSING_KEYCAP = 0x20e3;
 const ORDINAL_LOWER = new Set(["st", "nd", "rd", "th"]);
 const ORDINAL_UPPER = new Set(["ST", "ND", "RD", "TH"]);
 
-type CharClass = "U" | "L" | "O" | "D" | "K" | "A" | "X";
+type CharClass =
+	| "upper"
+	| "lower"
+	| "otherLetter"
+	| "number"
+	| "mark"
+	| "apostrophe"
+	| "separator";
 
 function isAsciiDigit(code: number): boolean {
 	return code >= 0x30 && code <= 0x39;
 }
 
 function classifyAscii(cp: number): CharClass {
-	if (cp >= 0x41 && cp <= 0x5a) return "U";
-	if (cp >= 0x61 && cp <= 0x7a) return "L";
-	if (isAsciiDigit(cp)) return "D";
-	if (cp === 0x27) return "A";
-	return "X";
+	if (cp >= 0x41 && cp <= 0x5a) return "upper";
+	if (cp >= 0x61 && cp <= 0x7a) return "lower";
+	if (isAsciiDigit(cp)) return "number";
+	if (cp === 0x27) return "apostrophe";
+	return "separator";
 }
 
 function classifyNonAscii(ch: string): CharClass {
-	if (ch === "\u2019") return "A";
-	if (IS_UPPER.test(ch)) return "U";
-	if (IS_LOWER.test(ch)) return "L";
-	if (IS_OTHER_LETTER.test(ch)) return "O";
-	if (IS_NUMBER.test(ch)) return "D";
-	if (IS_BIDI_CONTROL.test(ch)) return "X";
-	if (IS_MARK_OR_FORMAT.test(ch)) return "K";
-	return "X";
+	if (ch === "\u2019") return "apostrophe";
+	if (IS_UPPER.test(ch)) return "upper";
+	if (IS_LOWER.test(ch)) return "lower";
+	if (IS_OTHER_LETTER.test(ch)) return "otherLetter";
+	if (IS_NUMBER.test(ch)) return "number";
+	if (IS_BIDI_CONTROL.test(ch)) return "separator";
+	if (IS_MARK_OR_FORMAT.test(ch)) return "mark";
+	return "separator";
 }
 
 /** ASCII takes a few compares; only the regexp-based non-ASCII classes are worth caching. */
@@ -70,7 +72,6 @@ function codePointAt(s: string, i: number): number {
 	return s.codePointAt(i) as number;
 }
 
-/** The class of the code point at UTF-16 index `i`, or `undefined` past the end. */
 function classAt(
 	s: string,
 	i: number,
@@ -80,7 +81,7 @@ function classAt(
 }
 
 function isLetter(cls: CharClass): boolean {
-	return cls === "U" || cls === "L" || cls === "O";
+	return cls === "upper" || cls === "lower" || cls === "otherLetter";
 }
 
 /** `IDs`, `APIs`: an `s` at `sIndex`, then the end, a non-letter or a new capital. */
@@ -91,7 +92,7 @@ function isPluralAcronym(
 ): boolean {
 	if (s[sIndex] !== "s") return false;
 	const afterCls = classAt(s, sIndex + 1, cache);
-	return afterCls === undefined || !isLetter(afterCls) || afterCls === "U";
+	return afterCls === undefined || !isLetter(afterCls) || afterCls === "upper";
 }
 
 /** `11th`, `1stPlace`, `1ST`: an ordinal suffix at `start`, then the end, a non-letter or a capital. */
@@ -105,7 +106,9 @@ function isOrdinalSuffix(
 	if (!lower && !ORDINAL_UPPER.has(two)) return false;
 	const afterCls = classAt(s, start + 2, cache);
 	return (
-		afterCls === undefined || !isLetter(afterCls) || (afterCls === "U" && lower)
+		afterCls === undefined ||
+		!isLetter(afterCls) ||
+		(afterCls === "upper" && lower)
 	);
 }
 
@@ -137,10 +140,10 @@ function splitRun(s: string, cache: Map<number, CharClass>): string[] {
 		const end = i + (cp > 0xffff ? 2 : 1);
 		const cls = classifyCp(cp, cache);
 
-		if (cls === "K") {
+		if (cls === "mark") {
 			if (
 				cp === COMBINING_ENCLOSING_KEYCAP &&
-				prev === "D" &&
+				prev === "number" &&
 				isAsciiDigit(s.charCodeAt(prevStart))
 			) {
 				// The segmenter puts `1️⃣2️⃣` in one Numeric segment; each keycap is its own word.
@@ -151,38 +154,34 @@ function splitRun(s: string, cache: Map<number, CharClass>): string[] {
 			i = end;
 			continue;
 		}
-		if (cls === "X") {
+		if (cls === "separator") {
 			flush(i);
 			i = end;
 			continue;
 		}
-		if (cls === "A") {
+		if (cls === "apostrophe") {
 			const nextCls = classAt(s, end, cache);
 			// Mid-word apostrophe: wordStart is already set whenever prev is a letter.
-			if (
-				!(
-					prev !== undefined &&
-					isLetter(prev) &&
-					nextCls !== undefined &&
-					isLetter(nextCls)
-				)
-			) {
-				flush(i);
-			}
+			const isMidWordApostrophe =
+				prev !== undefined &&
+				isLetter(prev) &&
+				nextCls !== undefined &&
+				isLetter(nextCls);
+			if (!isMidWordApostrophe) flush(i);
 			i = end;
 			continue;
 		}
 
 		let boundary = false;
 		if (prev !== undefined) {
-			if ((prev === "L" || prev === "O") && cls === "U") {
+			if ((prev === "lower" || prev === "otherLetter") && cls === "upper") {
 				boundary = true;
-			} else if (prev === "U" && cls === "U") {
+			} else if (prev === "upper" && cls === "upper") {
 				boundary =
-					classAt(s, end, cache) === "L" && !isPluralAcronym(s, end, cache);
-			} else if (isLetter(prev) && cls === "D") {
+					classAt(s, end, cache) === "lower" && !isPluralAcronym(s, end, cache);
+			} else if (isLetter(prev) && cls === "number") {
 				boundary = true;
-			} else if (prev === "D" && isLetter(cls)) {
+			} else if (prev === "number" && isLetter(cls)) {
 				boundary = !isOrdinalSuffix(s, i, cache);
 			}
 		}
@@ -230,9 +229,10 @@ function fromSegments(s: string): string[] {
 	};
 
 	for (const { segment, isWordLike } of getWordSegmenter().segment(s)) {
+		const mayHoldWordOrEmoji =
+			segment.length > 1 || segment.charCodeAt(0) > 0x7f;
 		if (isWordLike) pushWords(segment);
-		else if (segment.length > 1 || segment.charCodeAt(0) > 0x7f)
-			pushNonWord(segment);
+		else if (mayHoldWordOrEmoji) pushNonWord(segment);
 	}
 	return out;
 }

@@ -5,36 +5,37 @@ function assertNumber(n: unknown, name: string): asserts n is number {
 }
 
 /** The shortest round-trip decimal of `|n|` as integer digits and a base-10 exponent. */
-function decimalParts(n: number): { digits: string; exponent: number } {
-	const [coefficient, exp = "0"] = String(Math.abs(n)).split("e");
-	const [whole, fraction = ""] = coefficient.split(".");
-	const digits = (whole + fraction).replace(/^0+(?=\d)/, "");
-	return { digits, exponent: Number(exp) - fraction.length };
+function decimalParts(n: number): { coefficient: string; exponent: number } {
+	const [mantissa, exp = "0"] = String(Math.abs(n)).split("e");
+	const [whole, fraction = ""] = mantissa.split(".");
+	const coefficient = (whole + fraction).replace(/^0+(?=\d)/, "");
+	return { coefficient, exponent: Number(exp) - fraction.length };
 }
 
 function roundTo(n: number, digits: number, mode: Mode): number {
 	assertNumber(n, "n");
 	assertNumber(digits, "digits");
 	if (!Number.isSafeInteger(digits))
-		throw new RangeError("digits must be an integer");
-	if (!Number.isFinite(n) || n === 0) return n === 0 ? 0 : n;
+		throw new RangeError("digits must be a safe integer");
+	if (n === 0) return 0;
+	if (!Number.isFinite(n)) return n;
 	const parts = decimalParts(n);
 	const drop = -digits - parts.exponent;
 	if (drop <= 0) return n;
 	const negative = n < 0;
-	const { length } = parts.digits;
+	const { length } = parts.coefficient;
 	// Past the leading digit the dropped part is below half a unit, and it is never zero.
-	const head = length > drop ? parts.digits.slice(0, length - drop) : "0";
-	const tail = length >= drop ? parts.digits.slice(length - drop) : "";
+	const head = length > drop ? parts.coefficient.slice(0, length - drop) : "0";
+	const tail = length >= drop ? parts.coefficient.slice(length - drop) : "";
 	const exact = drop <= length && /^0*$/.test(tail);
-	let up: boolean;
-	if (mode === "floor") up = negative && !exact;
-	else if (mode === "ceil") up = !negative && !exact;
+	let incrementMagnitude: boolean;
+	if (mode === "floor") incrementMagnitude = negative && !exact;
+	else if (mode === "ceil") incrementMagnitude = !negative && !exact;
 	else {
 		const half = "5".padEnd(tail.length, "0");
-		up = tail > half || (tail === half && !negative);
+		incrementMagnitude = tail > half || (tail === half && !negative);
 	}
-	const magnitude = BigInt(head) + (up ? 1n : 0n);
+	const magnitude = BigInt(head) + (incrementMagnitude ? 1n : 0n);
 	const result = Number(`${negative ? "-" : ""}${magnitude}e${-digits}`);
 	return result === 0 ? 0 : result;
 }
@@ -51,7 +52,7 @@ function roundTo(n: number, digits: number, mode: Mode): number {
  * @param digits Places after the decimal point (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
- * @throws {RangeError} when `digits` is not an integer.
+ * @throws {RangeError} when `digits` is not a safe integer.
  * @example
  * ```ts
  * round(4.006, 2); // 4.01
@@ -70,7 +71,7 @@ export function round(n: number, digits = 0): number {
  * @param digits Places after the decimal point (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
- * @throws {RangeError} when `digits` is not an integer.
+ * @throws {RangeError} when `digits` is not a safe integer.
  * @example
  * ```ts
  * floor(4.006, 2); // 4
@@ -89,7 +90,7 @@ export function floor(n: number, digits = 0): number {
  * @param digits Places after the decimal point (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
- * @throws {RangeError} when `digits` is not an integer.
+ * @throws {RangeError} when `digits` is not a safe integer.
  * @example
  * ```ts
  * ceil(4.006, 2); // 4.01
