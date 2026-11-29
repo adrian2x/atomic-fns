@@ -32,13 +32,14 @@ function search<T>(
 	compareFn: Comparator<T>,
 	lo: number,
 	end: number,
-	right: boolean,
+	side: "left" | "right",
 ): number {
 	while (lo < end) {
 		const mid = lo + Math.floor((end - lo) / 2);
-		const goRight = right
-			? compareFn(value, array[mid]) >= 0
-			: compareFn(array[mid], value) < 0;
+		const goRight =
+			side === "right"
+				? compareFn(value, array[mid]) >= 0
+				: compareFn(array[mid], value) < 0;
 		if (goRight) lo = mid + 1;
 		else end = mid;
 	}
@@ -78,7 +79,7 @@ export function bisectLeft<T>(
 		compareFn,
 		lo,
 		searchBounds(array, lo, hi),
-		false,
+		"left",
 	);
 }
 
@@ -111,7 +112,14 @@ export function bisectRight<T>(
 	lo = 0,
 	hi?: number,
 ): number {
-	return search(array, value, compareFn, lo, searchBounds(array, lo, hi), true);
+	return search(
+		array,
+		value,
+		compareFn,
+		lo,
+		searchBounds(array, lo, hi),
+		"right",
+	);
 }
 
 export { bisectRight as bisect };
@@ -142,7 +150,7 @@ export function insort<T>(
 ): T[] {
 	const end = searchBounds(array, lo, hi);
 	assertNotHugeSparse(array);
-	array.splice(search(array, value, compareFn, lo, end, true), 0, value);
+	array.splice(search(array, value, compareFn, lo, end, "right"), 0, value);
 	return array;
 }
 
@@ -172,7 +180,7 @@ export function insortLeft<T>(
 ): T[] {
 	const end = searchBounds(array, lo, hi);
 	assertNotHugeSparse(array);
-	array.splice(search(array, value, compareFn, lo, end, false), 0, value);
+	array.splice(search(array, value, compareFn, lo, end, "left"), 0, value);
 	return array;
 }
 
@@ -205,6 +213,6 @@ export function binarySearch<T>(
 	hi?: number,
 ): number {
 	const end = searchBounds(array, lo, hi);
-	const i = search(array, value, compareFn, lo, end, false);
+	const i = search(array, value, compareFn, lo, end, "left");
 	return i < end && compareFn(array[i], value) === 0 ? i : -i - 1;
 }

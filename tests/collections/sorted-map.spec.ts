@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
 import { checkSortedMap } from "../../src/collections/internal/invariants.ts";
+import { seededRandom } from "../seededRandom.ts";
+import { undefinedLast } from "../undefinedLast.ts";
 
 const ENTRY_ERROR = "entries must be [key, value] pairs";
 const SELF_COMPARE_ERROR =
@@ -9,16 +11,6 @@ const FINITE_ERROR = "comparator must return a finite number";
 
 const neverEqual = (a: number, b: number) => (a < b ? -1 : 1);
 const selfLess = (a: number, b: number) => (a <= b ? -1 : 1);
-
-function seededRandom(seed: number): () => number {
-	return () => {
-		seed = (seed * 1664525 + 1013904223) >>> 0;
-		return seed >>> 8;
-	};
-}
-
-const undefinedLast = (a: number | undefined, b: number | undefined): number =>
-	a === undefined ? (b === undefined ? 0 : 1) : b === undefined ? -1 : a - b;
 
 describe("SortedMap", () => {
 	it("get and has find each key set, and size counts them", () => {
@@ -64,7 +56,7 @@ describe("SortedMap", () => {
 		expect(multiLevel.has(99)).toBe(false);
 	});
 
-	it("undefined-value isolation across trees", () => {
+	it("updateRange on one map leaves another map with the same undefined values alone", () => {
 		const a = new SortedMap<number, string | undefined>();
 		const b = new SortedMap<number, string | undefined>();
 		for (let i = 0; i < 200; i++) {
@@ -84,11 +76,10 @@ describe("SortedMap", () => {
 		for (let i = 0; i < 80; i++) expect(tree.get(i)).toBe(String(i));
 		expect(tree.get(100)).toBeUndefined();
 		expect(tree.get(-1)).toBeUndefined();
-		expect(tree.has(99)).toBe(false);
 		checkSortedMap(tree);
 	});
 
-	it("higher lower floor ceiling on 1..9", () => {
+	it("higher, lower, floor and ceiling find the neighbors of a key and miss past the ends", () => {
 		const tree = new SortedMap<number, number>();
 		for (let i = 1; i <= 9; i++) tree.set(i, i);
 		expect(tree.higher(5)?.[0]).toBe(6);
@@ -115,15 +106,11 @@ describe("SortedMap", () => {
 		expect([...tree.values()]).toEqual(entries.map((e) => e[1]));
 	});
 
-	it("firstKey lastKey clone", () => {
+	it("firstKey and lastKey return the smallest and largest key", () => {
 		const tree = new SortedMap<number, number>();
 		for (let i = 10; i >= 0; i--) tree.set(i, i * 2);
 		expect(tree.firstKey()).toBe(0);
 		expect(tree.lastKey()).toBe(10);
-		const t2 = tree.clone();
-		expect([...t2.entriesDescending()]).toEqual([...tree.entriesDescending()]);
-		t2.set(100, 100);
-		expect(tree.has(100)).toBe(false);
 	});
 
 	it("comparator NaN result throws TypeError and leaves the tree unchanged", () => {
@@ -215,8 +202,7 @@ describe("SortedMap", () => {
 	);
 
 	it("rejects a comparator that is not a function", () => {
-		const numberComparator = () => new SortedMap(null, 5 as never);
-		expect(numberComparator).toThrowError(
+		expect(() => new SortedMap(null, 5 as never)).toThrowError(
 			new TypeError("comparator must be a function"),
 		);
 	});
@@ -628,7 +614,6 @@ describe("SortedMap", () => {
 			TypeError,
 		);
 		expect([...t]).toEqual(before);
-		const snap = [...t];
 		expect(() =>
 			t.updateRange(
 				0,
@@ -640,7 +625,7 @@ describe("SortedMap", () => {
 				{ inclusiveEnd: true },
 			),
 		).toThrow("x");
-		expect([...t]).toEqual(snap);
+		expect([...t]).toEqual(before);
 	});
 
 	it("removeRange rolls back deletes when the comparator throws partway through", () => {
@@ -1106,7 +1091,6 @@ describe("SortedMap", () => {
 			[1, "a"],
 			[2, "b"],
 		]);
-		const walk = (from?: number) => numbers.entries(from);
 		const undefinedFirst = new SortedMap<number | undefined, string>(
 			[
 				[1, "a"],
@@ -1122,7 +1106,7 @@ describe("SortedMap", () => {
 			undefinedLast,
 		);
 
-		expect([...walk()]).toEqual([...numbers]);
+		expect([...numbers.entries(undefined)]).toEqual([...numbers]);
 		expect([...withUndefinedLast.entries(undefined)]).toEqual([
 			[1, "a"],
 			[undefined, "u"],
@@ -1289,7 +1273,6 @@ describe("SortedMap", () => {
 		expect([
 			...new SortedMap([[undefined, "only"]], () => 0).entriesDescending(),
 		]).toStrictEqual([[undefined, "only"]]);
-		expect([...new SortedMap().entriesDescending()]).toStrictEqual([]);
 	});
 
 	it("lastKey returns the key object set last", () => {

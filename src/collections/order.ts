@@ -25,6 +25,17 @@ export function keyKind(x: unknown): KeyKind {
 	);
 }
 
+function isNumeric(x: unknown): x is number | bigint {
+	return typeof x === "number" || typeof x === "bigint";
+}
+
+function ascendingOrder<T extends number | bigint | string>(
+	a: T,
+	b: T,
+): number {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Order two keys in `direction` (`1` ascending, `-1` descending): numbers and bigints by value
  * (`<` is exact across the two), strings by UTF-16 code units as `<` does, and `null` /
@@ -39,10 +50,14 @@ export function compareKeys(
 ): number {
 	const aNil = isNil(a);
 	const bNil = isNil(b);
-	if (aNil || bNil) return aNil === bNil ? 0 : aNil ? 1 : -1;
-	if (keyKind(a) !== keyKind(b))
-		throw new TypeError("cannot order a string key against a number key");
-	const ascending =
-		(a as number) < (b as number) ? -1 : (a as number) > (b as number) ? 1 : 0;
-	return ascending * direction;
+	if (aNil && bNil) return 0;
+	if (aNil) return 1;
+	if (bNil) return -1;
+	// Throws for NaN and for types the default order cannot compare.
+	keyKind(a);
+	keyKind(b);
+	if (typeof a === "string" && typeof b === "string")
+		return ascendingOrder(a, b) * direction;
+	if (isNumeric(a) && isNumeric(b)) return ascendingOrder(a, b) * direction;
+	throw new TypeError("cannot order a string key against a number key");
 }

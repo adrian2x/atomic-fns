@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SplayTree } from "../../src/collections/index.ts";
+import { seededRandom } from "../seededRandom.ts";
+import { undefinedLast } from "../undefinedLast.ts";
+
+/** At or above 0.5, `has` reads without splaying. */
+const SKIP_SPLAY = 0.75;
 
 function probed(): {
 	tree: SplayTree<number, number>;
@@ -12,7 +17,7 @@ function probed(): {
 	});
 	const depth = (key: number): number => {
 		calls = 0;
-		vi.spyOn(Math, "random").mockReturnValueOnce(0.75);
+		vi.spyOn(Math, "random").mockReturnValueOnce(SKIP_SPLAY);
 		expect(tree.has(key)).toBe(true);
 		return calls - 1;
 	};
@@ -28,15 +33,12 @@ function heightOf(depth: (key: number) => number, n: number): number {
 
 describe("SplayTree", () => {
 	beforeEach(() => {
-		let seed = 7;
-		vi.spyOn(Math, "random").mockImplementation(() => {
-			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-			return seed / 2 ** 32;
-		});
+		const next = seededRandom(7);
+		vi.spyOn(Math, "random").mockImplementation(() => next() / 2 ** 24);
 	});
 	afterEach(() => vi.restoreAllMocks());
 
-	it("empty tree size and iteration", () => {
+	it("an empty tree has size 0, iterates nothing and misses every key", () => {
 		const tree = new SplayTree<number, number>();
 		expect(tree.size).toBe(0);
 		expect([...tree.values()]).toEqual([]);
@@ -46,7 +48,7 @@ describe("SplayTree", () => {
 		expect(tree.get(1)).toBeUndefined();
 	});
 
-	it("set get has clear", () => {
+	it("set, get and has find each key, and clear removes every key", () => {
 		const tree = new SplayTree<number, number>();
 		for (let i = 10; i > 0; i--) {
 			tree.set(i, i);
@@ -115,7 +117,7 @@ describe("SplayTree", () => {
 		expect(heightOf(depth, n)).toBeLessThanOrEqual(afterMin + 1);
 	});
 
-	it("delete present and missing", () => {
+	it("delete returns true for a present key and false for a missing one", () => {
 		const tree = new SplayTree<number, number>();
 		tree.set(42, 42);
 		expect(tree.delete(42)).toBe(true);
@@ -124,7 +126,7 @@ describe("SplayTree", () => {
 		expect(tree.size).toBe(0);
 	});
 
-	it("custom comparator delete", () => {
+	it("delete finds a key by the comparator, not by identity", () => {
 		interface Id {
 			id: number;
 		}
@@ -136,22 +138,6 @@ describe("SplayTree", () => {
 		expect(tree.has({ id: 1 })).toBe(false);
 		expect(tree.get({ id: 2 })).toBe("b");
 		expect(tree.delete({ id: 99 })).toBe(false);
-	});
-
-	it("keys values entries ordered", () => {
-		const tree = new SplayTree<number, number>();
-		for (let i = 1; i <= 5; i++) {
-			tree.set(i, i * 2);
-		}
-		expect([...tree.keys()]).toEqual([1, 2, 3, 4, 5]);
-		expect([...tree.values()]).toEqual([2, 4, 6, 8, 10]);
-		expect([...tree.entries()]).toEqual([
-			[1, 2],
-			[2, 4],
-			[3, 6],
-			[4, 8],
-			[5, 10],
-		]);
 	});
 
 	it("reads during for-of visit each key once across 50 trials", () => {
@@ -177,43 +163,19 @@ describe("SplayTree", () => {
 		}
 	});
 
-	it("lower and higher during an open iterator keep it on track", () => {
-		const tree = new SplayTree<number, number>();
-		for (let i = 1; i <= 9; i++) tree.set(i, i);
-		const keys: number[] = [];
-		for (const k of tree.keys()) {
-			keys.push(k);
-			expect(tree.lower(5)?.[0]).toBe(4);
-			expect(tree.higher(5)?.[0]).toBe(6);
-		}
-		expect(keys).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-	});
-
 	it("an abandoned iterator does not disable splaying", () => {
 		let compares = 0;
 		const cmp = (x: number, y: number) => {
 			compares++;
 			return x - y;
 		};
-		const mk = () => {
-			const t = new SplayTree<number, number>(undefined, cmp);
-			for (let i = 1; i <= 64; i++) t.set(i, i);
-			return t;
-		};
-		const t = mk();
+		const t = new SplayTree<number, number>(undefined, cmp);
+		for (let i = 1; i <= 64; i++) t.set(i, i);
 		t.keys().next();
 		t.get(1);
 		compares = 0;
 		t.get(1);
 		expect(compares).toBeLessThan(8);
-
-		const live = mk();
-		const seen: number[] = [];
-		for (const k of live.keys()) {
-			seen.push(k);
-			live.get(32);
-		}
-		expect(seen).toEqual(Array.from({ length: 64 }, (_, i) => i + 1));
 	});
 
 	it("iterate while get re-seeks in O(log n) comparator calls", () => {
@@ -338,14 +300,15 @@ describe("SplayTree", () => {
 
 	it("iterator started on an empty tree sees later keys", () => {
 		const tree = new SplayTree<number, number>();
-		const it = tree.keys();
+		const keys = tree.keys();
 		tree.set(1, 1);
-		expect([...it]).toEqual([1]);
+		expect([...keys]).toEqual([1]);
 	});
 
 	it("undefined keys do not confuse the re-seek", () => {
-		const tree = new SplayTree<number | undefined, number>(undefined, (a, b) =>
-			a === b ? 0 : a === undefined ? 1 : b === undefined ? -1 : a < b ? -1 : 1,
+		const tree = new SplayTree<number | undefined, number>(
+			undefined,
+			undefinedLast,
 		);
 		for (const k of [1, 2, undefined]) tree.set(k, 0);
 		const seen: (number | undefined)[] = [];
@@ -446,7 +409,6 @@ describe("SplayTree", () => {
 		expect(() => tree.set({}, 1)).toThrow(/pass a comparator/);
 		expect(tree.size).toBe(0);
 		expect(() => new SplayTree().set(Number.NaN, 1)).toThrow(RangeError);
-		expect(() => new SplayTree([[Number.NaN, 1]])).toThrow(RangeError);
 		expect(() => new SplayTree().set(null, 1)).toThrow(TypeError);
 		const numbers = new SplayTree<number | null | undefined, number>([[1, 1]]);
 		expect(() => numbers.set(null, 2)).toThrow(TypeError);

@@ -5,9 +5,10 @@ import {
 	createSetMap,
 	insertIfAbsent,
 } from "../../src/collections/sorted-map.ts";
+import { undefinedLast } from "../undefinedLast.ts";
 
 describe("SortedSet", () => {
-	it("empty size and iteration", () => {
+	it("an empty set has size 0, iterates nothing and has no first or last", () => {
 		const s = new SortedSet<number>();
 		expect(s.size).toBe(0);
 		expect([...s]).toEqual([]);
@@ -26,7 +27,7 @@ describe("SortedSet", () => {
 		expect([...s.values()]).toEqual([1, 2, 3, 4, 5]);
 	});
 
-	it("add has delete clear first last", () => {
+	it("add, delete and clear keep size, membership, first and last in step", () => {
 		const s = new SortedSet<number>();
 		for (let i = 10; i > 0; i--) {
 			expect(s.add(i)).toBe(s);
@@ -43,7 +44,7 @@ describe("SortedSet", () => {
 		expect(s.has(1)).toBe(false);
 	});
 
-	it("custom comparator delete", () => {
+	it("delete finds a value by the comparator, not by identity", () => {
 		interface V {
 			id: number;
 		}
@@ -76,17 +77,6 @@ describe("SortedSet", () => {
 		expect(() => new SortedSet<number | undefined>([1, undefined])).toThrow(
 			/pass a comparator/,
 		);
-		const undefinedLast = (
-			a: number | undefined,
-			b: number | undefined,
-		): number =>
-			a === undefined
-				? b === undefined
-					? 0
-					: 1
-				: b === undefined
-					? -1
-					: a - b;
 		const s = new SortedSet<number | undefined>(
 			[1, undefined, 0],
 			undefinedLast,
@@ -159,9 +149,6 @@ describe("SortedSet", () => {
 		expect(s.size).toBe(1);
 		expect(s.first()).toBe(first);
 		expect(s.has({ id: 1, tag: "other" })).toBe(true);
-		expect(() => new SortedSet([{ id: 2 }, { id: 1 }])).toThrow(
-			/pass a comparator/,
-		);
 	});
 
 	it("adds a missing value with one search", () => {

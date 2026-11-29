@@ -45,7 +45,7 @@ type Direction = 1 | -1;
 const ASCENDING: Direction = 1;
 const DESCENDING: Direction = -1;
 
-function countOf<K, V>(n: TreeNode<K, V>): number {
+function keyCountUnder<K, V>(n: TreeNode<K, V>): number {
 	return n.kind === "leaf" ? n.keys.length : n.total;
 }
 
@@ -68,17 +68,6 @@ function valueAt<K, V>(leaf: LeafNode<K, V>, index: number): V {
 	return leaf.values === undefined ? (true as V) : leaf.values[index];
 }
 
-export let createSetMap: <T>(
-	values?: Iterable<T> | null,
-	compareFn?: Comparator<T> | null,
-) => SortedMap<T, true>;
-
-export let insertIfAbsent: <K, V>(
-	map: SortedMap<K, V>,
-	key: K,
-	value: V,
-) => boolean;
-
 function isNonPrimitive(value: unknown): value is object {
 	return Object(value) === value;
 }
@@ -89,7 +78,6 @@ function assertOptions(options: unknown): void {
 	}
 }
 
-/** A `-0` key is stored as `+0`, as `Map` does. */
 function positiveZero<K>(key: K): K {
 	return key === 0 ? (0 as K) : key;
 }
@@ -118,6 +106,19 @@ function resolveLimit(limit: number | undefined): number {
 	return limit;
 }
 
+/** Assigned in the `SortedMap` static block, the only code that can reach its private state. */
+export let createSetMap: <T>(
+	values?: Iterable<T> | null,
+	compareFn?: Comparator<T> | null,
+) => SortedMap<T, true>;
+
+/** Assigned in the `SortedMap` static block, the only code that can reach its private state. */
+export let insertIfAbsent: <K, V>(
+	map: SortedMap<K, V>,
+	key: K,
+	value: V,
+) => boolean;
+
 /**
  * A map whose keys stay sorted, on a copy-on-write B+ tree with subtree counts. It has `Map`'s
  * method names and iterates in key order, adds order queries (`firstKey`, `lastKey`, `lower`,
@@ -129,9 +130,10 @@ function resolveLimit(limit: number | undefined): number {
  * throw `TypeError`; pass a comparator to order them.
  *
  * The comparator must be pure, return a finite number for every pair, and return 0 for a key
- * compared with itself; every new key is checked, and a comparator that breaks these rules throws
- * `TypeError` and leaves the map unchanged. Subtracting numbers fails for `Infinity` and `NaN`
- * keys (`Infinity - x` is not finite); the default comparator handles every number but `NaN`.
+ * compared with itself. Only the last two are checked: a non-finite result or a nonzero
+ * self-compare throws `TypeError` and leaves the map unchanged. Subtracting numbers fails for
+ * `Infinity` and `NaN` keys (`Infinity - x` is not finite); the default comparator handles every
+ * number but `NaN`.
  *
  * Under a strict total order, changing the map while iterating it never repeats a key: after a
  * structural change the cursor re-seeks to the key after the last one it yielded. The walk ends
@@ -171,11 +173,11 @@ export class SortedMap<K = unknown, V = unknown> {
 					: arrayFromIterableMap<T>(values, (key) => positiveZero(key as T));
 			const map = new SortedMap<T, true>(undefined, compareFn);
 			map.#keyOnly = true;
-			map.#root = emptyLeaf(map.#token, true);
+			map.#root = emptyLeaf(map.#token, map.#keyOnly);
 			if (keys !== undefined) map.#bulkLoad(keys, undefined);
 			return map;
 		};
-		insertIfAbsent = (map, key, value) => map.#set(key, value, false);
+		insertIfAbsent = (map, key, value) => map.#set(key, value, "keep");
 	}
 
 	/**
@@ -230,15 +232,15 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @throws {TypeError} when the comparator cannot order `key`; the map is unchanged.
 	 */
 	set(key: K, value: V): this {
-		this.#set(key, value, true);
+		this.#set(key, value, "replace");
 		return this;
 	}
 
-	#set(key: K, value: V, replace: boolean): boolean {
+	#set(key: K, value: V, onExisting: "replace" | "keep"): boolean {
 		key = positiveZero(key);
 		const { path, leaf, pos, found } = this.#locate(key);
 		if (!found) this.#assertReflexive(key);
-		if (found && !replace) return false;
+		if (found && onExisting === "keep") return false;
 		const ownedLeaf = this.#ownPath(path, leaf);
 		if (found) {
 			ownedLeaf.keys[pos] = key;
@@ -290,8 +292,8 @@ export class SortedMap<K = unknown, V = unknown> {
 		let node = this.#root;
 		while (node.kind === "branch") {
 			let c = 0;
-			while (i >= countOf(node.children[c])) {
-				i -= countOf(node.children[c]);
+			while (i >= keyCountUnder(node.children[c])) {
+				i -= keyCountUnder(node.children[c]);
 				c++;
 			}
 			node = node.children[c];
@@ -359,7 +361,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		while (node.kind === "branch") {
 			const index = this.#lowerBound(node.maxKeys, key);
 			if (index >= node.children.length) return before + node.total;
-			for (let i = 0; i < index; i++) before += countOf(node.children[i]);
+			for (let i = 0; i < index; i++) before += keyCountUnder(node.children[i]);
 			node = node.children[index];
 		}
 		return before + this.#lowerBound(node.keys, key);
@@ -404,7 +406,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @param options `inclusiveEnd` includes `to` (default false); `limit` caps how many entries are
 	 * collected (a non-negative integer or `Infinity`, the default).
 	 * @throws {TypeError} when `limit` is not a number.
-	 * @throws {RangeError} when `limit` is negative or not an integer.
+	 * @throws {RangeError} when `limit` is a number but not a non-negative integer or
+	 * `Infinity`.
 	 * @example
 	 * ```ts
 	 * new SortedMap([
@@ -521,8 +524,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	/**
 	 * A copy in O(1): the two maps share nodes until either one writes, which copies only the path
 	 * it changes. The copy keeps the class and comparator.
-	 * @throws {TypeError} when a subclass constructor does not pass `(entries, compareFn)`
-	 * on to `SortedMap`.
+	 * @throws {TypeError} when the constructed copy does not end up with this map's comparator,
+	 * for example because a subclass constructor does not pass `compareFn` on to `SortedMap`.
 	 */
 	clone(): this {
 		const copy = Reflect.construct(this.constructor, [
@@ -554,12 +557,10 @@ export class SortedMap<K = unknown, V = unknown> {
 			const count = itemCount(node);
 			if (count > NODE_CAPACITY || (!isRoot && count < MIN_FILL)) fail("fill");
 			if (node.kind === "leaf") {
-				if (
-					this.#keyOnly
-						? node.values !== undefined
-						: node.keys.length !== node.values?.length
-				)
-					fail("leaf-arrays");
+				const leafArraysMismatch = this.#keyOnly
+					? node.values !== undefined
+					: node.keys.length !== node.values?.length;
+				if (leafArraysMismatch) fail("leaf-arrays");
 				depths.add(depth);
 				for (let i = 1; i < node.keys.length; i++) {
 					if (!(this.#cmp(node.keys[i - 1], node.keys[i]) < 0)) fail("order");
@@ -674,7 +675,6 @@ export class SortedMap<K = unknown, V = unknown> {
 		return copy as N;
 	}
 
-	/** Put `node` where `parent` points, or at the root when there is no parent. */
 	#link<N extends TreeNode<K, V>>(
 		parent: PathFrame<K, V> | undefined,
 		node: N,
@@ -694,7 +694,6 @@ export class SortedMap<K = unknown, V = unknown> {
 		return this.#link(parent, this.#own(leaf));
 	}
 
-	/** Set each separator on `path` to the last key of the child it leads to. */
 	#refreshSeparators(path: PathFrame<K, V>[]): void {
 		for (let depth = path.length - 1; depth >= 0; depth--) {
 			const { node, index } = path[depth];
@@ -715,7 +714,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 		const children = node.children.splice(mid);
 		let total = 0;
-		for (const child of children) total += countOf(child);
+		for (const child of children) total += keyCountUnder(child);
 		node.total -= total;
 		return {
 			kind: "branch",
@@ -741,7 +740,7 @@ export class SortedMap<K = unknown, V = unknown> {
 					owner: this.#token,
 					children: [node, right],
 					maxKeys: [lastKeyOf(node), lastKeyOf(right)],
-					total: countOf(node) + countOf(right),
+					total: keyCountUnder(node) + keyCountUnder(right),
 				};
 				return;
 			}
@@ -770,7 +769,7 @@ export class SortedMap<K = unknown, V = unknown> {
 			parent.children[j] = sibling;
 			const leftIndex = Math.min(i, j);
 			if (itemCount(sibling) > MIN_FILL) {
-				this.#borrow(node, sibling, j < i ? DESCENDING : ASCENDING);
+				this.#borrow(node, sibling, j < i ? "before" : "after");
 				parent.maxKeys[leftIndex] = lastKeyOf(parent.children[leftIndex]);
 				return;
 			}
@@ -786,19 +785,19 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/**
 	 * Move one item into `node` from `sibling`, a node at the same depth: the sibling's last item
-	 * when it sits before `node` (`DESCENDING`), else its first.
+	 * when it sits before `node`, else its first.
 	 */
 	#borrow(
 		node: TreeNode<K, V>,
 		sibling: TreeNode<K, V>,
-		from: Direction,
+		siblingSide: "before" | "after",
 	): void {
-		const at = from === DESCENDING ? -1 : 0;
+		const at = siblingSide === "before" ? -1 : 0;
 		if (node.kind === "leaf") {
 			const donor = sibling as LeafNode<K, V>;
 			const keys = donor.keys.splice(at, 1);
 			const values = donor.values?.splice(at, 1);
-			if (from === DESCENDING) {
+			if (siblingSide === "before") {
 				node.keys.unshift(...keys);
 				if (values !== undefined) node.values?.unshift(...values);
 			} else {
@@ -810,10 +809,10 @@ export class SortedMap<K = unknown, V = unknown> {
 		const donor = sibling as BranchNode<K, V>;
 		const children = donor.children.splice(at, 1);
 		const maxKeys = donor.maxKeys.splice(at, 1);
-		const moved = countOf(children[0]);
+		const moved = keyCountUnder(children[0]);
 		donor.total -= moved;
 		node.total += moved;
-		if (from === DESCENDING) {
+		if (siblingSide === "before") {
 			node.children.unshift(...children);
 			node.maxKeys.unshift(...maxKeys);
 		} else {
@@ -964,7 +963,7 @@ export class SortedMap<K = unknown, V = unknown> {
 		);
 		const sorted = alreadySorted
 			? { keys, values }
-			: this.#sortedColumns(keys, values);
+			: this.#sortedUniqueColumns(keys, values);
 		const n = sorted.keys.length;
 		const leafCount = Math.max(1, Math.ceil(n / NODE_CAPACITY));
 		const leaves: LeafNode<K, V>[] = [];
@@ -983,17 +982,17 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 		let level: TreeNode<K, V>[] = leaves;
 		while (level.length > 1) {
-			const count = Math.ceil(level.length / NODE_CAPACITY);
+			const branchCount = Math.ceil(level.length / NODE_CAPACITY);
 			const next: BranchNode<K, V>[] = [];
-			const bbase = Math.floor(level.length / count);
-			const bextra = level.length % count;
-			let off = 0;
-			for (let i = 0; i < count; i++) {
-				const size = bbase + (i < bextra ? 1 : 0);
-				const children = level.slice(off, off + size);
-				off += size;
+			const childrenPerBranch = Math.floor(level.length / branchCount);
+			const branchesWithExtraChild = level.length % branchCount;
+			let childOffset = 0;
+			for (let i = 0; i < branchCount; i++) {
+				const size = childrenPerBranch + (i < branchesWithExtraChild ? 1 : 0);
+				const children = level.slice(childOffset, childOffset + size);
+				childOffset += size;
 				let total = 0;
-				for (const c of children) total += countOf(c);
+				for (const c of children) total += keyCountUnder(c);
 				next.push({
 					kind: "branch",
 					owner: this.#token,
@@ -1008,10 +1007,11 @@ export class SortedMap<K = unknown, V = unknown> {
 		this.#size = n;
 	}
 
-	#sortedColumns(
+	#sortedUniqueColumns(
 		keys: K[],
 		values: V[] | undefined,
 	): { keys: K[]; values: V[] | undefined } {
+		// The sort is stable, so equal keys stay in input order: sets keep the first, maps the last.
 		const order = keys
 			.map((_, i) => i)
 			.sort((a, b) => this.#cmp(keys[a], keys[b]));
@@ -1019,13 +1019,14 @@ export class SortedMap<K = unknown, V = unknown> {
 			keys: [],
 			values: values === undefined ? undefined : [],
 		};
+		const keepsFirstDuplicate = values === undefined;
 		for (const i of order) {
 			const last = sorted.keys.length - 1;
 			const slot =
 				last >= 0 && this.#cmp(sorted.keys[last], keys[i]) === 0
 					? last
 					: last + 1;
-			if (slot === last && values === undefined) continue;
+			if (slot === last && keepsFirstDuplicate) continue;
 			sorted.keys[slot] = keys[i];
 			if (sorted.values !== undefined && values !== undefined)
 				sorted.values[slot] = values[i];

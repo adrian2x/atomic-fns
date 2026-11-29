@@ -173,7 +173,7 @@ export class SortedSet<T = unknown> {
 			Reflect.apply(callback, thisArg, [v, v, this]);
 	}
 
-	/** The values, in order. */
+	/** Same as {@link values}. */
 	[Symbol.iterator](): IteratorObject<T> {
 		return this.values();
 	}

@@ -31,8 +31,7 @@ class Node<K, V> {
  * throws leaves every entry in place.
  *
  * Iterators capture a structural version; splaying bumps it. A stale iterator re-seeks by splaying
- * its last yielded key's successor (O(log n) amortized), and an iterator left open holds nothing
- * that later reads or writes wait on.
+ * its last yielded key's successor (O(log n) amortized).
  *
  * @see {@link https://en.wikipedia.org/wiki/Splay_tree Splay tree}
  * @see {@link https://web.archive.org/web/20220930173835/http://www14.in.tum.de/personen/albers/papers/ipl02.pdf Randomized Splay Trees}
@@ -98,20 +97,20 @@ export class SplayTree<K, V = unknown> {
 	 */
 	set(key: K, value: V): this {
 		if (!this.#root) {
-			this.#cmp(key, key);
+			this.#assertOrderable(key);
 			this.#root = new Node(key, value);
 			this.#size = 1;
 			this.#version++;
 			return this;
 		}
 		this.splay(key);
-		const rank = this.#cmp(key, this.#root.key);
-		if (rank === 0) {
+		const c = this.#cmp(key, this.#root.key);
+		if (c === 0) {
 			this.#root.value = value;
 			return this;
 		}
 		const node = new Node(key, value);
-		if (rank > 0) {
+		if (c > 0) {
 			node.left = this.#root;
 			node.right = this.#root.right;
 			this.#root.right = undefined;
@@ -205,34 +204,34 @@ export class SplayTree<K, V = unknown> {
 	splay(key: K): void {
 		if (!this.#root) return;
 
-		const stub: Links<K, V> = {};
-		let left: Links<K, V> = stub;
-		let right: Links<K, V> = stub;
+		const header: Links<K, V> = {};
+		let left: Links<K, V> = header;
+		let right: Links<K, V> = header;
 
 		let root = this.#root;
 
 		try {
 			for (;;) {
-				const rank = this.#cmp(key, root.key);
-				if (rank < 0) {
+				const c = this.#cmp(key, root.key);
+				if (c < 0) {
 					if (!root.left) break;
 					if (this.#cmp(key, root.left.key) < 0) {
-						const tmp = root.left;
-						root.left = tmp.right;
-						tmp.right = root;
-						root = tmp;
+						const pivot = root.left;
+						root.left = pivot.right;
+						pivot.right = root;
+						root = pivot;
 						if (!root.left) break;
 					}
 					right.left = root;
 					right = root;
 					root = root.left;
-				} else if (rank > 0) {
+				} else if (c > 0) {
 					if (!root.right) break;
 					if (this.#cmp(key, root.right.key) > 0) {
-						const tmp = root.right;
-						root.right = tmp.left;
-						tmp.left = root;
-						root = tmp;
+						const pivot = root.right;
+						root.right = pivot.left;
+						pivot.left = root;
+						root = pivot;
 						if (!root.right) break;
 					}
 					left.right = root;
@@ -245,8 +244,8 @@ export class SplayTree<K, V = unknown> {
 		} finally {
 			left.right = root.left;
 			right.left = root.right;
-			root.left = stub.right;
-			root.right = stub.left;
+			root.left = header.right;
+			root.right = header.left;
 			this.#root = root;
 			this.#version++;
 		}
@@ -276,15 +275,14 @@ export class SplayTree<K, V = unknown> {
 			Reflect.apply(callback, thisArg, [v, k, this]);
 	}
 
-	/** `[key, value]` pairs, in key order. */
+	/** Same as {@link entries}. */
 	[Symbol.iterator](): IteratorObject<[K, V]> {
 		return this.entries();
 	}
 
 	*#inorder(): Generator<Node<K, V>, void, undefined> {
 		let version = this.#version;
-		let lastKey: K | undefined;
-		let haveLast = false;
+		let lastYielded: Node<K, V> | undefined;
 		const stack: Node<K, V>[] = [];
 		let n: Node<K, V> | undefined = this.#root;
 
@@ -292,11 +290,13 @@ export class SplayTree<K, V = unknown> {
 		// the last yielded key to the root: a plain descent would pay O(height) at every step.
 		const reseek = (): void => {
 			stack.length = 0;
-			n = haveLast ? undefined : this.#root;
-			if (haveLast) {
-				this.higher(lastKey as K);
+			if (lastYielded === undefined) {
+				n = this.#root;
+			} else {
+				n = undefined;
+				this.higher(lastYielded.key);
 				const root = this.#root;
-				if (root && this.#cmp(root.key, lastKey as K) > 0) stack.push(root);
+				if (root && this.#cmp(root.key, lastYielded.key) > 0) stack.push(root);
 			}
 			version = this.#version;
 		};
@@ -309,8 +309,7 @@ export class SplayTree<K, V = unknown> {
 			}
 			const current = stack.pop();
 			if (current === undefined) return;
-			lastKey = current.key;
-			haveLast = true;
+			lastYielded = current;
 			n = current.right;
 			yield current;
 		}
@@ -322,20 +321,20 @@ export class SplayTree<K, V = unknown> {
 	 * cannot throw while `delete` holds a detached subtree.
 	 */
 	#splayMax(root: Node<K, V>): Node<K, V> {
-		const stub: Links<K, V> = {};
-		let left: Links<K, V> = stub;
+		const header: Links<K, V> = {};
+		let left: Links<K, V> = header;
 		while (root.right) {
-			const tmp = root.right;
-			root.right = tmp.left;
-			tmp.left = root;
-			root = tmp;
+			const pivot = root.right;
+			root.right = pivot.left;
+			pivot.left = root;
+			root = pivot;
 			if (!root.right) break;
 			left.right = root;
 			left = root;
 			root = root.right;
 		}
 		left.right = root.left;
-		root.left = stub.right;
+		root.left = header.right;
 		return root;
 	}
 
@@ -348,12 +347,17 @@ export class SplayTree<K, V = unknown> {
 		return this.#find(key);
 	}
 
+	/** Throws when the comparator cannot order `key`, before a first node is stored. */
+	#assertOrderable(key: K): void {
+		this.#cmp(key, key);
+	}
+
 	#cmp(a: K, b: K): number {
-		const rank = this.#compareFn(a, b);
-		if (typeof rank !== "number" || !Number.isFinite(rank)) {
+		const c = this.#compareFn(a, b);
+		if (typeof c !== "number" || !Number.isFinite(c)) {
 			throw new TypeError("comparator must return a finite number");
 		}
-		return rank;
+		return c;
 	}
 
 	#find(key: K): Node<K, V> | undefined {

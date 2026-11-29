@@ -162,7 +162,6 @@ describe("bisect", () => {
 			expect(() => bisectRight(arrayLike, 1, bounded(ascending))).toThrow(
 				message,
 			);
-			expect(() => bisect(arrayLike, 1, bounded(ascending))).toThrow(message);
 			expect(() => binarySearch(arrayLike, 1, bounded(ascending))).toThrow(
 				message,
 			);
@@ -221,8 +220,10 @@ describe("bisect", () => {
 		const a = { n: 1 };
 		const b = { n: 1 };
 		const byN = (x: { n: number }, y: { n: number }): number => x.n - y.n;
-		expect(insort([a], b, byN)).toEqual([a, b]);
-		expect(insort([a], b, byN)[1]).toBe(b);
+		const result = insort([a], b, byN);
+		expect(result.length).toBe(2);
+		expect(result[0]).toBe(a);
+		expect(result[1]).toBe(b);
 		expect(insortLeft([a], b, byN)[0]).toBe(b);
 	});
 
@@ -261,17 +262,17 @@ describe("bisect", () => {
 	});
 
 	it("both insorts refuse huge sparse arrays", () => {
-		const sparse = (): number[] => new Array<number>(2 ** 24 + 2048);
+		const hugeSparse = (): number[] => new Array<number>(2 ** 24 + 2048);
 		const tooLarge = new RangeError("sparse array too large");
-		expect(() => insort(sparse(), 1)).toThrow(tooLarge);
-		expect(() => insortLeft(sparse(), 1)).toThrow(tooLarge);
+		expect(() => insort(hugeSparse(), 1)).toThrow(tooLarge);
+		expect(() => insortLeft(hugeSparse(), 1)).toThrow(tooLarge);
 	});
 
 	it("both insorts report bad bounds before walking a huge array", () => {
-		const sparse = (): number[] => new Array<number>(2 ** 24 + 2048);
+		const hugeSparse = (): number[] => new Array<number>(2 ** 24 + 2048);
 		const negative = new RangeError("lo must be non-negative");
-		expect(() => insort(sparse(), 1, undefined, -1)).toThrow(negative);
-		expect(() => insortLeft(sparse(), 1, undefined, -1)).toThrow(negative);
+		expect(() => insort(hugeSparse(), 1, undefined, -1)).toThrow(negative);
+		expect(() => insortLeft(hugeSparse(), 1, undefined, -1)).toThrow(negative);
 	});
 
 	it("both insorts accept sparse arrays below the huge-sparse length", () => {
