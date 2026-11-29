@@ -2,7 +2,10 @@
  * The path grammar behind `get`, `set`, `has`, `unset`, `pick` and `omit`.
  */
 
-import { assertNotHugeSparse } from "../internal/sparse.ts";
+import {
+	assertNotHugeSparse,
+	isCanonicalArrayIndex,
+} from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 
 /** A dotted string with `[0]` and `['key']` segments, or an array of keys. */
@@ -37,6 +40,20 @@ export function writeKey(
 			configurable: true,
 		});
 	}
+}
+
+export function growsArray(
+	target: unknown[],
+	key: PropertyKey,
+	value: unknown,
+): boolean {
+	if (key === "length")
+		return Object(value) === value || Number(value) > target.length;
+	return (
+		typeof key === "string" &&
+		isCanonicalArrayIndex(key) &&
+		Number(key) > target.length
+	);
 }
 
 function malformed(path: string): TypeError {

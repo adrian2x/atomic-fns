@@ -1,32 +1,25 @@
-/**
- * Writing sources into a target: `merge`, `defaults`, `defaultsDeep`.
- */
-
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
-import {
-	assertNotHugeSparse,
-	isCanonicalArrayIndex,
-} from "../internal/sparse.ts";
+import { assertNotHugeSparse } from "../internal/sparse.ts";
 import {
 	enterDepth,
 	exitDepth,
 	guardDepth,
 	RevisitBudget,
 } from "../internal/walk.ts";
-import { writeKey } from "./parsePath.ts";
+import { growsArray, writeKey } from "./parsePath.ts";
 
 const MERGE_BUDGET = 500_000;
 const BUDGET_ERROR = `input repeats shared objects past ${String(MERGE_BUDGET)} units of work`;
 
 /** An index or `length` write that would grow an array past its end. */
 function assertInRange(t: object, key: PropertyKey, value: unknown): void {
-	if (!Array.isArray(t) || typeof key !== "string") return;
-	const grows =
-		key === "length" && (Object(value) === value || Number(value) > t.length);
-	if (grows || (isCanonicalArrayIndex(key) && Number(key) > t.length)) {
-		throw new RangeError(`array index ${key} is past the end`);
-	}
+	if (!Array.isArray(t) || !growsArray(t, key, value)) return;
+	throw new RangeError(
+		key === "length"
+			? "array length can only shrink, to a primitive number"
+			: `array index ${String(key)} is past the end`,
+	);
 }
 
 function assertTarget(target: unknown, name: string): asserts target is object {
@@ -45,8 +38,7 @@ interface WalkState {
 	readonly budget: RevisitBudget;
 }
 
-/** Record the (source, target) pair, and say whether it was recorded already. */
-function walkedBefore(state: WalkState, s: object, t: object): boolean {
+function markWalked(t: object, s: object, state: WalkState): boolean {
 	let targets = state.pairs.get(s);
 	if (targets?.has(t)) return true;
 	if (targets === undefined) {
@@ -57,6 +49,8 @@ function walkedBefore(state: WalkState, s: object, t: object): boolean {
 	return false;
 }
 
+type WalkMode = "existing" | "copy";
+
 /**
  * Write each key of source `s` into target `t` with `writeEntry`, one level deeper. An `existing`
  * target (one `target` already held, not a fresh copy) is walked once per source object. Charges
@@ -66,10 +60,10 @@ function walkInto(
 	t: object,
 	s: object,
 	state: WalkState,
-	existing: boolean,
+	mode: WalkMode,
 	writeEntry: (key: PropertyKey) => void,
 ): void {
-	if (existing && walkedBefore(state, s, t)) return;
+	if (mode === "existing" && markWalked(t, s, state)) return;
 	const keys = enumerableKeys(s);
 	state.budget.note(s, keys.length);
 	enterDepth();
@@ -131,14 +125,14 @@ function mergeKey(
 		return;
 	}
 	const source = sv as object;
-	const same = svArray ? Array.isArray(tv) : isPlainObject(tv);
-	if (same) {
-		mergeInto(tv as object, source, state, true);
+	const sameKind = svArray ? Array.isArray(tv) : isPlainObject(tv);
+	if (sameKind) {
+		mergeInto(tv as object, source, state, "existing");
 		return;
 	}
 	const copy =
 		state.copies.get(source) ??
-		copyWith(state, source, (fresh) => mergeInto(fresh, source, state, false));
+		copyWith(state, source, (fresh) => mergeInto(fresh, source, state, "copy"));
 	writeKey(t, key, copy);
 }
 
@@ -146,9 +140,9 @@ function mergeInto(
 	t: object,
 	s: object,
 	state: WalkState,
-	existing: boolean,
+	mode: WalkMode,
 ): void {
-	walkInto(t, s, state, existing, (key) => mergeKey(t, s, key, state));
+	walkInto(t, s, state, mode, (key) => mergeKey(t, s, key, state));
 }
 
 /**
@@ -183,7 +177,7 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 				target,
 				source,
 				{ copies: new WeakMap(), pairs: new WeakMap(), budget },
-				true,
+				"existing",
 			);
 		}
 		return target;
@@ -264,14 +258,8 @@ export function defaults<T extends object>(
 		if (source === null || typeof source !== "object") continue;
 		const record = source as Record<PropertyKey, unknown>;
 		for (const key of enumerableKeys(record)) {
-			if (
-				!needsDefault(
-					target,
-					key,
-					(target as Record<PropertyKey, unknown>)[key],
-				)
-			)
-				continue;
+			const current = (target as Record<PropertyKey, unknown>)[key];
+			if (!needsDefault(target, key, current)) continue;
 			const value = record[key];
 			assertInRange(target, key, value);
 			writeDefault(target, key, value);
@@ -285,7 +273,7 @@ function copyOf(value: unknown, state: WalkState): unknown {
 	if (!Array.isArray(value) && !isPlainObject(value)) return value;
 	return (
 		state.copies.get(value) ??
-		copyWith(state, value, (copy) => fillInto(copy, value, state, false))
+		copyWith(state, value, (copy) => fillInto(copy, value, state, "copy"))
 	);
 }
 
@@ -308,16 +296,16 @@ function fillKey(
 	if (!tvArray && !isPlainObject(tv)) return;
 	const sv = (s as Record<PropertyKey, unknown>)[key];
 	const sameKind = tvArray ? Array.isArray(sv) : isPlainObject(sv);
-	if (sameKind) fillInto(tv as object, sv as object, state, true);
+	if (sameKind) fillInto(tv as object, sv as object, state, "existing");
 }
 
 function fillInto(
 	t: object,
 	s: object,
 	state: WalkState,
-	existing: boolean,
+	mode: WalkMode,
 ): void {
-	walkInto(t, s, state, existing, (key) => fillKey(t, s, key, state));
+	walkInto(t, s, state, mode, (key) => fillKey(t, s, key, state));
 }
 
 /**
@@ -354,7 +342,7 @@ export function defaultsDeep<T extends object>(
 				pairs: new WeakMap(),
 				budget,
 			};
-			fillInto(target, source, state, true);
+			fillInto(target, source, state, "existing");
 		}
 		return target;
 	});

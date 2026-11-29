@@ -1,7 +1,3 @@
-/**
- * `cloneDeep`: a structural copy that keeps prototypes, symbol keys, sharing and cycles.
- */
-
 import { isEnumerable } from "../internal/keys.ts";
 import {
 	bytesOf,
@@ -62,10 +58,6 @@ function defineValue(out: object, key: PropertyKey, value: unknown): void {
 	});
 }
 
-/**
- * Copy the own enumerable symbol keys of `src` onto `out`, and the string keys `strings` names,
- * cloning each value.
- */
 function copyKeys(
 	src: object,
 	out: object,
@@ -91,7 +83,6 @@ function withPrototype<T extends object>(out: T, src: object): T {
 	return out;
 }
 
-/** Record `out` as the copy of `src`, then copy the keys of `src` onto it. */
 function finish<T extends object>(
 	src: object,
 	out: T,
@@ -207,7 +198,7 @@ function cloneObject(src: object, copies: Copies): unknown {
 		case "regexp": {
 			const re = src as RegExp;
 			const out = withPrototype(new RegExp(re.source, re.flags), src);
-			out.lastIndex = (src as RegExp).lastIndex;
+			out.lastIndex = re.lastIndex;
 			return finish(src, out, copies, "all");
 		}
 		case "buffer":

@@ -73,8 +73,11 @@ class EqualClasses implements Assumptions {
 	#root(id: number): number {
 		let root = id;
 		while (this.#parent[root] !== root) root = this.#parent[root];
-		while (this.#parent[id] !== root)
-			[this.#parent[id], id] = [root, this.#parent[id]];
+		while (this.#parent[id] !== root) {
+			const next = this.#parent[id];
+			this.#parent[id] = root;
+			id = next;
+		}
 		return root;
 	}
 }
@@ -100,7 +103,6 @@ class EqualPairs implements Assumptions {
 	}
 }
 
-/** One comparison: its customizer, if any, and the pairs it has taken to be equal. */
 class Session {
 	readonly customizer: EqualityCustomizer | undefined;
 	readonly #assumptions: Assumptions;
@@ -111,7 +113,6 @@ class Session {
 			customizer === undefined ? new EqualClasses() : new EqualPairs();
 	}
 
-	/** Whether `a` and `b` were already taken to be equal; if not, takes them to be from now on. */
 	assumed(a: object, b: object): boolean {
 		return this.#assumptions.assumed(a, b);
 	}
@@ -166,12 +167,10 @@ function sparseArraysEqual(
 	const ownEqual = (array: unknown[], skip?: unknown[]): boolean => {
 		let equal = true;
 		walkArrayIndices(array, (ev) => {
-			if (
-				ev.kind !== "index" ||
-				ev.index < from ||
-				(skip !== undefined && isEnumerable(skip, ev.index))
-			)
-				return;
+			if (ev.kind !== "index" || ev.index < from) return;
+			const comparedInFirstPass =
+				skip !== undefined && isEnumerable(skip, ev.index);
+			if (comparedInFirstPass) return;
 			equal = equalValues(
 				isEnumerable(a, ev.index) ? a[ev.index] : undefined,
 				isEnumerable(b, ev.index) ? b[ev.index] : undefined,

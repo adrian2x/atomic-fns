@@ -1,12 +1,9 @@
-/**
- * New objects from old ones: `flattenObject`, `invert`, `mapKeys`, `mapValues`.
- */
-
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { isCanonicalArrayIndex } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
 import { writeKey } from "./parsePath.ts";
+import { isObjectOrFunction } from "./path.ts";
 
 const FLATTEN_BUDGET = 250_000;
 const MAX_KEY_CHARS = 2 ** 27;
@@ -105,11 +102,10 @@ export function flattenObject(
 						`flattenObject cannot represent the key ${truncateForError(key)}`,
 					);
 				}
-				const path = isIndex
-					? `${frame.prefix}[${key}]`
-					: frame.prefix
-						? frame.prefix + delimiter + key
-						: key;
+				let path: string;
+				if (isIndex) path = `${frame.prefix}[${key}]`;
+				else if (frame.prefix) path = frame.prefix + delimiter + key;
+				else path = key;
 				const child = (frame.obj as Record<string, unknown>)[key];
 				if (Array.isArray(child) || isPlainObject(child)) open(child, path);
 				else emit(path, child);
@@ -141,10 +137,7 @@ export function invert(
 	const out: Record<PropertyKey, string> = {};
 	if (obj === null || obj === undefined) return out;
 	for (const [key, value] of Object.entries(obj)) {
-		if (
-			(typeof value === "object" && value !== null) ||
-			typeof value === "function"
-		) {
+		if (isObjectOrFunction(value)) {
 			throw new TypeError(
 				`invert cannot make a key of the value at ${truncateForError(key)}`,
 			);

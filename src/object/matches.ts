@@ -1,7 +1,3 @@
-/**
- * Partial deep matching: `isMatch`, `matches`.
- */
-
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
 import { walkArray } from "../internal/sparse.ts";
@@ -11,7 +7,6 @@ import { isEqual } from "./isEqual.ts";
 /** Steps one call may take before it throws, so no input can keep it running for long. */
 const MAX_MATCH_STEPS = 2 ** 25;
 
-/** Message of the `RangeError` a call throws past {@link MAX_MATCH_STEPS}. */
 const STEPS_ERROR = `matching took more than ${String(MAX_MATCH_STEPS)} steps`;
 
 /** Answers one call remembers; past this it stops remembering, so only time grows, not memory. */
@@ -32,7 +27,7 @@ interface Tentative {
  * until then it is {@link Tentative}, reused while the pairs it rests on stay open, and kept or
  * dropped with the shallowest of them. Every pair is thus answered once, however shared or cyclic.
  */
-interface Pending {
+interface MatchState {
 	/** Pairs on the current path, by source shape and then target, with the depth each opened at. */
 	readonly open: Map<object, Map<object, number>>;
 	/** Final answers, and tentative ones, by source shape and then target. */
@@ -48,9 +43,11 @@ interface Pending {
 	steps: number;
 }
 
-function step(pending: Pending, count = 1): void {
-	pending.steps += count;
-	if (pending.steps > MAX_MATCH_STEPS) throw new RangeError(STEPS_ERROR);
+type MatchLevel = "top" | "nested";
+
+function step(state: MatchState, count = 1): void {
+	state.steps += count;
+	if (state.steps > MAX_MATCH_STEPS) throw new RangeError(STEPS_ERROR);
 }
 
 function isObject(value: unknown): value is object {
@@ -58,23 +55,23 @@ function isObject(value: unknown): value is object {
 }
 
 function remember(
-	pending: Pending,
+	state: MatchState,
 	shape: object,
 	target: object,
 	answer: boolean | Tentative,
 ): boolean {
-	if (pending.remembered >= MAX_REMEMBERED_PAIRS) return false;
-	let answers = pending.answers.get(shape);
+	if (state.remembered >= MAX_REMEMBERED_PAIRS) return false;
+	let answers = state.answers.get(shape);
 	if (answers === undefined)
-		pending.answers.set(shape, (answers = new WeakMap()));
+		state.answers.set(shape, (answers = new WeakMap()));
 	answers.set(target, answer);
-	pending.remembered++;
+	state.remembered++;
 	return true;
 }
 
 /** Settle the answer of a pair that opened at `depth` when the tentative list was `mark` long. */
 function settle(
-	pending: Pending,
+	state: MatchState,
 	shape: object,
 	target: object,
 	ok: boolean,
@@ -82,68 +79,68 @@ function settle(
 	mark: number,
 	low: number,
 ): void {
-	const { tentative } = pending;
+	const { tentative } = state;
 	if (!ok || low >= depth) {
 		for (let i = mark; i < tentative.length; i++) {
 			const entry = tentative[i];
-			const answers = pending.answers.get(entry.shape);
+			const answers = state.answers.get(entry.shape);
 			if (ok) {
 				answers?.set(entry.target, true);
 			} else {
 				answers?.delete(entry.target);
-				pending.remembered--;
+				state.remembered--;
 			}
 		}
 		tentative.length = mark;
-		remember(pending, shape, target, ok);
+		remember(state, shape, target, ok);
 		return;
 	}
-	step(pending, tentative.length - mark);
+	step(state, tentative.length - mark);
 	for (let i = mark; i < tentative.length; i++) tentative[i].low = low;
-	pending.low = Math.min(pending.low, low);
+	state.low = Math.min(state.low, low);
 	const entry: Tentative = { shape, target, low };
-	if (remember(pending, shape, target, entry)) pending.tentative.push(entry);
+	if (remember(state, shape, target, entry)) tentative.push(entry);
 }
 
 /** Match a plain-object or array `shape` against an object `target` below the top. */
-function matchPair(target: object, shape: object, pending: Pending): boolean {
-	const known = pending.answers.get(shape)?.get(target);
+function matchPair(target: object, shape: object, state: MatchState): boolean {
+	const known = state.answers.get(shape)?.get(target);
 	if (known !== undefined) {
 		if (typeof known === "boolean") return known;
-		pending.low = Math.min(pending.low, known.low);
+		state.low = Math.min(state.low, known.low);
 		return true;
 	}
-	let partners = pending.open.get(shape);
+	let partners = state.open.get(shape);
 	const openAt = partners?.get(target);
 	if (openAt !== undefined) {
-		pending.low = Math.min(pending.low, openAt);
+		state.low = Math.min(state.low, openAt);
 		return true;
 	}
-	if (partners === undefined) pending.open.set(shape, (partners = new Map()));
-	const depth = ++pending.depth;
-	const outerLow = pending.low;
-	const mark = pending.tentative.length;
+	if (partners === undefined) state.open.set(shape, (partners = new Map()));
+	const depth = ++state.depth;
+	const outerLow = state.low;
+	const mark = state.tentative.length;
 	partners.set(target, depth);
-	pending.low = Number.POSITIVE_INFINITY;
+	state.low = Number.POSITIVE_INFINITY;
 	enterDepth();
 	let ok: boolean;
 	try {
 		ok = Array.isArray(shape)
-			? matchArray(target as unknown[], shape, pending)
+			? matchArray(target as unknown[], shape, state)
 			: matchObject(
 					target,
 					shape as Record<PropertyKey, unknown>,
-					pending,
-					false,
+					state,
+					"nested",
 				);
 	} finally {
 		exitDepth();
 		partners.delete(target);
-		pending.depth--;
+		state.depth--;
 	}
-	const low = pending.low;
-	pending.low = outerLow;
-	settle(pending, shape, target, ok, depth, mark, low);
+	const low = state.low;
+	state.low = outerLow;
+	settle(state, shape, target, ok, depth, mark, low);
 	return ok;
 }
 
@@ -151,36 +148,38 @@ function matchPair(target: object, shape: object, pending: Pending): boolean {
  * Whether each shape in `wanted` can have a candidate of its own, by augmenting paths (Kuhn's
  * algorithm), so the answer does not depend on the order of either array.
  */
-function assign(
+function canPlaceAll(
 	candidates: object[],
 	wanted: object[],
-	pending: Pending,
+	state: MatchState,
 ): boolean {
 	const owner: number[] = new Array<number>(candidates.length).fill(-1);
 	const seenBy: number[] = new Array<number>(candidates.length).fill(-1);
-	const fits = (shape: number, candidate: number): boolean =>
-		matchValue(candidates[candidate], wanted[shape], pending, false);
+	const fits = (shapeIndex: number, candidateIndex: number): boolean =>
+		matchValue(candidates[candidateIndex], wanted[shapeIndex], state, "nested");
 	const unplaced: number[] = [];
 	// First fit, where every candidate before `firstFree` is taken; augmenting paths repair the rest.
 	let firstFree = 0;
-	for (let shape = 0; shape < wanted.length; shape++) {
+	for (let shapeIndex = 0; shapeIndex < wanted.length; shapeIndex++) {
 		let placed = false;
 		for (
-			let candidate = firstFree;
-			candidate < candidates.length && !placed;
-			candidate++
+			let candidateIndex = firstFree;
+			candidateIndex < candidates.length && !placed;
+			candidateIndex++
 		) {
-			if (owner[candidate] >= 0) step(pending);
-			else if (fits(shape, candidate)) {
-				owner[candidate] = shape;
+			if (owner[candidateIndex] >= 0) step(state);
+			else if (fits(shapeIndex, candidateIndex)) {
+				owner[candidateIndex] = shapeIndex;
 				placed = true;
 			}
 		}
 		while (firstFree < candidates.length && owner[firstFree] >= 0) firstFree++;
-		if (!placed) unplaced.push(shape);
+		if (!placed) unplaced.push(shapeIndex);
 	}
 	for (const root of unplaced) {
-		const path: { shape: number; next: number }[] = [{ shape: root, next: 0 }];
+		const path: { shapeIndex: number; next: number }[] = [
+			{ shapeIndex: root, next: 0 },
+		];
 		const taken: number[] = [];
 		let placed = false;
 		while (path.length > 0 && !placed) {
@@ -190,19 +189,20 @@ function assign(
 				taken.pop();
 				continue;
 			}
-			const candidate = frame.next++;
-			if (seenBy[candidate] === root) {
-				step(pending);
+			const candidateIndex = frame.next++;
+			if (seenBy[candidateIndex] === root) {
+				step(state);
 				continue;
 			}
-			if (!fits(frame.shape, candidate)) continue;
-			seenBy[candidate] = root;
-			taken.push(candidate);
-			if (owner[candidate] < 0) {
-				for (let i = 0; i < path.length; i++) owner[taken[i]] = path[i].shape;
+			if (!fits(frame.shapeIndex, candidateIndex)) continue;
+			seenBy[candidateIndex] = root;
+			taken.push(candidateIndex);
+			if (owner[candidateIndex] < 0) {
+				for (let i = 0; i < path.length; i++)
+					owner[taken[i]] = path[i].shapeIndex;
 				placed = true;
 			} else {
-				path.push({ shape: owner[candidate], next: 0 });
+				path.push({ shapeIndex: owner[candidateIndex], next: 0 });
 			}
 		}
 		if (!placed) return false;
@@ -213,14 +213,14 @@ function assign(
 function matchArray(
 	target: unknown[],
 	source: unknown[],
-	pending: Pending,
+	state: MatchState,
 ): boolean {
 	const wantedValues = new Map<unknown, number>();
 	const wantedShapes: object[] = [];
 	let unmet = 0;
 	walkArray(source, (event) => {
 		if (event.kind !== "value") return;
-		step(pending);
+		step(state);
 		if (isObject(event.value)) {
 			wantedShapes.push(event.value);
 		} else {
@@ -231,7 +231,7 @@ function matchArray(
 	const candidates: object[] = [];
 	walkArray(target, (event) => {
 		if (event.kind !== "value") return;
-		step(pending);
+		step(state);
 		if (isObject(event.value)) {
 			if (wantedShapes.length > 0) candidates.push(event.value);
 			return;
@@ -243,24 +243,24 @@ function matchArray(
 		}
 	});
 	if (unmet > 0 || wantedShapes.length > candidates.length) return false;
-	return assign(candidates, wantedShapes, pending);
+	return canPlaceAll(candidates, wantedShapes, state);
 }
 
 function matchObject(
 	target: unknown,
 	source: Record<PropertyKey, unknown>,
-	pending: Pending,
-	top: boolean,
+	state: MatchState,
+	level: MatchLevel,
 ): boolean {
 	const keys = enumerableKeys(source);
 	if (target === null || target === undefined) return keys.length === 0;
-	if (!top && Array.isArray(target)) return false;
+	if (level === "nested" && Array.isArray(target)) return false;
 	const base = Object(target) as Record<PropertyKey, unknown>;
 	for (const key of keys) {
 		const wanted = source[key];
 		if (wanted === undefined) {
 			if (!(key in base) || base[key] !== undefined) return false;
-		} else if (!matchValue(base[key], wanted, pending, false)) {
+		} else if (!matchValue(base[key], wanted, state, "nested")) {
 			return false;
 		}
 	}
@@ -270,30 +270,30 @@ function matchObject(
 function matchValue(
 	target: unknown,
 	source: unknown,
-	pending: Pending,
-	top: boolean,
+	state: MatchState,
+	level: MatchLevel,
 ): boolean {
-	step(pending);
+	step(state);
 	const isArray = Array.isArray(source);
 	if (!isArray && !isPlainObject(source)) return isEqual(target, source);
 	if (isArray && !Array.isArray(target)) return false;
-	if (top) {
+	if (level === "top") {
 		enterDepth();
 		try {
 			return isArray
-				? matchArray(target as unknown[], source, pending)
+				? matchArray(target as unknown[], source, state)
 				: matchObject(
 						target,
 						source as Record<PropertyKey, unknown>,
-						pending,
-						true,
+						state,
+						"top",
 					);
 		} finally {
 			exitDepth();
 		}
 	}
 	if (!isObject(target)) return false;
-	return matchPair(target, source as object, pending);
+	return matchPair(target, source as object, state);
 }
 
 /**
@@ -321,22 +321,18 @@ function matchValue(
  * ```
  */
 export function isMatch(obj: unknown, source: unknown): boolean {
-	return guardDepth(() =>
-		matchValue(
-			obj,
-			source,
-			{
-				open: new Map(),
-				answers: new WeakMap(),
-				tentative: [],
-				remembered: 0,
-				depth: 0,
-				low: Number.POSITIVE_INFINITY,
-				steps: 0,
-			},
-			true,
-		),
-	);
+	return guardDepth(() => {
+		const state: MatchState = {
+			open: new Map(),
+			answers: new WeakMap(),
+			tentative: [],
+			remembered: 0,
+			depth: 0,
+			low: Number.POSITIVE_INFINITY,
+			steps: 0,
+		};
+		return matchValue(obj, source, state, "top");
+	});
 }
 
 /**

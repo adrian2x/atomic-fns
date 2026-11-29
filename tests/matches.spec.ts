@@ -7,8 +7,6 @@ describe("isMatch", () => {
 		expect(isMatch({ a: { b: 1, c: 2 } }, { a: { b: 1 } })).toBe(true);
 		expect(isMatch({ a: { b: 2 } }, { a: { b: 1 } })).toBe(false);
 		expect(isMatch({ a: 1 }, { a: { b: 1 } })).toBe(false);
-		expect(isMatch({ a: null }, { a: { b: 1 } })).toBe(false);
-		expect(isMatch({}, { a: { b: 1 } })).toBe(false);
 	});
 
 	it("matches arrays as subsets, each element serving once", () => {

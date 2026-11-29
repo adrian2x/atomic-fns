@@ -1,7 +1,3 @@
-/**
- * Copies with some keys: `pick`, `omit`, `pickBy`, `omitBy`.
- */
-
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
 import {
@@ -11,7 +7,7 @@ import {
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { type Path, parsePath, writeKey } from "./parsePath.ts";
-import { reachesPrototype } from "./path.ts";
+import { isObjectOrFunction, reachesPrototype } from "./path.ts";
 
 /** One path or a list of them; in a list, each entry is a path or a single key. */
 export type Paths = string | readonly (Path | PropertyKey)[];
@@ -129,7 +125,9 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 			sources.push(src);
 			node = nodeAt(node, [key]);
 			nodes.push(node);
-			if (node.leaf || src === null || src === undefined) continue pathLoop;
+			const pickedByShorterPath = node.leaf;
+			if (pickedByShorterPath) continue pathLoop;
+			if (src === null || src === undefined) continue pathLoop;
 			const base = Object(src) as object;
 			if (reachesPrototype(base, key) || !Object.hasOwn(base, key))
 				continue pathLoop;
@@ -141,8 +139,9 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 			const child = nodes[i];
 			if (child.out === undefined) {
 				const next = parts[i + 1];
-				const index = typeof next === "string" && isCanonicalArrayIndex(next);
-				child.out = Array.isArray(sources[i + 1]) && index ? [] : {};
+				const nextIsIndex =
+					typeof next === "string" && isCanonicalArrayIndex(next);
+				child.out = Array.isArray(sources[i + 1]) && nextIsIndex ? [] : {};
 				writeKey(parent.out as object, parts[i], child.out);
 			}
 			parent = child;
@@ -217,11 +216,7 @@ function omitIn(value: object, trie: Trie): object {
 }
 
 function omitStep(value: unknown, trie: Trie): unknown {
-	if (
-		value === null ||
-		(typeof value !== "object" && typeof value !== "function")
-	)
-		return value;
+	if (!isObjectOrFunction(value)) return value;
 	if (!isOmitContainer(value))
 		throw new TypeError("omit cannot copy a non-plain object");
 	return omitIn(value, trie);
