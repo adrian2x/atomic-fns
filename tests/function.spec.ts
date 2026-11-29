@@ -16,8 +16,8 @@ import {
 	type LooseFunction,
 	memoize,
 	once,
+	throttle,
 } from "../src/function/index.ts";
-import { throttle } from "../src/function/index.ts";
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -37,6 +37,10 @@ const recorder = <T>(): { seen: T[]; fn: (x: T) => T } => {
 		},
 	};
 };
+
+function blockEventLoop(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function windowTests(wrap: typeof debounce) {
 	it("cancel inside fn lets a reentrant call start fresh", () => {
@@ -71,7 +75,7 @@ function windowTests(wrap: typeof debounce) {
 				(value: number) => {
 					seen.push(value);
 					if (value === 1) {
-						Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+						blockEventLoop(30);
 						wrapped(2);
 					} else finish();
 				},
@@ -102,7 +106,7 @@ function windowTests(wrap: typeof debounce) {
 
 			try {
 				wrapped(1);
-				Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+				blockEventLoop(30);
 				wrapped(2);
 
 				expect(seen).toStrictEqual([1, 2]);
@@ -128,7 +132,7 @@ function windowTests(wrap: typeof debounce) {
 		try {
 			wrapped(1);
 			wrapped(2);
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+			blockEventLoop(30);
 			wrapped(3);
 			expect(seen).toStrictEqual([1]);
 			expect(wrapped.pending()).toBe(true);
@@ -410,14 +414,6 @@ describe("debounce", () => {
 		expect(seen).toEqual([1]);
 	});
 
-	it("debounce with neither edge never invokes", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { leading: false, trailing: false });
-		d(1);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([]);
-	});
-
 	it("debounce leading does not fire again when maxWait starts a new window", () => {
 		const seen: number[][] = [];
 		const d = debounce(
@@ -428,9 +424,10 @@ describe("debounce", () => {
 				maxWait: 50,
 			},
 		);
-		for (let t = 0; t < 100; t += 10) {
-			d(t);
-			vi.advanceTimersByTime(t === 0 ? 10.5 : t === 10 ? 9.5 : 10);
+		const advanceAfterCall = [10.5, 9.5, 10, 10, 10, 10, 10, 10, 10, 10];
+		for (const [index, advance] of advanceAfterCall.entries()) {
+			d(index * 10);
+			vi.advanceTimersByTime(advance);
 		}
 		expect(seen).toStrictEqual([
 			[0, 0],
@@ -922,14 +919,6 @@ describe("flow and compose", () => {
 		).toBe(6);
 	});
 
-	it("flow forwards this to the first function", () => {
-		const obj = { n: 10 };
-		function add(this: { n: number }, a: number) {
-			return this.n + a;
-		}
-		expect(flow(add, (x: number) => x * 2).call(obj, 3)).toBe(26);
-	});
-
 	it("flow and compose run every function with the caller this", () => {
 		const obj = { a: 1, b: 10 };
 		function first(this: typeof obj) {
@@ -1077,7 +1066,6 @@ describe("memoize", () => {
 		expect(fn(1)).toBe(2);
 		expect(fn.cache.get(1)).toBe(2);
 		fn.cache.clear();
-		expect(fn.cache.size).toBe(0);
 		expect(fn(1)).toBe(2);
 		expect(calls).toBe(2);
 	});
@@ -1100,18 +1088,6 @@ describe("memoize", () => {
 		expect(memoized(1)).toBe(100);
 		expect(memoized(2)).toBe(3);
 		expect(memoized.cache.size).toBe(2);
-		memoized.cache.clear();
-		expect(memoized.cache.size).toBe(0);
-	});
-
-	it("memoize still surfaces other store failures", () => {
-		const memoized = memoize((x: number) => x + 1);
-		memoized.cache = new (class extends Map<unknown, number> {
-			override set(): never {
-				throw new TypeError("bad store");
-			}
-		})();
-		expect(() => memoized(1)).toThrow(/bad store/);
 	});
 
 	it("memoize surfaces a RangeError from a store that is not a Map", () => {

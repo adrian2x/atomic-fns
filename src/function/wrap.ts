@@ -62,15 +62,14 @@ export function curry(fn: AnyFunction, arity?: number): unknown {
 }
 
 /**
- * Flattens one level, as lodash `flow` does, and refuses anything but functions. Holes in a nested
- * array count as `undefined`, so they are refused too.
+ * Holes in a nested array count as `undefined`, so they are refused too.
  */
 function pipelineOf(
 	fns: readonly (AnyFunction | readonly AnyFunction[])[],
 ): AnyFunction[] {
 	const pipeline: AnyFunction[] = [];
 	for (const entry of fns) {
-		if (Array.isArray(entry)) pipeline.push(...Array.from(entry));
+		if (Array.isArray(entry)) pipeline.push(...entry);
 		// `Array.isArray` does not narrow a readonly array out of the union
 		else pipeline.push(entry as AnyFunction);
 	}
@@ -148,7 +147,6 @@ export function flow<A extends unknown[], B, C, D, E, F, G>(
 export function flow<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
 ): (value: T) => T;
-/** @param fns The functions to apply, left to right. */
 export function flow(
 	...fns: (AnyFunction | readonly AnyFunction[])[]
 ): (...a: never[]) => unknown {
@@ -215,7 +213,6 @@ export function compose<A extends unknown[], B, C, D, E, F, G>(
 export function compose<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
 ): (value: T) => T;
-/** @param fns The functions to apply, right to left. */
 export function compose(
 	...fns: (AnyFunction | readonly AnyFunction[])[]
 ): (...a: never[]) => unknown {

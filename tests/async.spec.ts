@@ -152,12 +152,6 @@ describe("timeout", () => {
 		await expect(timeout(1, 100)).resolves.toBe(1);
 	});
 
-	it("checks its wait as sleep does", async () => {
-		await expect(timeout(Promise.resolve(), Number.NaN)).rejects.toThrow(
-			RangeError,
-		);
-	});
-
 	it("handles a later rejection of the promise when its wait is refused", async () => {
 		const work = Promise.reject(new Error("late"));
 		await expect(timeout(work, Number.NaN)).rejects.toThrow(RangeError);

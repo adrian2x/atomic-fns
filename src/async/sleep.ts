@@ -70,16 +70,16 @@ export function timeout<T>(
 	return new Promise<T>((resolve, reject) => {
 		const signal = options?.signal;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const settle = (): void => {
+		const stopWatching = (): void => {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
 		};
 		const onAbort = (): void => {
-			settle();
+			stopWatching();
 			reject(signal?.reason);
 		};
 		// Subscribe before any early exit so a later rejection of `promise` is always handled.
-		Promise.resolve(promise).finally(settle).then(resolve, reject);
+		Promise.resolve(promise).finally(stopWatching).then(resolve, reject);
 		const delay = timerWait(ms, "ms");
 		if (signal?.aborted) {
 			reject(signal.reason);
@@ -87,7 +87,7 @@ export function timeout<T>(
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });
 		timer = setTimeout(() => {
-			settle();
+			stopWatching();
 			reject(new DOMException("The operation timed out.", "TimeoutError"));
 		}, delay);
 	});

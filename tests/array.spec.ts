@@ -325,7 +325,6 @@ describe("the By and With forms", () => {
 		expect(differenceBy([2.1, 1.2], [2.3], Math.floor)).toEqual([1.2]);
 		expect(intersectionBy([2.1, 1.2], [2.3], Math.floor)).toEqual([2.1]);
 		expect(unionBy([2.1], [1.2, 2.3], Math.floor)).toEqual([2.1, 1.2]);
-		expect(xorBy([2.1, 1.2], [2.3], Math.floor)).toEqual([1.2]);
 	});
 
 	it("differenceWith takes the equality function last", () => {

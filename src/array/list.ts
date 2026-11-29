@@ -1,11 +1,6 @@
-/**
- * Array building blocks: `chunk`, `zip`, `range`, `remove`, `dropWhile`, `takeWhile`.
- */
-
 import { assertNotHugeSparse, walkArray } from "../internal/sparse.ts";
 
-/** The longest array the platform can build. */
-const MAX_LENGTH = 2 ** 32 - 1;
+const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
 /**
  * `array` split into consecutive pieces of `size` elements; the last piece holds the rest.
@@ -24,7 +19,7 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
 			`chunk size must be a positive integer, got ${String(size)}`,
 		);
 	}
-	assertNotHugeSparse(array as unknown[]);
+	assertNotHugeSparse(array);
 	const out: T[][] = [];
 	for (let i = 0; i < array.length; i += size)
 		out.push(array.slice(i, i + size));
@@ -54,7 +49,7 @@ export function zip<A extends readonly (readonly unknown[])[]>(
 ): { [K in keyof A]: A[K][number] | undefined }[] {
 	let length = 0;
 	for (const arr of arrays) {
-		assertNotHugeSparse(arr as unknown[]);
+		assertNotHugeSparse(arr);
 		length = Math.max(length, arr.length);
 	}
 	return Array.from({ length }, (_, i) => arrays.map((arr) => arr[i])) as {
@@ -91,18 +86,21 @@ export function range(first: number, last?: number, by?: number): number[] {
 		last === undefined ? [0, first, 1] : [first, last, by ?? 1];
 	for (const n of [start, stop, step]) {
 		if (typeof n !== "number")
-			throw new TypeError(`range bounds must be numbers, got ${typeof n}`);
+			throw new TypeError(
+				`range bounds and step must be numbers, got ${typeof n}`,
+			);
 		if (!Number.isFinite(n))
 			throw new RangeError("range bounds and step must be finite");
 	}
 	if (step === 0) throw new RangeError("range step must not be zero");
 	const count = Math.max(0, Math.ceil((stop - start) / step));
-	if (count > MAX_LENGTH)
+	if (count > MAX_ARRAY_LENGTH)
 		throw new RangeError(`range of ${String(count)} numbers is too long`);
 	const out: number[] = [];
 	for (let i = 0; i < count; i++) {
 		const value = start + i * step;
-		if (step > 0 ? !(value < stop) : !(value > stop)) break;
+		const reachedStop = step > 0 ? value >= stop : value <= stop;
+		if (reachedStop) break;
 		out.push(value);
 	}
 	return out;
@@ -152,10 +150,10 @@ export function remove<T>(
 	return removed;
 }
 
-function splitWhile<T>(
+function sliceWhile<T>(
 	array: readonly T[],
 	predicate: (value: T, index: number, array: readonly T[]) => unknown,
-	take: boolean,
+	part: "taken" | "dropped",
 ): T[] {
 	const out: T[] = [];
 	const length = array.length;
@@ -166,16 +164,16 @@ function splitWhile<T>(
 		const value = event.value as T;
 		if (matching) {
 			if (predicate(value, event.index, array)) {
-				if (take) out[event.index] = value;
+				if (part === "taken") out[event.index] = value;
 				return;
 			}
 			matching = false;
 			boundary = event.index;
 		}
-		if (take) return false;
+		if (part === "taken") return false;
 		out[event.index - boundary] = value;
 	});
-	out.length = take ? boundary : length - boundary;
+	out.length = part === "taken" ? boundary : length - boundary;
 	return out;
 }
 
@@ -194,7 +192,7 @@ export function dropWhile<T>(
 	array: readonly T[],
 	predicate: (value: T, index: number, array: readonly T[]) => unknown,
 ): T[] {
-	return splitWhile(array, predicate, false);
+	return sliceWhile(array, predicate, "dropped");
 }
 
 /**
@@ -221,5 +219,5 @@ export function takeWhile<T>(
 	array: readonly T[],
 	predicate: (value: T, index: number, array: readonly T[]) => unknown,
 ): T[] {
-	return splitWhile(array, predicate, true);
+	return sliceWhile(array, predicate, "taken");
 }

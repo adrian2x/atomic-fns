@@ -37,7 +37,6 @@ export interface ThrottleOptions {
 	trailing?: boolean;
 }
 
-/** A call held back for later: its `this` and arguments. */
 interface HeldCall<F extends (...args: never[]) => unknown> {
 	thisArg: unknown;
 	args: Parameters<F>;
@@ -105,6 +104,12 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		timer = maxTimer = undefined;
 	}
 
+	function endBurst(): void {
+		clearTimers();
+		deadline = -Infinity;
+		maxDeadline = undefined;
+	}
+
 	/** Whether the held call will run: both timers that run it need `trailing`. */
 	function willRun(): boolean {
 		return trailing && lastCall !== undefined;
@@ -121,16 +126,15 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		const invokeLeading = leading && startsBurst;
 		if (startsBurst) maxDeadline = undefined;
 		deadline = now + delay;
-		lastCall = trailing || invokeLeading ? { thisArg: this, args } : undefined;
+		const holdsCall = trailing || invokeLeading;
+		lastCall = holdsCall ? { thisArg: this, args } : undefined;
 
 		clearTimeout(timer);
 		timer = undefined;
 		const needsTimer = delay === 0 || (trailing && !invokeLeading);
 		if (needsTimer) {
 			timer = setTimeout(() => {
-				clearTimers();
-				deadline = -Infinity;
-				maxDeadline = undefined;
+				endBurst();
 				if (trailing) invokeLastCall();
 				else lastCall = undefined;
 			}, delay);
@@ -139,15 +143,16 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		if (maxDelay !== undefined) {
 			maxDeadline ??= now + maxDelay;
 			if (needsTimer && maxTimer === undefined) {
-				maxTimer = setTimeout(
-					() => {
-						maxTimer = undefined;
-						maxDeadline = undefined;
-						if (delay > 0) clearTimers();
-						invokeLastCall();
-					},
-					Math.max(0, Math.min(maxDelay, Math.ceil(maxDeadline - now))),
+				const untilMaxDeadline = Math.max(
+					0,
+					Math.min(maxDelay, Math.ceil(maxDeadline - now)),
 				);
+				maxTimer = setTimeout(() => {
+					maxTimer = undefined;
+					maxDeadline = undefined;
+					if (delay > 0) clearTimers();
+					invokeLastCall();
+				}, untilMaxDeadline);
 			}
 		}
 
@@ -155,17 +160,13 @@ export function debounce<F extends (...args: never[]) => unknown>(
 	}
 
 	debounced.cancel = (): void => {
-		clearTimers();
-		deadline = -Infinity;
-		maxDeadline = undefined;
+		endBurst();
 		lastCall = undefined;
 	};
 
 	debounced.flush = (): ReturnType<F> | undefined => {
 		if (!willRun()) return lastResult;
-		clearTimers();
-		deadline = -Infinity;
-		maxDeadline = undefined;
+		endBurst();
 		return invokeLastCall();
 	};
 
@@ -234,10 +235,8 @@ export function throttle<F extends (...args: never[]) => unknown>(
 
 	function clearWindow(): void {
 		deadline = -Infinity;
-		if (timer !== undefined) {
-			clearTimeout(timer);
-			timer = undefined;
-		}
+		clearTimeout(timer);
+		timer = undefined;
 	}
 
 	function throttled(
@@ -245,20 +244,22 @@ export function throttle<F extends (...args: never[]) => unknown>(
 		...args: Parameters<F>
 	): ReturnType<F> | undefined {
 		const call = { thisArg: this, args };
-		if (
+		const opensWindow =
 			timer === undefined &&
 			(deadline === -Infinity ||
-				(activeCalls === 0 && performance.now() >= deadline))
-		) {
+				(activeCalls === 0 && performance.now() >= deadline));
+		if (opensWindow) {
 			if (leading) return invoke(call);
 			startWindow();
 		}
 		if (trailing) {
 			trailingCall = call;
 			if (timer === undefined) {
-				scheduleWindowEnd(
-					Math.max(0, Math.min(delay, Math.ceil(deadline - performance.now()))),
+				const untilWindowEnd = Math.max(
+					0,
+					Math.min(delay, Math.ceil(deadline - performance.now())),
 				);
+				scheduleWindowEnd(untilWindowEnd);
 			}
 		}
 		return lastResult;

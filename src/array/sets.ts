@@ -1,12 +1,7 @@
-/**
- * Set operations on arrays: values in order of first appearance, duplicates removed, compared
- * with SameValueZero (as `Set` and `includes` do) unless a key or equality function is given.
- */
-
 type KeyOf<T> = (value: T) => unknown;
 type Equals<T> = (a: T, b: T) => unknown;
 
-const same = <T>(value: T): T => value;
+const identity = <T>(value: T): T => value;
 
 function splitLast<T, F>(
 	rest: readonly unknown[],
@@ -20,7 +15,7 @@ function splitLast<T, F>(
 	return [rest.slice(0, -1) as Iterable<T>[], fn as F];
 }
 
-function uniqueBy<T>(
+function keepFirstByKey<T>(
 	lists: Iterable<Iterable<T>>,
 	keyOf: (value: T) => unknown,
 	keep: (key: unknown) => boolean,
@@ -47,7 +42,7 @@ function keySet<T>(
 	return keys;
 }
 
-function uniqueWith<T>(
+function keepFirstByEquals<T>(
 	lists: Iterable<Iterable<T>>,
 	equals: (a: T, b: T) => unknown,
 	keep: (value: T) => boolean,
@@ -77,12 +72,12 @@ export function uniqBy<T>(
 	array: Iterable<T>,
 	keyOf: (value: T) => unknown,
 ): T[] {
-	return uniqueBy([array], keyOf, () => true);
+	return keepFirstByKey([array], keyOf, () => true);
 }
 
 /**
- * `array` with the later elements that `equals` matches to an earlier one removed. It costs one
- * comparison per pair of kept elements.
+ * `array` with the later elements that `equals` matches to an earlier one removed. It costs at most
+ * input length times kept count comparisons, quadratic in the input size.
  * @param array The array to read.
  * @param equals Returns truthy when two elements count as the same; it gets the element under test
  *   first and the kept element second.
@@ -96,7 +91,7 @@ export function uniqWith<T>(
 	array: Iterable<T>,
 	equals: (a: T, b: T) => unknown,
 ): T[] {
-	return uniqueWith([array], equals, () => true);
+	return keepFirstByEquals([array], equals, () => true);
 }
 
 /**
@@ -113,7 +108,7 @@ export function difference<T>(
 	array: Iterable<T>,
 	...others: Iterable<T>[]
 ): T[] {
-	return differenceBy(array, ...others, same);
+	return differenceBy(array, ...others, identity);
 }
 
 /**
@@ -135,7 +130,7 @@ export function differenceBy<T>(
 	const excluded = new Set<unknown>();
 	for (const other of others)
 		for (const value of other) excluded.add(keyOf(value));
-	return uniqueBy([array], keyOf, (key) => !excluded.has(key));
+	return keepFirstByKey([array], keyOf, (key) => !excluded.has(key));
 }
 
 /**
@@ -159,7 +154,7 @@ export function differenceWith<T>(
 		"an equality function",
 	);
 	const excluded = others.flatMap((other) => [...other]);
-	return uniqueWith(
+	return keepFirstByEquals(
 		[array],
 		equals,
 		(value) => !excluded.some((other) => equals(value, other)),
@@ -176,7 +171,7 @@ export function differenceWith<T>(
  * ```
  */
 export function intersection<T>(...arrays: Iterable<T>[]): T[] {
-	return intersectionBy(...arrays, same);
+	return intersectionBy(...arrays, identity);
 }
 
 /**
@@ -195,7 +190,7 @@ export function intersectionBy<T>(
 	const [arrays, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
 	if (arrays.length === 0) return [];
 	const others = arrays.slice(1).map((other) => keySet(other, keyOf));
-	return uniqueBy([arrays[0]], keyOf, (key) =>
+	return keepFirstByKey([arrays[0]], keyOf, (key) =>
 		others.every((keys) => keys.has(key)),
 	);
 }
@@ -210,7 +205,7 @@ export function intersectionBy<T>(
  * ```
  */
 export function union<T>(...arrays: Iterable<T>[]): T[] {
-	return uniqueBy(arrays, same, () => true);
+	return keepFirstByKey(arrays, identity, () => true);
 }
 
 /**
@@ -227,7 +222,7 @@ export function unionBy<T>(
 	...rest: [...arrays: Iterable<T>[], keyOf: (value: T) => unknown]
 ): T[] {
 	const [arrays, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
-	return uniqueBy(arrays, keyOf, () => true);
+	return keepFirstByKey(arrays, keyOf, () => true);
 }
 
 /**
@@ -242,7 +237,7 @@ export function unionBy<T>(
  * ```
  */
 export function xor<T>(...arrays: Iterable<T>[]): T[] {
-	return xorBy(...arrays, same);
+	return xorBy(...arrays, identity);
 }
 
 /**
@@ -263,12 +258,14 @@ export function xorBy<T>(
 		Array.from(array, (value) => [value, keyOf(value)] as const),
 	);
 	const keyOfPair = ([, key]: readonly [T, unknown]) => key;
-	const holders = new Map<unknown, number>();
+	const holderCount = new Map<unknown, number>();
 	for (const list of lists) {
 		for (const key of keySet(list, keyOfPair))
-			holders.set(key, (holders.get(key) ?? 0) + 1);
+			holderCount.set(key, (holderCount.get(key) ?? 0) + 1);
 	}
-	return uniqueBy(lists, keyOfPair, (key) => holders.get(key) === 1).map(
-		([value]) => value,
-	);
+	return keepFirstByKey(
+		lists,
+		keyOfPair,
+		(key) => holderCount.get(key) === 1,
+	).map(([value]) => value);
 }

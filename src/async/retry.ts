@@ -51,10 +51,10 @@ export function retry<T>(
 ): Promise<T> {
 	assertFunction(fn, "fn");
 	const retries = options.retries ?? 3;
-	if (
-		!(Number.isInteger(retries) || retries === Number.POSITIVE_INFINITY) ||
-		retries < 0
-	) {
+	const retriesValid =
+		(Number.isInteger(retries) || retries === Number.POSITIVE_INFINITY) &&
+		retries >= 0;
+	if (!retriesValid) {
 		throw new RangeError("retries must be a non-negative integer or Infinity");
 	}
 	const minDelay = timerWait(options.minDelay ?? 100, "minDelay");
@@ -64,7 +64,8 @@ export function retry<T>(
 			: timerWait(options.maxDelay, "maxDelay");
 	if (maxDelay < minDelay) throw new RangeError("maxDelay must be >= minDelay");
 	const factor = options.factor ?? 2;
-	if (typeof factor !== "number" || !(factor >= 1 && Number.isFinite(factor))) {
+	const factorValid = Number.isFinite(factor) && factor >= 1;
+	if (!factorValid) {
 		throw new RangeError("factor must be a finite number >= 1");
 	}
 	const jitter = options.jitter ?? true;
@@ -80,9 +81,8 @@ export function retry<T>(
 				signal?.throwIfAborted();
 				if (attempt > retries) throw error;
 				if (shouldRetry && !(await shouldRetry(error, attempt))) throw error;
-				await sleep(jitter ? backoff * (0.5 + Math.random() / 2) : backoff, {
-					signal,
-				});
+				const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
+				await sleep(delay, { signal });
 				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
 				backoff = Math.min(maxDelay, backoff * factor);
 			}
