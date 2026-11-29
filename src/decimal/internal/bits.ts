@@ -1,4 +1,4 @@
-/** Bit length of a non-negative bigint (0 for 0n), read from its hex form, not its binary one. */
+/** Bit length of a non-negative bigint (0 for 0n). */
 export function bitLength(n: bigint): number {
 	if (n === 0n) return 0;
 	const hex = n.toString(16);

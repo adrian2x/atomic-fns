@@ -62,12 +62,21 @@ export interface DivideOptions {
  */
 export type DecimalInput = Decimal | string | bigint | number;
 
-/** Significant digits {@link Decimal.divide} and {@link Decimal.sqrt} keep by default. */
 const DEFAULT_PRECISION = 34;
 const MAX_EXPONENT = 10_000;
 const MAX_PRECISION = 10_000;
 const MAX_DIGITS = 10_000;
-const MAX_INPUT_LENGTH = 2 * MAX_EXPONENT + MAX_DIGITS + 32;
+const MAX_INPUT_LEADING_ZEROS = MAX_EXPONENT;
+const MAX_INPUT_TRAILING_ZEROS = MAX_EXPONENT;
+const INPUT_SYNTAX_SLACK = 32;
+const MAX_INPUT_LENGTH =
+	MAX_INPUT_LEADING_ZEROS +
+	MAX_INPUT_TRAILING_ZEROS +
+	MAX_DIGITS +
+	INPUT_SYNTAX_SLACK;
+const EXPONENT_OUT_OF_RANGE_MESSAGE = "exponent out of range";
+const RESULT_EXCEEDS_MAX_DIGITS_MESSAGE = `result exceeds ${String(MAX_DIGITS)} digits`;
+const LOG10_OF_2 = Math.LOG10E * Math.LN2;
 
 /** No Decimal reaches `10^MAX_VALUE_DIGITS`. */
 const MAX_VALUE_DIGITS = MAX_DIGITS + MAX_EXPONENT;
@@ -112,7 +121,7 @@ function normalize(i: bigint, e: number): { i: bigint; e: number } {
  */
 function digitLengthAbs(a: bigint): number {
 	if (a < 10n) return 1;
-	const estimate = Math.floor(bitLength(a) * Math.LOG10E * Math.LN2) + 1;
+	const estimate = Math.floor(bitLength(a) * LOG10_OF_2) + 1;
 	const digits = Math.min(estimate, MAX_VALUE_DIGITS + 2);
 	const bound = pow10(digits - 1);
 	if (a >= bound * 10n) return digits + 1;
@@ -165,7 +174,14 @@ function roundQuotient(n: bigint, d: bigint, mode: RoundingMode): bigint {
 	const sign = r < 0n !== d < 0n ? -1n : 1n;
 	const twice = 2n * absBig(r);
 	const ad = absBig(d);
-	const half = twice < ad ? -1 : twice > ad ? 1 : 0;
+	let versusHalf: -1 | 0 | 1;
+	if (twice < ad) {
+		versusHalf = -1;
+	} else if (twice > ad) {
+		versusHalf = 1;
+	} else {
+		versusHalf = 0;
+	}
 	let away: boolean;
 	switch (mode) {
 		case "ceil":
@@ -181,25 +197,25 @@ function roundQuotient(n: bigint, d: bigint, mode: RoundingMode): bigint {
 			away = false;
 			break;
 		case "halfCeil":
-			away = half > 0 || (half === 0 && sign > 0n);
+			away = versusHalf > 0 || (versusHalf === 0 && sign > 0n);
 			break;
 		case "halfFloor":
-			away = half > 0 || (half === 0 && sign < 0n);
+			away = versusHalf > 0 || (versusHalf === 0 && sign < 0n);
 			break;
 		case "halfExpand":
-			away = half >= 0;
+			away = versusHalf >= 0;
 			break;
 		case "halfTrunc":
-			away = half > 0;
+			away = versusHalf > 0;
 			break;
 		case "halfEven":
-			away = half > 0 || (half === 0 && q % 2n !== 0n);
+			away = versusHalf > 0 || (versusHalf === 0 && q % 2n !== 0n);
 			break;
 	}
 	return away ? q + sign : q;
 }
 
-function assertRoundingMode(mode: RoundingMode): void {
+function assertRoundingMode(mode: unknown): asserts mode is RoundingMode {
 	if (typeof mode !== "string" || !Object.hasOwn(ROUNDING_MODES, mode)) {
 		throw new RangeError(
 			`roundingMode must be one of ${Object.keys(ROUNDING_MODES).join(", ")}`,
@@ -227,12 +243,15 @@ function assertIntegerIn(
 }
 
 function assertDigitsBound(digits: number): void {
-	if (digits > MAX_DIGITS)
-		throw new RangeError(`result exceeds ${String(MAX_DIGITS)} digits`);
+	if (digits > MAX_DIGITS) {
+		throw new RangeError(RESULT_EXCEEDS_MAX_DIGITS_MESSAGE);
+	}
 }
 
 function assertExponent(e: number): void {
-	if (Math.abs(e) > MAX_EXPONENT) throw new RangeError("exponent out of range");
+	if (Math.abs(e) > MAX_EXPONENT) {
+		throw new RangeError(EXPONENT_OUT_OF_RANGE_MESSAGE);
+	}
 }
 
 /**
@@ -319,8 +338,9 @@ export class Decimal {
 		if (value instanceof Decimal) return { i: value.#i, e: value.#e };
 		if (typeof value === "string") return Decimal.#parseString(value);
 		if (typeof value === "number") {
-			if (!Number.isFinite(value))
+			if (!Number.isFinite(value)) {
 				throw new RangeError(`${String(value)} is not a finite number`);
+			}
 			return Decimal.#parseString(String(value));
 		}
 		if (typeof value === "bigint") {
@@ -335,9 +355,10 @@ export class Decimal {
 	/** Keeps a bigint too long for any Decimal away from the quadratic {@link normalize}. */
 	static #assertBigintSpan(value: bigint): void {
 		if (digitLengthAbs(absBig(value)) <= MAX_VALUE_DIGITS) return;
-		if (value % pow10(MAX_EXPONENT + 1) === 0n)
-			throw new RangeError("exponent out of range");
-		throw new RangeError(`result exceeds ${String(MAX_DIGITS)} digits`);
+		if (value % pow10(MAX_EXPONENT + 1) === 0n) {
+			throw new RangeError(EXPONENT_OUT_OF_RANGE_MESSAGE);
+		}
+		throw new RangeError(RESULT_EXCEEDS_MAX_DIGITS_MESSAGE);
 	}
 
 	static #parseString(value: string): { i: bigint; e: number } {
@@ -347,16 +368,18 @@ export class Decimal {
 			);
 		}
 		const leading = PARSE_LEADING_DIGITS.exec(value);
-		if (leading)
+		if (leading) {
 			return Decimal.#parseParts(
 				leading[1],
 				leading[2],
 				leading[3] ?? "",
 				leading[4],
 			);
+		}
 		const dotted = PARSE_LEADING_DOT.exec(value);
-		if (dotted)
+		if (dotted) {
 			return Decimal.#parseParts(dotted[1], "0", dotted[2], dotted[3]);
+		}
 		throw new RangeError(`invalid decimal string: ${quoteForError(value)}`);
 	}
 
@@ -369,9 +392,9 @@ export class Decimal {
 		// Count significant digits before BigInt sees an oversized coefficient.
 		const digits = intDigits + frac;
 		let start = 0;
-		while (start < digits.length && digits.charCodeAt(start) === 48) start++;
+		while (start < digits.length && digits[start] === "0") start++;
 		let end = digits.length;
-		while (end > start && digits.charCodeAt(end - 1) === 48) end--;
+		while (end > start && digits[end - 1] === "0") end--;
 		assertDigitsBound(end - start);
 		const i = BigInt(sign + digits);
 		return normalize(i, Number(exponent ?? 0) - frac.length);
@@ -476,12 +499,23 @@ export class Decimal {
 		if (b.#i === 0n) throw new RangeError("division by zero");
 		if (this.#i === 0n) return this;
 		// The quotient's order of magnitude is the difference of the operands', or one less.
-		const lead = compareIE(
-			{ i: absBig(this.#i), e: 1 - this.#digits, digits: this.#digits },
-			{ i: absBig(b.#i), e: 1 - b.#digits, digits: b.#digits },
-		);
+		const dividendMantissa = {
+			i: absBig(this.#i),
+			e: 1 - this.#digits,
+			digits: this.#digits,
+		};
+		const divisorMantissa = {
+			i: absBig(b.#i),
+			e: 1 - b.#digits,
+			digits: b.#digits,
+		};
+		const dividendMantissaIsSmaller =
+			compareIE(dividendMantissa, divisorMantissa) < 0;
 		const magnitude =
-			this.#e + this.#digits - (b.#e + b.#digits) - (lead < 0 ? 1 : 0);
+			this.#e +
+			this.#digits -
+			(b.#e + b.#digits) -
+			(dividendMantissaIsSmaller ? 1 : 0);
 		return Decimal.#scaleRound(
 			this.#i,
 			b.#i,
@@ -577,18 +611,18 @@ export class Decimal {
 		// The root's order of magnitude is half this value's, rounded down.
 		const fractionDigits =
 			precision - 1 - Math.floor((this.#e + this.#digits - 1) / 2);
-		// i * 10^e = coeff * 10^(2 * half), with coeff = i or 10i.
+		// i * 10^e = coeff * 10^(2 * halfExponent), with coeff = i or 10i.
 		const odd = this.#e % 2 !== 0;
 		const coeff = odd ? this.#i * 10n : this.#i;
-		const half = (odd ? this.#e - 1 : this.#e) / 2;
+		const halfExponent = (odd ? this.#e - 1 : this.#e) / 2;
 		// Rounding boundaries fall on whole root units, so a sticky digit stands in for the rest.
-		const scale = Math.max(0, half + fractionDigits + 1);
+		const scale = Math.max(0, halfExponent + fractionDigits + 1);
 		const { root, exact } = isqrtRoot(coeff * pow10(2 * scale));
 		const sticky = root * 10n + (exact ? 0n : 1n);
 		return Decimal.#scaleRound(
 			sticky,
 			1n,
-			half - scale - 1,
+			halfExponent - scale - 1,
 			fractionDigits,
 			mode,
 		);
@@ -603,10 +637,7 @@ export class Decimal {
 	 * ```
 	 */
 	compare(other: DecimalInput): -1 | 0 | 1 {
-		return compareIE(
-			{ i: this.#i, e: this.#e, digits: this.#digits },
-			Decimal.#operand(other),
-		);
+		return compareIE(Decimal.#operand(this), Decimal.#operand(other));
 	}
 
 	/**
@@ -681,7 +712,8 @@ export class Decimal {
 		const fraction = digits.length > 1 ? `.${digits.slice(1)}` : "";
 		const exponent = this.#e + digits.length - 1;
 		const sign = this.#i < 0n ? "-" : "";
-		return `${sign}${digits.slice(0, 1)}${fraction}e${exponent < 0 ? "" : "+"}${String(exponent)}`;
+		const exponentSign = exponent < 0 ? "" : "+";
+		return `${sign}${digits[0]}${fraction}e${exponentSign}${String(exponent)}`;
 	}
 
 	/**
@@ -782,10 +814,11 @@ export class Decimal {
 	 * ```
 	 */
 	toBigInt(): bigint {
-		if (this.#e < 0)
+		if (this.#e < 0) {
 			throw new RangeError(
 				`${quoteForError(this.toString())} is not an integer`,
 			);
+		}
 		return this.#i * pow10(this.#e);
 	}
 

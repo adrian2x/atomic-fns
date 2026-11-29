@@ -12,7 +12,6 @@ describe("the power-of-ten cache behind Decimal", () => {
 		expect(cache.getPow10CacheLength()).toBe(1);
 		expect(cache.getPow10SquareCacheLength()).toBe(0);
 		expect(new FreshDecimal("10.50").toString()).toBe("10.5");
-		expect(new FreshDecimal("10.50").toString()).toBe("10.5");
 	});
 
 	it("stays under 27,000 cached digits after a 500-digit division", () => {

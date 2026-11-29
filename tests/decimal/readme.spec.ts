@@ -2,20 +2,18 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Currency, Decimal } from "../../src/decimal/index.ts";
 
-const readme = readFileSync(
+const DECIMAL_IMPORT_LINE =
+	/^import\s+\{\s*(?:Currency|Decimal)(?:\s*,\s*(?:Currency|Decimal))*\s*,?\s*\}\s+from\s+['"]atomic-fns\/decimal['"];?[ \t]*$/gm;
+const COMMENT_MARKER = " // ";
+const ONLY_COMMENT_MARKER = "// ";
+
+const decimalSection = readFileSync(
 	new URL("../../README.md", import.meta.url),
 	"utf8",
 ).split(/^## Decimal$/m)[1];
-const blocks = [...(readme ?? "").matchAll(/^```ts\n([\s\S]*?)^```$/gm)]
+const blocks = [...(decimalSection ?? "").matchAll(/^```ts\n([\s\S]*?)^```$/gm)]
 	.map((match) => match[1] ?? "")
-	.map((block) =>
-		block
-			.replace(
-				/^import\s+\{\s*(?:Currency|Decimal)(?:\s*,\s*(?:Currency|Decimal))*\s*,?\s*\}\s+from\s+['"]atomic-fns\/decimal['"];?[ \t]*$/gm,
-				"",
-			)
-			.trim(),
-	)
+	.map((block) => block.replace(DECIMAL_IMPORT_LINE, "").trim())
 	.filter(Boolean);
 
 function checkExamples(block: string): void {
@@ -28,16 +26,16 @@ function checkExamples(block: string): void {
 			setup.push(line);
 			continue;
 		}
-		const comment = line.indexOf(" // ");
-		const onlyComment = line.trimStart().startsWith("// ");
-		if (comment === -1 && !onlyComment) {
+		const commentIndex = line.indexOf(COMMENT_MARKER);
+		const onlyComment = line.trimStart().startsWith(ONLY_COMMENT_MARKER);
+		if (commentIndex === -1 && !onlyComment) {
 			pending.push(line);
 			continue;
 		}
-		const code = onlyComment ? "" : line.slice(0, comment);
+		const code = onlyComment ? "" : line.slice(0, commentIndex);
 		const expected = onlyComment
-			? line.trimStart().slice(3)
-			: line.slice(comment + 4);
+			? line.trimStart().slice(ONLY_COMMENT_MARKER.length)
+			: line.slice(commentIndex + COMMENT_MARKER.length);
 		const expression = [...pending, code]
 			.join("\n")
 			.trim()
@@ -59,7 +57,7 @@ function checkExamples(block: string): void {
 
 describe("README", () => {
 	it("contains a Decimal section with executable examples", () => {
-		expect(readme).toBeDefined();
+		expect(decimalSection).toBeDefined();
 		expect(blocks.length).toBeGreaterThan(0);
 	});
 

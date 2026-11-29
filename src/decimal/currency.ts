@@ -22,8 +22,7 @@ function minorUnitDigits(code: string): number {
 	return digits;
 }
 
-/** True unless `options` already say how many digits to show. */
-function showsExactDigits(options: Intl.NumberFormatOptions): boolean {
+function leavesDigitsUnset(options: Intl.NumberFormatOptions): boolean {
 	return (
 		options.maximumFractionDigits === undefined &&
 		options.minimumSignificantDigits === undefined &&
@@ -82,8 +81,9 @@ export class Currency {
 	 * ```
 	 */
 	constructor(amount: DecimalInput, currency: string) {
-		if (typeof currency !== "string")
+		if (typeof currency !== "string") {
 			throw new TypeError("currency must be a string");
+		}
 		if (!CURRENCY_CODE.test(currency)) {
 			throw new RangeError(
 				`currency must be a three-letter ISO 4217 code, not ${quoteForError(currency)}`,
@@ -107,7 +107,7 @@ export class Currency {
 		return new Currency(amount, this.#currency);
 	}
 
-	#amountOf(other: Currency): Decimal {
+	#sameCurrencyAmount(other: Currency): Decimal {
 		assertCurrency(other);
 		if (other.#currency !== this.#currency) {
 			throw new RangeError(
@@ -127,7 +127,7 @@ export class Currency {
 	 * ```
 	 */
 	add(other: Currency): Currency {
-		return this.#with(this.#amount.add(this.#amountOf(other)));
+		return this.#with(this.#amount.add(this.#sameCurrencyAmount(other)));
 	}
 
 	/**
@@ -140,7 +140,7 @@ export class Currency {
 	 * ```
 	 */
 	subtract(other: Currency): Currency {
-		return this.#with(this.#amount.subtract(this.#amountOf(other)));
+		return this.#with(this.#amount.subtract(this.#sameCurrencyAmount(other)));
 	}
 
 	/**
@@ -221,7 +221,7 @@ export class Currency {
 	 * ```
 	 */
 	compare(other: Currency): -1 | 0 | 1 {
-		return this.#amount.compare(this.#amountOf(other));
+		return this.#amount.compare(this.#sameCurrencyAmount(other));
 	}
 
 	/**
@@ -315,7 +315,7 @@ export class Currency {
 			style: "currency",
 			currency: this.#currency,
 		};
-		if (showsExactDigits(merged)) {
+		if (leavesDigitsUnset(merged)) {
 			merged.maximumFractionDigits = Math.max(
 				EXACT_FRACTION_DIGITS,
 				merged.minimumFractionDigits ?? 0,

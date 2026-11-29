@@ -11,16 +11,13 @@ const LINEAR_BITS = 6;
 const LINEAR_MAX = 1 << LINEAR_BITS;
 const BLOCK_MAX = 1024;
 
-/** Cached `10^k` for k < LINEAR_MAX. Index 0 is always `1n`. Grows on demand. */
+/** Cached `10^k` for k < LINEAR_MAX. Grows on demand. */
 const POW10_TABLE: bigint[] = [1n];
 const POW10_BLOCK_TABLE: bigint[] = [1n];
 
 const POW10_SQUARE_TABLE: bigint[] = [];
 
-/**
- * Ensure the persisted square table has at least `minLength` entries.
- * First entry is `10n` (10^(2^0)); each further entry squares the previous.
- */
+/** First entry is `10n` (10^(2^0)); each further entry squares the previous. */
 function ensureSquares(minLength: number): void {
 	if (POW10_SQUARE_TABLE.length === 0 && minLength > 0) {
 		POW10_SQUARE_TABLE.push(10n);
@@ -55,21 +52,18 @@ export function pow10(k: number): bigint {
 	// Binary decomposition: 10^k = product of 10^(2^i) for each set bit i of k.
 	let result = 1n;
 	let bit = 0;
-	let rem = k;
-	while (rem > 0) {
-		if (rem & 1) {
+	let remainingBits = k;
+	while (remainingBits > 0) {
+		if (remainingBits & 1) {
 			result *= squareAt(bit);
 		}
-		rem >>= 1;
+		remainingBits >>= 1;
 		bit++;
 	}
 	return result;
 }
 
-/**
- * Return the memoized `10^(2^k)` table, with at least the powers through 10^8192.
- * Built once; subsequent calls are free.
- */
+/** Return the memoized `10^(2^k)` table, with at least the powers through 10^8192. */
 export function pow10Squares(): readonly bigint[] {
 	// Stripping up to 10000 trailing zeros (Decimal's digit bound) needs squares through 2^13 = 8192.
 	ensureSquares(14);
