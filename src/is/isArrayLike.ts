@@ -1,9 +1,9 @@
 /**
- * True for a value with a `length` that is a non-negative safe integer, as lodash's `isArrayLike`
- * decides and the generic `Array.prototype` methods (`Array.prototype.slice.call`) read by index:
+ * True for a value with a non-negative safe integer `length`, matching lodash's `isArrayLike` and
+ * the values that generic `Array.prototype` methods (`Array.prototype.slice.call`) read by index:
  * arrays, strings, typed arrays, `arguments` and objects like `{ length: 2 }`. Functions are not
- * array-like, though they have a `length`.
- * The guard is one-sided: `false` does not rule out a `{ length: number }` type.
+ * array-like, even though they have a `length`. The guard is one-sided: `false` does not rule out a
+ * `{ length: number }` type.
  * @param value Any value.
  * @returns Whether `value` is array-like.
  * @example

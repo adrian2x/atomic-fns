@@ -3,9 +3,10 @@ import { assertNotHugeSparse, walkArray } from "../internal/sparse.ts";
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
 /**
- * `array` split into consecutive pieces of `size` elements; the last piece holds the rest.
+ * `array` split into consecutive chunks of `size` elements; the last chunk contains the remaining
+ * elements.
  * @param array The array to split.
- * @param size The length of each piece, a positive integer.
+ * @param size The length of each chunk (a positive integer).
  * @returns A new array of new arrays.
  * @throws {RangeError} when `size` is not a positive integer, or `array` is a huge sparse array.
  * @example
@@ -28,8 +29,8 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
 
 /**
  * Rows built from the elements at each index of `arrays`: `zip(a, b)[i]` is `[a[i], b[i]]`. The
- * result is as long as the longest input, and shorter inputs give `undefined`, as lodash does, so
- * `zip(...zip(a, b))` restores `a` and `b` padded to one length.
+ * result matches the length of the longest input, with shorter inputs producing `undefined` (as in
+ * lodash), so `zip(...zip(a, b))` restores `a` and `b` padded to the same length.
  * @param arrays The arrays to combine.
  * @returns A new array of rows.
  * @throws {RangeError} when an input is a huge sparse array.
@@ -58,11 +59,11 @@ export function zip<A extends readonly (readonly unknown[])[]>(
 }
 
 /**
- * The numbers from `start` up to, not including, `stop`, `step` apart, with Python's bounds:
- * `range(stop)` starts at 0, and a negative `step` counts down. Each element is
- * `start + i * step`, so fractional steps do not drift. Numbers are doubles: past 2^53, or with a
- * `step` smaller than the gap between doubles near the bounds, neighbouring numbers round to the
- * same value. The length cap is the longest array the platform allows, not a memory budget, so
+ * The numbers from `start` up to (but not including) `stop`, stepping by `step`, with Python's
+ * bounds: `range(stop)` starts at 0, and a negative `step` counts down. Each element is
+ * `start + i * step`, so fractional steps do not drift. Numbers are doubles: neighbouring numbers
+ * round to the same value past 2^53, or when `step` is smaller than the gap between doubles near
+ * the bounds. The length cap is the longest array the platform allows, not a memory budget, so
  * bound `stop` yourself when it comes from untrusted input.
  * @param start The first number, or `stop` when it is the only argument.
  * @param stop The bound the numbers stop before.
@@ -107,12 +108,12 @@ export function range(first: number, last?: number, by?: number): number[] {
 }
 
 /**
- * Remove from `array`, in place, every element `predicate` returns truthy for, and return them,
- * as lodash does. The predicate gets `(value, index, array)` for the elements present, with the
- * original indices, before `array` changes; holes are skipped and keep their place next to the
- * elements around them.
- * @param array The array to change.
- * @param predicate Tests one element.
+ * Removes from `array`, in place, every element for which `predicate` returns truthy, and returns
+ * the removed elements, as lodash does. The predicate receives `(value, index, array)` for each
+ * present element, with its original index, before `array` changes; holes are skipped and keep
+ * their place next to the elements around them.
+ * @param array The array to modify.
+ * @param predicate Tests an element.
  * @returns A new array of the removed elements, in order.
  * @example
  * ```ts
@@ -178,11 +179,11 @@ function sliceWhile<T>(
 }
 
 /**
- * `array` without its leading elements for which `predicate` is truthy. Holes are skipped, as
- * {@link remove} skips them, and keep their place in the result.
+ * `array` without its leading elements for which `predicate` returns truthy. Holes are skipped (as
+ * in {@link remove}) and keep their place in the result.
  * @param array The array to read.
- * @param predicate Tests one element present; gets `(value, index, array)`.
- * @returns A new array from the first element that fails.
+ * @param predicate Tests each present element; receives `(value, index, array)`.
+ * @returns A new array starting from the first element that fails.
  * @example
  * ```ts
  * dropWhile([1, 2, 3, 1], (n) => n < 3); // [3, 1]
@@ -196,10 +197,10 @@ export function dropWhile<T>(
 }
 
 /**
- * The leading elements of `array` for which `predicate` is truthy. Holes are skipped, as
- * {@link remove} skips them, and keep their place in the result.
+ * The leading elements of `array` for which `predicate` returns truthy. Holes are skipped (as in
+ * {@link remove}) and keep their place in the result.
  * @param array The array to read.
- * @param predicate Tests one element present; gets `(value, index, array)`.
+ * @param predicate Tests each present element; receives `(value, index, array)`.
  * @returns A new array up to the first element that fails.
  * @example
  * ```ts

@@ -43,16 +43,19 @@ const UNBOXERS = new Map<string, (box: object) => unknown>([
 	],
 ]);
 
-/** The primitive inside a wrapper object such as `new Number(1)`; ordinary non-wrappers unchanged. */
+/**
+ * The primitive inside a wrapper object such as `new Number(1)`, leaving ordinary non-wrappers
+ * unchanged.
+ */
 export function unbox(x: unknown): unknown {
 	if (typeof x !== "object" || x === null) return x;
 	return UNBOXERS.get(Object.prototype.toString.call(x))?.(x) ?? x;
 }
 
 /**
- * The kinds a deep walk copies, compares or hashes by content. `other` covers class instances,
- * functions, errors, `arguments`, promises, weak collections and every other object: walks keep
- * those by reference. `isEqual` and `hash` also read errors and `arguments` by content; see
+ * The kinds that a deep walk copies, compares or hashes by content. `other` covers class instances,
+ * functions, errors, `arguments`, promises, weak collections and every other object, which walks
+ * keep by reference. `isEqual` and `hash` also read errors and `arguments` by content; see
  * {@link isError} and {@link isArguments}.
  */
 export type Kind =
@@ -89,10 +92,12 @@ export function kindOf(value: object): Kind {
 	return "other";
 }
 
-/** {@link Kind}, with the two `other` kinds `isEqual` and `hash` also read by content. */
+/** {@link Kind}, plus the two `other` kinds that `isEqual` and `hash` also read by content. */
 export type ContentKind = Kind | "error" | "arguments";
 
-/** The {@link ContentKind} of `value`: what `isEqual` compares and `hash` hashes it by. */
+/**
+ * The {@link ContentKind} of `value`: the kind by which `isEqual` compares and `hash` hashes it.
+ */
 export function contentKindOf(value: object): ContentKind {
 	const kind = kindOf(value);
 	if (kind !== "other") return kind;
@@ -105,7 +110,7 @@ export function viewBytes(view: ArrayBufferView): Uint8Array {
 	return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 }
 
-/** The bytes of a buffer or view. A detached or out-of-bounds one has none. */
+/** The bytes of a buffer or view; a detached or out-of-bounds buffer or view has none. */
 export function bytesOf(
 	value: ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
 ): Uint8Array {
@@ -130,12 +135,15 @@ const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
 	Uint8Array.prototype,
 ) as object;
 
-/** `%TypedArray%.prototype[Symbol.toStringTag]`: a typed array's type name, else `undefined`. */
+/**
+ * `%TypedArray%.prototype[Symbol.toStringTag]`: a typed array's type name, or `undefined`
+ * otherwise.
+ */
 const TYPED_ARRAY_NAME = getterOf(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag);
 
 /**
- * A typed array's type name, such as `'Float64Array'`, from any realm, or `undefined` for anything
- * else, a `DataView` included. It never throws.
+ * A typed array's type name (such as `'Float64Array'`) from any realm, or `undefined` for anything
+ * else, including a `DataView`. Never throws.
  */
 export function typedArrayName(x: object): string | undefined {
 	return Reflect.apply(TYPED_ARRAY_NAME, x, []) as string | undefined;
@@ -172,8 +180,9 @@ function areTwins(x: object, y: object): boolean {
 }
 
 /**
- * Whether `a` and `b` share one prototype chain, or twin chains from two realms (each prototype
- * named like its counterpart). Null-prototype objects count as `Object.prototype`.
+ * Whether `a` and `b` share the same prototype chain, or matching chains from two realms (each
+ * prototype having the same name as its counterpart). Null-prototype objects count as
+ * `Object.prototype`.
  */
 export function sameClass(a: object, b: object): boolean {
 	let x: object | null =

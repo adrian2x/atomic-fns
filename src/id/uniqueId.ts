@@ -4,11 +4,11 @@ const realm = globalThis as typeof globalThis & {
 };
 
 /**
- * The next id from one realm-wide counter, as a decimal string: '1', '2', and so on.
- * Every copy of atomic-fns loaded in this realm shares the counter. Each worker and each
- * process counts on its own, so ids repeat across them; use {@link uuid} for that.
- * Takes no parameters. Like `crypto.randomUUID`, it ignores any arguments passed at runtime,
- * including a lodash-style prefix argument. Add a prefix with a template string instead.
+ * The next id from a single realm-wide counter, as a decimal string: '1', '2', and so on. Every
+ * copy of atomic-fns loaded in this realm shares the counter. Each worker and process counts
+ * independently, so ids repeat across them; use {@link uuid} for that. Takes no parameters: like
+ * `crypto.randomUUID`, it ignores any arguments passed at runtime, including a lodash-style prefix
+ * argument. Add a prefix with a template string instead.
  * @returns The next id as a decimal string.
  * @example
  * ```ts

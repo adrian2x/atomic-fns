@@ -3,8 +3,8 @@ import { assertNotHugeSparse } from "../internal/sparse.ts";
 import { Ancestors, guardDepth } from "../internal/walk.ts";
 
 /**
- * The value JSON writes for `holder[key]`: through `toJSON`, then unboxed. JSON unboxes numbers,
- * strings, booleans and bigints but writes a boxed symbol as an object.
+ * The value JSON writes for `holder[key]`, after `toJSON` and unboxing. JSON unboxes numbers,
+ * strings, booleans and bigints, but writes a boxed symbol as an object.
  */
 function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 	let value = holder[key];
@@ -83,18 +83,18 @@ function writeIfSerializable(
 }
 
 /**
- * `JSON.stringify` with every object's keys sorted, so equal data always gives the same text (for
- * cache keys, signatures and snapshots). It follows `JSON.stringify` otherwise. A value's own or
- * inherited `toJSON` is called with its key, as JSON's contract has it, so Dates write their ISO
- * string and types such as `Decimal` write their JSON form. Boxed primitives unbox, `undefined`,
- * functions and symbols are dropped from objects and become `null` in arrays, and non-finite
- * numbers become `null`. A cycle or a bigint throws `TypeError`, nesting past 1000 levels throws
- * `RangeError`, and so does a huge sparse array. As in JSON, a `Map`, a `Set` or a class instance
- * without `toJSON` writes only its own enumerable keys, often `'{}'`, so equal text does not imply
- * equal data for those kinds.
+ * `JSON.stringify` with every object's keys sorted, so equal data always produces the same text
+ * (for cache keys, signatures and snapshots). Otherwise, it follows `JSON.stringify`. A value's own
+ * or inherited `toJSON` is called with its key, following JSON's contract, so Dates serialize to
+ * their ISO string and types such as `Decimal` produce their JSON form. Boxed primitives are
+ * unboxed; `undefined`, functions and symbols are dropped from objects and become `null` in arrays;
+ * and non-finite numbers become `null`. Cycles and bigints throw `TypeError`; nesting past 1000
+ * levels and huge sparse arrays throw `RangeError`. As in JSON, a `Map`, a `Set` or a class
+ * instance without `toJSON` writes only its own enumerable keys (often `'{}'`), so equal text does
+ * not imply equal data for those kinds.
  * @param value Any value.
- * @returns The JSON text, or `undefined` for a value JSON cannot write (`undefined`, a function, a
- * symbol).
+ * @returns The JSON text, or `undefined` for a value JSON cannot serialize (`undefined`, a function
+ * or a symbol).
  * @example
  * ```ts
  * stableStringify({ b: 1, a: [true, { d: 2, c: 3 }] }); // '{"a":[true,{"c":3,"d":2}],"b":1}'

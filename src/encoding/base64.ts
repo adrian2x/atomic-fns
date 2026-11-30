@@ -9,7 +9,7 @@ import {
 export interface ToBase64Options {
 	/** `'base64'` (`+` and `/`, the default) or `'base64url'` (`-` and `_`). */
 	alphabet?: "base64" | "base64url";
-	/** Leave out the trailing `=` padding (default `false`). */
+	/** Omit the trailing `=` padding (default `false`). */
 	omitPadding?: boolean;
 }
 
@@ -67,8 +67,8 @@ export function toBase64(
 
 /**
  * Bytes of base64 text, as `Uint8Array.fromBase64` reads it (native where present): ASCII
- * whitespace is skipped and padding is optional, but a character outside the alphabet or a broken
- * last chunk throws `SyntaxError`, as the native method does. Decode text with `TextDecoder`.
+ * whitespace is skipped and padding is optional, while a character outside the alphabet or a
+ * malformed last chunk throws `SyntaxError`. Decode the bytes to text with `TextDecoder`.
  * @param text Base64 text.
  * @param options `alphabet`.
  * @returns The decoded bytes.

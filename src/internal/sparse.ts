@@ -32,17 +32,20 @@ export type ArrayIndexWalkEvent =
 	| { readonly kind: "index"; readonly index: number }
 	| { readonly kind: "holeRun"; readonly start: number; readonly end: number };
 
-/** Holes a walk may visit one by one, beyond one per element seen, before it takes Object.keys. */
+/**
+ * Number of holes a walk may visit one by one (beyond one per element seen) before switching to
+ * Object.keys.
+ */
 export const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
- * Walk the own enumerable indices of `arr` (the set `Object.keys` lists) without expanding huge
- * hole runs index-by-index. Inherited and non-enumerable indices are holes.
- * Dense indices are checked one by one. Once holes pass {@link HOLE_BUDGET_BEFORE_KEYS} plus the
- * elements seen so far, take `Object.keys` once and continue over remaining canonical indices only,
- * so cost stays proportional to the elements however they are spaced.
- * Holes are reported as a single `holeRun` event (`end` exclusive).
- * Return `false` from `visit` to stop.
+ * Walks the own enumerable indices of `arr` (the set `Object.keys` lists) without expanding huge
+ * hole runs index by index. Inherited and non-enumerable indices are treated as holes. Dense
+ * indices are checked one by one. Once the hole count passes {@link HOLE_BUDGET_BEFORE_KEYS} plus
+ * the elements seen so far, it calls `Object.keys` once and continues over only the remaining
+ * canonical indices, keeping the cost proportional to the elements regardless of how they are
+ * spaced. Holes are reported as a single `holeRun` event (`end` exclusive). Return `false` from
+ * `visit` to stop.
  */
 export function walkArrayIndices(
 	arr: readonly unknown[],
@@ -85,7 +88,7 @@ export function walkArrayIndices(
 	}
 }
 
-/** Like {@link walkArrayIndices}, with the value at each index. */
+/** Like {@link walkArrayIndices}, also providing the value at each index. */
 export function walkArray(
 	arr: readonly unknown[],
 	visit: (event: ArrayWalkEvent) => false | undefined,
@@ -106,11 +109,10 @@ export const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 export const HUGE_SPARSE_SLACK = 1024;
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and also exceeds
- * `2 * ownIndexCount` plus {@link HUGE_SPARSE_SLACK}, so a dense `0..length` walk would spend most
- * of its time on holes.
- * Counts through {@link walkArrayIndices}; a dense array stops as soon as its own indices prove
- * it cannot qualify.
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds `2 * ownIndexCount`
+ * plus {@link HUGE_SPARSE_SLACK}, meaning a dense `0..length` walk would spend most of its time on
+ * holes. Counts via {@link walkArrayIndices}, stopping early for a dense array as soon as its own
+ * indices prove it cannot qualify.
  */
 export function isHugeSparse(arr: readonly unknown[]): boolean {
 	const len = arr.length;
@@ -126,7 +128,7 @@ export function isHugeSparse(arr: readonly unknown[]): boolean {
 	return len > 2 * own + HUGE_SPARSE_SLACK;
 }
 
-/** Throw when `arr` is a huge sparse array that must not be expanded per-index. */
+/** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
 export function assertNotHugeSparse(arr: readonly unknown[]): void {
 	if (isHugeSparse(arr)) {
 		throw new RangeError("sparse array too large");

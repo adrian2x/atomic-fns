@@ -1,6 +1,6 @@
 /**
- * String helpers: `words`, the case converters `camelCase`, `pascalCase`, `snakeCase`,
- * `kebabCase`, `startCase` and `capitalize`, and `deburr`, `slugify` and `truncate`.
+ * String helpers: `words`; the case converters `camelCase`, `pascalCase`, `snakeCase`, `kebabCase`,
+ * `startCase` and `capitalize`; and `deburr`, `slugify` and `truncate`.
  * @module string
  */
 export {

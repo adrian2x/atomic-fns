@@ -3,25 +3,25 @@
  * `omit`, `flattenObject`, `stableStringify`, `isMatch`, `matches`).
  */
 
-/** Deepest nesting a walk follows before it throws. */
+/** Maximum nesting depth a walk follows before throwing. */
 export const MAX_DEPTH = 1000;
 
-/** Message of the `RangeError` a walk throws past {@link MAX_DEPTH}. */
+/** Message for the `RangeError` thrown when a walk exceeds {@link MAX_DEPTH}. */
 export const DEPTH_ERROR = `nesting deeper than ${String(MAX_DEPTH)} levels`;
 
-/** Shared by every running walk, so a walk that re-enters another one keeps counting. */
+/** Shared across all running walks, so a walk that re-enters another continues counting. */
 let depth = 0;
 
 /**
- * Go one level deeper. Throws `RangeError` past {@link MAX_DEPTH}. Pair it with {@link exitDepth}
- * in a `finally` at the recursion site.
+ * Go one level deeper. Throws `RangeError` past {@link MAX_DEPTH}. Pair with {@link exitDepth} in a
+ * `finally` block at the recursion site.
  */
 export function enterDepth(): void {
 	if (depth >= MAX_DEPTH) throw new RangeError(DEPTH_ERROR);
 	depth++;
 }
 
-/** Come back up one level. Must follow its {@link enterDepth}. */
+/** Come back up one level. Must follow a matching {@link enterDepth}. */
 export function exitDepth(): void {
 	depth--;
 }
@@ -34,10 +34,10 @@ function isStackOverflow(e: unknown): boolean {
 }
 
 /**
- * Run the outermost call of a walk. An engine stack overflow inside it, which a deep walk can still
- * hit on a small stack, becomes the same `RangeError` as {@link enterDepth} throws, and the depth
- * count is reset. A call made while another walk runs (a customizer that calls `isEqual`) just
- * runs `fn`.
+ * Run the outermost call of a walk. If an engine stack overflow occurs inside it (which a deep walk
+ * can still hit on a small stack), it is converted into the same `RangeError` that
+ * {@link enterDepth} throws, and the depth count is reset. A call made while another walk is
+ * already running (such as a customizer that calls `isEqual`) runs `fn` directly.
  */
 export function guardDepth<T>(fn: () => T): T {
 	if (depth !== 0) return fn();
@@ -52,8 +52,8 @@ export function guardDepth<T>(fn: () => T): T {
 }
 
 /**
- * The objects on the path from the root of a walk to where it is now, so a walk can tell a cycle
- * from an object that is merely shared.
+ * The objects on the current path from the root of a walk, so the walk can distinguish a cycle from
+ * an object that is merely shared.
  */
 export class Ancestors {
 	readonly #open = new Set<object>();
@@ -75,13 +75,13 @@ export class Ancestors {
 	}
 }
 
-/** Keys one work unit covers, so a wide container weighs what it copies. */
+/** Number of keys covered by one work unit, so a wide container is weighted by what it copies. */
 const KEYS_PER_WORK_UNIT = 16;
 
 /**
- * A budget for walks that expand shared containers again (`merge` copies a shared row once per
- * place it appears). A first expansion of a container is free; each later one costs one unit per
- * {@link KEYS_PER_WORK_UNIT} keys, rounded up, with a minimum of one unit even for an empty
+ * A budget for walks that re-expand shared containers (`merge` copies a shared row once for each
+ * place it appears). The first expansion of a container is free; each subsequent one costs one unit
+ * per {@link KEYS_PER_WORK_UNIT} keys, rounded up, with a minimum of one unit even for an empty
  * container. The walk throws `RangeError(message)` once it has spent more than `limit` units.
  */
 export class RevisitBudget {
@@ -95,7 +95,7 @@ export class RevisitBudget {
 		this.#message = message;
 	}
 
-	/** Record that `obj`, holding `keyCount` own keys, is being expanded. */
+	/** Record that `obj` (with `keyCount` own keys) is being expanded. */
 	note(obj: object, keyCount: number): void {
 		if (!this.#seen.has(obj)) {
 			this.#seen.add(obj);

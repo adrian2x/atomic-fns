@@ -1,4 +1,4 @@
-// tsc keeps `.ts` in the import paths of declaration files, and TypeScript before 5.0 cannot resolve them
+// tsc keeps `.ts` in declaration file import paths, and TypeScript before 5.0 cannot resolve those paths.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

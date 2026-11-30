@@ -4,19 +4,22 @@ const URL_ALPHABET =
 	"useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
 const URL_SYMBOLS = [...URL_ALPHABET];
 
-/** Longest id {@link nanoid} makes, so a size from input cannot allocate without bound. */
+/** Maximum id length {@link nanoid} produces, so an input size cannot allocate without bound. */
 const MAX_SIZE = 1024;
-/** Random bytes drawn per symbol needed, with margin for the bytes the mask rejects. */
+/** Random bytes drawn per needed symbol, with margin for bytes rejected by the mask. */
 const BATCH_OVERDRAW = 1.6;
 
-/** Most code points an alphabet may hold, since each draw indexes it with one random byte. */
+/**
+ * Maximum number of code points an alphabet may contain, since each draw indexes it with a single
+ * random byte.
+ */
 const MAX_SYMBOLS = 256;
 
 function bitMaskCovering(maxIndex: number): number {
 	return (2 << (31 - Math.clz32(maxIndex | 1))) - 1;
 }
 
-/** The code points of `alphabet`, or an error for an alphabet {@link nanoid} cannot draw from. */
+/** The code points of `alphabet`, or an error if {@link nanoid} cannot draw from it. */
 function symbolsOf(alphabet: string): string[] {
 	if (typeof alphabet !== "string")
 		throw new TypeError("alphabet must be a string");
@@ -38,14 +41,15 @@ function symbolsOf(alphabet: string): string[] {
 }
 
 /**
- * A random id of `size` characters from `alphabet`, as the `nanoid` package makes them: each
- * character is drawn without bias through `crypto.getRandomValues`. The default is 21 URL-safe
- * characters, about as collision-resistant as a v4 UUID.
- * @param size Characters in the id, an integer from 1 to 1024 (default 21); else `TypeError` for a
- * non-number and `RangeError` for any other value.
+ * A random id of `size` characters from `alphabet`, matching the `nanoid` package: each character
+ * is drawn without bias via `crypto.getRandomValues`. The default is 21 URL-safe characters, about
+ * as collision-resistant as a v4 UUID.
+ * @param size Characters in the id, an integer from 1 to 1024 (default 21); otherwise throws
+ * `TypeError` for a non-number and `RangeError` for any other value.
  * @param alphabet Characters to draw from: a well-formed string of 2 to 256 distinct code points
- * (default `A-Za-z0-9_-`); else `TypeError` for a non-string and `RangeError` for any other value.
- * @returns The id.
+ * (default `A-Za-z0-9_-`); otherwise throws `TypeError` for a non-string and `RangeError` for any
+ * other value.
+ * @returns The generated id.
  * @example
  * ```ts
  * nanoid(); // "V1StGXR8_Z5jdHi6B-myT"

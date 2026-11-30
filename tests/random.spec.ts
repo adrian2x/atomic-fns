@@ -25,7 +25,7 @@ function seeded53(seed: number): () => number {
 	return () => ((next32() >>> 5) * 2 ** 26 + (next32() >>> 6)) / 2 ** 53;
 }
 
-/** Seeded source with 52 bits of precision, as older V8 builds of `Math.random` give. */
+/** Seeded source with 52 bits of precision, like older V8 builds of `Math.random`. */
 function seeded52(seed: number): () => number {
 	const next32 = seededUint32(seed);
 	return () => ((next32() >>> 6) * 2 ** 26 + (next32() >>> 6)) / 2 ** 52;

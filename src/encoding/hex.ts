@@ -30,8 +30,8 @@ export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
 }
 
 /**
- * Bytes of hex text, as `Uint8Array.fromHex` reads it (native where present): digits in either case,
- * an even count, nothing else; anything else throws `SyntaxError`, as the native method does.
+ * Bytes of hex text, as `Uint8Array.fromHex` reads it (native where present): only an even number
+ * of upper- or lowercase hex digits; anything else throws `SyntaxError`.
  * @param text Hex text.
  * @returns The decoded bytes.
  * @example

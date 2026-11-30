@@ -1,7 +1,7 @@
 const OBJECT_SOURCE = Function.prototype.toString.call(Object);
 
 /**
- * `Object.prototype` of this realm or of another one: its constructor has `Object`'s source.
+ * `Object.prototype` from this realm or another: its constructor has `Object`'s source.
  */
 function isObjectPrototype(proto: object): boolean {
 	if (proto === Object.prototype) return true;
@@ -18,7 +18,7 @@ function isObjectPrototype(proto: object): boolean {
 
 /**
  * True when `value` is a plain object: an object literal, `Object.create(null)`, or either from
- * another realm (an iframe, a worker, `vm`). Class instances, arrays, `Math`, `JSON`, `arguments`
+ * another realm (an iframe, a worker or `vm`). Class instances, arrays, `Math`, `JSON`, `arguments`
  * and objects with their own `Symbol.toStringTag` are not plain.
  * @param value Any value.
  * @returns Whether `value` is a plain object.

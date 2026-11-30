@@ -30,9 +30,9 @@ const shapes = (n: number) => [
 	`${" ".repeat(n)}x`,
 	`${" ".repeat(Math.floor(n / 2))}1${" ".repeat(Math.ceil(n / 2) - 2)}x`,
 ];
-// The parser accepts 2 * MAX_EXPONENT + MAX_DIGITS + 32 characters, and the longest shape is one character over its base length, so every shape stays within it.
+// The parser accepts 2 * MAX_EXPONENT + MAX_DIGITS + 32 characters, and the longest shape is one character over its base length, so every shape stays within that limit.
 const largeLength = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 31;
-// Under linear cost the large parse takes SIZE_RATIO times the small one, the figure to compare `ratio` with.
+// Under linear cost, the large parse takes SIZE_RATIO times as long as the small one, which is the figure to compare `ratio` against.
 const SIZE_RATIO = 8;
 const smallShapes = shapes(Math.floor(largeLength / SIZE_RATIO));
 for (const [index, large] of shapes(largeLength).entries()) {

@@ -23,7 +23,7 @@ export interface DebounceOptions {
 	/** Invoke after the last call of a burst (default `true`). When `false`, held calls never run. */
 	trailing?: boolean;
 	/**
-	 * Longest time the trailing call may be held, counted from the first call of the burst or the
+	 * Maximum time the trailing call may be held, measured from the first call of the burst or the
 	 * first call after `maxWait` last ran it. Has no effect when `trailing` is `false`.
 	 */
 	maxWait?: number | null;
@@ -43,12 +43,12 @@ interface HeldCall<F extends (...args: never[]) => unknown> {
 }
 
 /**
- * Creates a function that delays invoking `fn` until `wait` milliseconds have passed since the
- * last call, with the latest arguments and `this`. With `maxWait`, a burst of calls also runs `fn`
- * at least once per `maxWait`. `wait` defaults to 0; negative waits clamp to 0, and NaN, infinite
- * or past-2147483647 waits throw `RangeError`, and a non-number wait throws `TypeError`. A
- * `maxWait` below `wait` is raised to `wait`. Idle windows use `performance.now()` (faked by
- * default in Vitest 5 and Jest) and hold no timer when `wait > 0`. Held trailing calls use timers;
+ * Creates a function that delays invoking `fn` with the latest arguments and `this` until `wait`
+ * milliseconds have passed since the last call. With `maxWait`, a burst of calls also runs `fn` at
+ * least once per `maxWait`. `wait` defaults to 0. Negative waits clamp to 0; waits that are NaN,
+ * infinite or greater than 2147483647 throw `RangeError`; non-number waits throw `TypeError`. A
+ * `maxWait` less than `wait` is raised to `wait`. Idle windows use `performance.now()` (faked by
+ * default in Vitest 5 and Jest) and keep no timer when `wait > 0`. Held trailing calls use timers;
  * `wait === 0` keeps a timer until the next macrotask.
  * @param fn The function to debounce.
  * @param wait Milliseconds to wait after the last call.
@@ -74,7 +74,7 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		options?.maxWait == null
 			? undefined
 			: Math.max(timerWait(options.maxWait, "maxWait"), delay);
-	// Only timers run the held call, and only with `trailing`: without it maxWait bounds nothing.
+	// Only timers run the held call, and only with `trailing`: without it, maxWait bounds nothing.
 	const maxDelay = trailing ? maxWait : undefined;
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -177,11 +177,12 @@ export function debounce<F extends (...args: never[]) => unknown>(
 
 /**
  * Creates a function that invokes `fn` at most once per `wait` milliseconds: on the leading edge,
- * and once more at the end of the window with the latest arguments when calls arrived during it
- * (Lodash's leading and trailing defaults). The window opens before `fn` runs, so a reentrant
- * call or a throw from `fn` stays throttled. Idle windows use `performance.now()` (faked by
- * default in Vitest 5 and Jest) and hold no timer when `wait > 0`. Held trailing calls use timers;
- * `wait === 0` keeps one trailing invocation per macrotask. Waits are checked as in {@link debounce}.
+ * and once more at the end of the window with the latest arguments if calls arrived during the
+ * window (matching Lodash's leading and trailing defaults). The window opens before `fn` runs, so a
+ * reentrant call or a throw from `fn` stays throttled. Idle windows use `performance.now()` (faked
+ * by default in Vitest 5 and Jest) and keep no timer when `wait > 0`. Held trailing calls use
+ * timers; `wait === 0` keeps one trailing invocation per macrotask. Waits are checked as in
+ * {@link debounce}.
  * @param fn The function to throttle.
  * @param wait Milliseconds per window.
  * @param options `leading` and `trailing`.

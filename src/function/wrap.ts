@@ -3,8 +3,9 @@ import { assertFunction } from "./shared.ts";
 type AnyFunction = (...args: never[]) => unknown;
 
 /**
- * A curried function over the parameters `A`: each call takes any leading slice of the parameters
- * still missing and returns the result once no required parameter is left, else another `Curried`.
+ * A curried function over the parameters `A`: each call takes any leading slice of the remaining
+ * parameters and returns the result once no required parameters are left, or another `Curried`
+ * otherwise.
  */
 export type Curried<A extends unknown[], R> = <P extends Partial<A>>(
 	...args: P
@@ -24,9 +25,10 @@ export type Curried<A extends unknown[], R> = <P extends Partial<A>>(
 export type LooseFunction = (...args: unknown[]) => LooseFunction;
 
 /**
- * Creates a function that collects arguments until it has `arity` of them (default `fn.length`),
- * then calls `fn` with them and the `this` of the latest call. Each partial application can be
- * reused. Throws `RangeError` unless `arity` is a non-negative safe integer.
+ * Creates a function that collects arguments until it has received `arity` of them (default
+ * `fn.length`), then invokes `fn` with those arguments and the `this` of the latest call. Each
+ * partial application can be reused. Throws `RangeError` unless `arity` is a non-negative safe
+ * integer.
  * @param fn The function to curry.
  * @param arity How many arguments to wait for.
  * @returns The curried function.
@@ -91,9 +93,9 @@ function pipeThrough(
 }
 
 /**
- * Composes functions left to right: the first receives every argument, each later one the
- * previous result, and all run with the caller's `this`. With no functions it returns its first
- * argument. Arrays of functions flatten one level, as in lodash.
+ * Composes functions left to right: the first receives every argument, each subsequent function
+ * receives the previous result, and all run with the caller's `this`. With no functions, it returns
+ * its first argument. Arrays of functions are flattened one level, as in lodash.
  * @returns The composed function.
  * @example
  * ```ts
@@ -210,7 +212,7 @@ export function compose<A extends unknown[], B, C, D, E, F, G>(
 	f2: (b: B) => C,
 	f1: (...a: A) => B,
 ): (...a: A) => G;
-/** Compose any number of functions of one type, or arrays of them. */
+/** Compose any number of functions of the same type, or arrays of them. */
 export function compose<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
 ): (value: T) => T;
@@ -223,7 +225,9 @@ export function compose(
 	};
 }
 
-/** The store a memoized function reads and writes; a `Map` or anything with its interface. */
+/**
+ * The store a memoized function reads from and writes to: a `Map` or anything with its interface.
+ */
 export interface MemoizeCache<K, V> {
 	/** Returns the stored value for `key`. */
 	get(key: K): V | undefined;
@@ -244,15 +248,15 @@ export type Memoized<F extends (...args: never[]) => unknown> = ((
 	this: ThisParameterType<F>,
 	...args: Parameters<F>
 ) => ReturnType<F>) & {
-	/** The store lookups read; assign another `Map`-like store to replace it. */
+	/** The store that lookups read; assign another `Map`-like store to replace it. */
 	cache: MemoizeCache<unknown, ReturnType<F>>;
 };
 
 /**
- * Creates a function that caches the result of `fn` per key. The key is the first argument, or
- * what `resolver` returns for the arguments. Both run with the caller's `this`. Lookups use `has`,
- * so `undefined` results are cached too. The cache never evicts: clear it with
- * `memoized.cache.clear()` or assign a bounded store to `memoized.cache`.
+ * Creates a function that caches the result of `fn` per key. The key is the first argument, or the
+ * value `resolver` returns for the arguments. Both `fn` and `resolver` run with the caller's
+ * `this`. Lookups use `has`, so `undefined` results are cached too. The cache never evicts entries:
+ * clear it with `memoized.cache.clear()` or assign a bounded store to `memoized.cache`.
  * @param fn The function to memoize.
  * @param resolver Computes the cache key from the arguments.
  * @returns The memoized function.
@@ -277,7 +281,7 @@ export function memoize<F extends (...args: never[]) => unknown>(
 		): ReturnType<F> {
 			const key = resolver ? Reflect.apply(resolver, this, args) : args[0];
 			const store = memoized.cache;
-			// `has` said the key is stored, so `get` returns a stored `ReturnType<F>`
+			// `has` confirmed the key is stored, so `get` returns a stored `ReturnType<F>`.
 			if (store.has(key)) return store.get(key) as ReturnType<F>;
 			const value: ReturnType<F> = Reflect.apply(fn, this, args);
 			store.set(key, value);
@@ -289,9 +293,9 @@ export function memoize<F extends (...args: never[]) => unknown>(
 }
 
 /**
- * Creates a function that calls `fn` once and returns that result on every later call. A call
- * made while `fn` is still running, or after it threw, returns `undefined` without calling it.
- * `fn` is released after its call.
+ * Creates a function that calls `fn` once and returns that result on every later call. Calls made
+ * while `fn` is still running, or after it throws, return `undefined` without calling `fn`. `fn` is
+ * released after it is called.
  * @param fn The function to restrict.
  * @returns The restricted function.
  * @example

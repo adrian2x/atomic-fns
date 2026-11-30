@@ -2,7 +2,10 @@
  * Text helpers shared by the `atomic-fns/string` modules.
  */
 
-/** Lodash `toString`: `null` and `undefined` become `''`, anything else goes through `String`. */
+/**
+ * Lodash `toString` behavior: `null` and `undefined` become `''`; everything else goes through
+ * `String`.
+ */
 export function toText(value: unknown): string {
 	return value == null ? "" : String(value);
 }

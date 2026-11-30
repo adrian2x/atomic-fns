@@ -4,14 +4,14 @@ import { bytesToHex, isArrayBuffer, toBytes } from "../internal/bytes.ts";
 export type DigestAlgorithm = "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512";
 
 /**
- * Cryptographic digest of `data` as a lowercase hex string, through `crypto.subtle.digest`. A
- * string is hashed as UTF-8, with each lone surrogate as U+FFFD as `TextEncoder` writes it, so
- * `'\uD800'` and `'\uDFFF'` hash alike; bytes on shared memory are copied first, since
- * `crypto.subtle` refuses them. Rejects with `TypeError` where `crypto.subtle` is missing (insecure
- * browser contexts) and for data that is neither a string nor bytes.
+ * Cryptographic digest of `data` as a lowercase hex string, via `crypto.subtle.digest`. Strings are
+ * hashed as UTF-8, replacing each lone surrogate with U+FFFD just as `TextEncoder` does, so
+ * `'\uD800'` and `'\uDFFF'` produce the same hash. Bytes in shared memory are copied first, since
+ * `crypto.subtle` does not accept them. Rejects with `TypeError` when `crypto.subtle` is missing
+ * (insecure browser contexts) or for data that is neither a string nor bytes.
  * @param algorithm `'SHA-1'`, `'SHA-256'`, `'SHA-384'` or `'SHA-512'`.
  * @param data A string, an `ArrayBuffer` or `SharedArrayBuffer`, or a typed array or `DataView`.
- * @returns A promise of the hex digest.
+ * @returns A promise resolving to the hex digest.
  * @example
  * ```ts
  * await digest("SHA-256", "abc");

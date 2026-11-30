@@ -2,7 +2,7 @@
  * Portable base64 and hex codecs, for runtimes without the native `Uint8Array` methods.
  */
 
-/** The base64 alphabets, by the names the native methods take. */
+/** The base64 alphabets, using the names the native methods accept. */
 export type Base64Alphabet = "base64" | "base64url";
 
 const CHARACTERS: Record<Base64Alphabet, string> = {
@@ -10,7 +10,9 @@ const CHARACTERS: Record<Base64Alphabet, string> = {
 	base64url: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
 };
 
-/** For each alphabet, the 6-bit value of every ASCII code unit, or -1 outside the alphabet. */
+/**
+ * For each alphabet, the 6-bit value of every ASCII code unit, or -1 if it is outside the alphabet.
+ */
 const VALUES: Record<Base64Alphabet, Int8Array> = {
 	base64: valuesOf(CHARACTERS.base64),
 	base64url: valuesOf(CHARACTERS.base64url),
@@ -58,7 +60,7 @@ export function encodeBase64(
 	return out;
 }
 
-/** Bytes of base64 `text` in `alphabet`, read as `Uint8Array.fromBase64` reads it. */
+/** The bytes of base64 `text` in `alphabet`, parsed the same way `Uint8Array.fromBase64` does. */
 export function decodeBase64(
 	text: string,
 	alphabet: Base64Alphabet,
@@ -91,7 +93,7 @@ export function decodeBase64(
 	return out;
 }
 
-/** Bytes of hex `text`, read as `Uint8Array.fromHex` reads it. */
+/** The bytes of hex `text`, parsed the same way `Uint8Array.fromHex` does. */
 export function decodeHex(text: string): Uint8Array {
 	if (text.length % 2 !== 0)
 		throw new SyntaxError("hex text must have an even length");

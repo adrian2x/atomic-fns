@@ -58,10 +58,10 @@ function keepFirstByEquals<T>(
 }
 
 /**
- * `array` with the later elements that give the same key as an earlier one removed.
- * `[...new Set(array)]` is the plain `uniq`.
+ * `array` without the later elements that produce the same key as an earlier one. Use
+ * `[...new Set(array)]` for plain `uniq`.
  * @param array The array to read.
- * @param keyOf Returns the key of one element, compared with SameValueZero.
+ * @param keyOf Returns the key for an element, compared with SameValueZero.
  * @returns A new array of the first element for each key.
  * @example
  * ```ts
@@ -76,10 +76,11 @@ export function uniqBy<T>(
 }
 
 /**
- * `array` with the later elements that `equals` matches to an earlier one removed. It costs at most
- * input length times kept count comparisons, quadratic in the input size.
+ * `array` without the later elements that `equals` matches to an earlier one. The number of
+ * comparisons is at most the input length times the number of kept elements, which is quadratic in
+ * the input size.
  * @param array The array to read.
- * @param equals Returns truthy when two elements count as the same; it gets the element under test
+ * @param equals Returns truthy when two elements count as the same; receives the element under test
  *   first and the kept element second.
  * @returns A new array of the first element of each group.
  * @example
@@ -95,9 +96,9 @@ export function uniqWith<T>(
 }
 
 /**
- * The distinct values of `array` that none of `others` holds.
+ * The distinct values from `array` that do not appear in any of `others`.
  * @param array The array to keep values from.
- * @param others The arrays whose values to leave out.
+ * @param others The arrays whose values to exclude.
  * @returns A new array, in the order of `array`.
  * @example
  * ```ts
@@ -112,9 +113,10 @@ export function difference<T>(
 }
 
 /**
- * {@link difference} by the key `keyOf` gives each value; the key function comes last.
+ * Like {@link difference}, but compares values by the key that `keyOf` returns for each one; the
+ * key function comes last.
  * @param array The array to keep values from.
- * @param rest The arrays to leave out, then the key function.
+ * @param rest The arrays to exclude, followed by the key function.
  * @returns A new array, in the order of `array`.
  * @throws {TypeError} when the last argument is not a function.
  * @example
@@ -134,10 +136,11 @@ export function differenceBy<T>(
 }
 
 /**
- * {@link difference} with `equals` deciding which values match; the function comes last.
+ * Like {@link difference}, but uses `equals` to decide which values match; the equality function
+ * comes last.
  * @param array The array to keep values from.
- * @param rest The arrays to leave out, then the equality function, which gets the element under
- *   test first and the kept or excluded element second.
+ * @param rest The arrays to exclude, followed by the equality function, which receives the element
+ *   under test first and the kept or excluded element second.
  * @returns A new array, in the order of `array`.
  * @throws {TypeError} when the last argument is not a function.
  * @example
@@ -162,9 +165,9 @@ export function differenceWith<T>(
 }
 
 /**
- * The distinct values of the first array that every other array holds.
+ * The distinct values from the first array that appear in every other array.
  * @param arrays The arrays to intersect.
- * @returns A new array, in the order of the first array; `[]` with no arrays.
+ * @returns A new array, in the order of the first array; `[]` when no arrays are given.
  * @example
  * ```ts
  * intersection([2, 1, 2], [2, 3], [4, 2]); // [2]
@@ -175,8 +178,9 @@ export function intersection<T>(...arrays: Iterable<T>[]): T[] {
 }
 
 /**
- * {@link intersection} by the key `keyOf` gives each value; the key function comes last.
- * @param rest The arrays to intersect, then the key function.
+ * Like {@link intersection}, but compares values by the key that `keyOf` returns for each one; the
+ * key function comes last.
+ * @param rest The arrays to intersect, followed by the key function.
  * @returns A new array, in the order of the first array.
  * @throws {TypeError} when the last argument is not a function.
  * @example
@@ -196,7 +200,7 @@ export function intersectionBy<T>(
 }
 
 /**
- * The distinct values of all `arrays`, in order of first appearance.
+ * The distinct values across all `arrays`, in order of first appearance.
  * @param arrays The arrays to join.
  * @returns A new array.
  * @example
@@ -209,8 +213,9 @@ export function union<T>(...arrays: Iterable<T>[]): T[] {
 }
 
 /**
- * {@link union} by the key `keyOf` gives each value; the key function comes last.
- * @param rest The arrays to join, then the key function.
+ * Like {@link union}, but compares values by the key that `keyOf` returns for each one; the key
+ * function comes last.
+ * @param rest The arrays to join, followed by the key function.
  * @returns A new array of the first value for each key.
  * @throws {TypeError} when the last argument is not a function.
  * @example
@@ -226,8 +231,8 @@ export function unionBy<T>(
 }
 
 /**
- * The distinct values that exactly one of `arrays` holds (for two arrays, the symmetric
- * difference), in order of first appearance.
+ * The distinct values that appear in exactly one of `arrays` (the symmetric difference for two
+ * arrays), in order of first appearance.
  * @param arrays The arrays to compare.
  * @returns A new array.
  * @example
@@ -241,9 +246,10 @@ export function xor<T>(...arrays: Iterable<T>[]): T[] {
 }
 
 /**
- * {@link xor} by the key `keyOf` gives each value; the key function comes last.
- * @param rest The arrays to compare, then the key function.
- * @returns A new array of the first value for each key only one array holds.
+ * Like {@link xor}, but compares values by the key that `keyOf` returns for each one; the key
+ * function comes last.
+ * @param rest The arrays to compare, followed by the key function.
+ * @returns A new array of the first value for each key that appears in only one array.
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts

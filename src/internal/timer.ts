@@ -6,8 +6,8 @@
 export const MAX_TIMER_WAIT_MS = 2_147_483_647;
 
 /**
- * Checks a timer wait: throws `TypeError` for a non-number, `RangeError` for NaN, infinity or
- * values past the timer range, and clamps a negative wait to 0.
+ * Validates a timer wait: throws `TypeError` for a non-number and `RangeError` for NaN, infinity or
+ * values past the timer range; clamps negative waits to 0.
  */
 export function timerWait(wait: number, name: string): number {
 	if (typeof wait !== "number")

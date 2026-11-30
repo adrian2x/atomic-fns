@@ -24,7 +24,7 @@ function roundTo(n: number, digits: number, mode: Mode): number {
 	if (drop <= 0) return n;
 	const negative = n < 0;
 	const { length } = parts.coefficient;
-	// Past the leading digit the dropped part is below half a unit, and it is never zero.
+	// Past the leading digit, the dropped part is below half a unit and is never zero.
 	const head = length > drop ? parts.coefficient.slice(0, length - drop) : "0";
 	const tail = length >= drop ? parts.coefficient.slice(length - drop) : "";
 	const exact = drop <= length && /^0*$/.test(tail);
@@ -41,15 +41,15 @@ function roundTo(n: number, digits: number, mode: Mode): number {
 }
 
 /**
- * Rounds `n` to `digits` places after the decimal point, ties toward `+Infinity` as `Math.round`
- * does. It rounds the decimal that `String(n)` prints, not the binary value, so `round(1.005, 2)`
- * is `1.01` where `(1.005).toFixed(2)` is `'1.00'`. Negative `digits` round to tens, hundreds and
- * so on. Infinities and NaN come back unchanged. A result too large for a number, such as
- * `round(Number.MAX_VALUE, -308)`, is `Infinity`. `-0` becomes `0`, unlike `Math.round`, so a
- * value that rounds to zero, such as `round(-0.004, 2)`, does not print as `-0` through
- * `Intl.NumberFormat`.
+ * Rounds `n` to `digits` decimal places, rounding ties toward `+Infinity` as `Math.round` does. It
+ * rounds the decimal produced by `String(n)` rather than the binary value, so `round(1.005, 2)`
+ * returns `1.01` whereas `(1.005).toFixed(2)` returns `'1.00'`. Negative values of `digits` round
+ * to tens, hundreds and so on. Infinities and NaN are returned unchanged. A result too large for a
+ * number, such as `round(Number.MAX_VALUE, -308)`, becomes `Infinity`. Unlike `Math.round`, this
+ * returns `0` instead of `-0`, so a value that rounds to zero (such as `round(-0.004, 2)`) does not
+ * format as `-0` with `Intl.NumberFormat`.
  * @param n The number to round.
- * @param digits Places after the decimal point (default 0); may be negative.
+ * @param digits Number of decimal places (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
  * @throws {RangeError} when `digits` is not a safe integer.
@@ -65,10 +65,10 @@ export function round(n: number, digits = 0): number {
 }
 
 /**
- * Rounds `n` down, toward `-Infinity`, to `digits` places after the decimal point, on the decimal
- * that `String(n)` prints, as {@link round} does.
+ * Rounds `n` down (toward `-Infinity`) to `digits` decimal places. Like {@link round}, it rounds
+ * the decimal produced by `String(n)`.
  * @param n The number to round down.
- * @param digits Places after the decimal point (default 0); may be negative.
+ * @param digits Number of decimal places (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
  * @throws {RangeError} when `digits` is not a safe integer.
@@ -84,10 +84,10 @@ export function floor(n: number, digits = 0): number {
 }
 
 /**
- * Rounds `n` up, toward `+Infinity`, to `digits` places after the decimal point, on the decimal
- * that `String(n)` prints, as {@link round} does.
+ * Rounds `n` up (toward `+Infinity`) to `digits` decimal places. Like {@link round}, it rounds the
+ * decimal produced by `String(n)`.
  * @param n The number to round up.
- * @param digits Places after the decimal point (default 0); may be negative.
+ * @param digits Number of decimal places (default 0); may be negative.
  * @returns The rounded number.
  * @throws {TypeError} when `n` or `digits` is not a number.
  * @throws {RangeError} when `digits` is not a safe integer.
@@ -102,7 +102,7 @@ export function ceil(n: number, digits = 0): number {
 }
 
 /**
- * Limits `n` to the range from `min` to `max`, both included. NaN stays NaN.
+ * Clamps `n` to the inclusive range from `min` to `max`. NaN stays NaN.
  * @param n The number to clamp.
  * @param min The lower bound.
  * @param max The upper bound.
@@ -125,11 +125,11 @@ export function clamp(n: number, min: number, max: number): number {
 }
 
 /**
- * Checks whether `n` is at least `start` and below `end`. With two arguments the range is
- * `[0, end)`, and reversed bounds swap, as in lodash. A NaN `n` is never in range.
+ * Checks whether `n` is at least `start` and less than `end`. With two arguments, the range is
+ * `[0, end)`; reversed bounds are swapped, as in lodash. If `n` is NaN, it is never in range.
  * @param n The number to check.
- * @param start The lower bound (included).
- * @param end The upper bound (excluded).
+ * @param start The lower bound (inclusive).
+ * @param end The upper bound (exclusive).
  * @returns Whether `n` is in the range.
  * @throws {TypeError} when an argument is not a number.
  * @throws {RangeError} when a bound is NaN.

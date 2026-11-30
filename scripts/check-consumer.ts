@@ -89,7 +89,7 @@ try {
 	) as
 		| { name: string; filename: string }[]
 		| Record<string, { filename: string }>;
-	// npm 11 prints an array of packs, npm 12 an object keyed by package name.
+	// npm 11 prints an array of packs; npm 12 prints an object keyed by package name.
 	const packed = Array.isArray(packOutput)
 		? Object.fromEntries(packOutput.map((pack) => [pack.name, pack]))
 		: packOutput;

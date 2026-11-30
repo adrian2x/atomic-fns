@@ -230,7 +230,8 @@ function makeBlock(
 	const start = rows[open].next;
 	const end = rows[close].start;
 	const text = document.text.slice(start, end);
-	// `open` counts rows from 0, line numbers from 1, and the code starts on the row after the fence
+	// `open` counts rows from 0 while line numbers start at 1, and the code starts on the row after
+	// the fence.
 	const firstCodeLine = open + 2;
 	return {
 		file: document.file,

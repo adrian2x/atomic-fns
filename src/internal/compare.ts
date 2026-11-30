@@ -28,7 +28,7 @@ export function defaultCompare(a: unknown, b: unknown): number {
 	);
 }
 
-/** SameValueZero, as `Map`, `Set` and `includes` use. */
+/** SameValueZero comparison, as used by `Map`, `Set` and `includes`. */
 export function sameValueZero(a: unknown, b: unknown): boolean {
 	return a === b || (a !== a && b !== b);
 }

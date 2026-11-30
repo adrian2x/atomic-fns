@@ -8,9 +8,9 @@ export interface RetryOptions {
 	retries?: number;
 	/** Delay before the first retry, in milliseconds (default 100). */
 	minDelay?: number;
-	/** Longest delay between attempts, in milliseconds (default 10000, or `minDelay` when larger). */
+	/** Maximum delay between attempts, in milliseconds (default 10000, or `minDelay` when larger). */
 	maxDelay?: number;
-	/** Growth of the delay per retry (default 2). */
+	/** Delay multiplier per retry (default 2). */
 	factor?: number;
 	/** Scale each delay by a random factor in [0.5, 1) so callers spread out (default `true`). */
 	jitter?: boolean;
@@ -19,7 +19,7 @@ export interface RetryOptions {
 	 * not interrupted, so pass the same signal to the work in `fn` to stop it too.
 	 */
 	signal?: AbortSignal;
-	/** Decides whether an error is worth another attempt (default: every error is). */
+	/** Decides whether to retry after an error (default: every error is retried). */
 	shouldRetry?: (
 		error: unknown,
 		attempt: number,
@@ -28,16 +28,17 @@ export interface RetryOptions {
 
 /**
  * Calls `fn` until it succeeds, waiting between attempts with exponential backoff:
- * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled into [0.5, 1) of that when `jitter`
- * is on. `fn` receives the attempt number, from 1. After the last retry, or when `shouldRetry`
- * returns `false`, the promise rejects with the error `fn` threw. An aborted `signal` rejects with
- * its `reason` once the running attempt settles, before `shouldRetry` and the next attempt, or
- * during a wait. Delays are checked as in {@link sleep}: negative ones clamp to 0.
+ * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled to [0.5, 1) of that value when `jitter`
+ * is enabled. `fn` receives the attempt number, starting at 1. After the last retry, or when
+ * `shouldRetry` returns `false`, the promise rejects with the error `fn` threw. An aborted `signal`
+ * rejects with its `reason` either during a wait or once the running attempt settles (before
+ * `shouldRetry` and the next attempt). Delays are checked as in {@link sleep}: negative values
+ * clamp to 0.
  * @param fn The work to try; may return a value or a promise.
- * @param options Backoff, `signal` and `shouldRetry`.
+ * @param options Backoff, `signal` and `shouldRetry` options.
  * @returns A promise for the first successful result.
  * @throws {TypeError} when `fn` is not a function, or a delay is not a number.
- * @throws {RangeError} when an option is out of range, or `maxDelay` is below `minDelay`.
+ * @throws {RangeError} when an option is out of range, or `maxDelay` is less than `minDelay`.
  * @example
  * ```ts
  * const data = await retry(() => fetch("/api").then((r) => r.json()), {

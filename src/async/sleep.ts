@@ -13,9 +13,9 @@ export interface TimeoutOptions {
 }
 
 /**
- * Resolves after `ms` milliseconds. An aborted `signal` rejects with its `reason`, at once when it
- * is already aborted. Negative waits clamp to 0; NaN, infinite or past-2147483647 waits reject with
- * `RangeError`.
+ * Resolves after `ms` milliseconds. An aborted `signal` rejects with its `reason`, immediately if
+ * already aborted. Negative waits clamp to 0; waits that are NaN, infinite or greater than
+ * 2147483647 reject with `RangeError`.
  * @param ms Milliseconds to wait.
  * @param options `signal` to cancel the wait.
  * @returns A promise that resolves to `undefined`.
@@ -49,10 +49,10 @@ export function sleep(ms: number, options?: SleepOptions): Promise<void> {
 }
 
 /**
- * Settles as `promise` does, or rejects with a `DOMException` named `TimeoutError` when `ms`
- * milliseconds pass first, as `AbortSignal.timeout` does. An aborted `signal` rejects with its
- * `reason`. The timer and the abort listener are removed once the result is known; `promise`
- * itself keeps running, so pass the same `signal` to the work to stop it too.
+ * Settles with `promise`, or rejects with a `DOMException` named `TimeoutError` if `ms`
+ * milliseconds pass first (matching `AbortSignal.timeout`). An aborted `signal` rejects with its
+ * `reason`. The timer and abort listener are removed once the result is known; `promise` itself
+ * keeps running, so pass the same `signal` to the work to stop it too.
  * @param promise The promise to wait for.
  * @param ms Milliseconds before it times out; checked as in {@link sleep}.
  * @param options `signal` to cancel the wait.

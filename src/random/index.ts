@@ -1,8 +1,8 @@
 /**
  * Random numbers and draws: `random`, `randomInt`, `sample`, `sampleSize` and `shuffle`. Every
- * function uses `Math.random` unless given `{ random }`, a function that returns numbers in
- * `[0, 1)`. `Math.random` is not cryptographically secure, so do not draw tokens, keys or anything
- * secret with it: use `atomic-fns/id` or `crypto.getRandomValues` for those.
+ * function uses `Math.random` unless passed `{ random }`, a function that returns numbers in
+ * `[0, 1)`. `Math.random` is not cryptographically secure, so do not use it for tokens, keys or
+ * anything secret; use `atomic-fns/id` or `crypto.getRandomValues` instead.
  * @module random
  */
 import { values } from "../collections/entries.ts";
@@ -12,7 +12,7 @@ import { typedArrayLength } from "../internal/kind.ts";
 
 /** The random source option every function in `atomic-fns/random` takes. */
 export interface RandomOptions {
-	/** Returns numbers in `[0, 1)`, as `Math.random` does (the default). */
+	/** Returns numbers in `[0, 1)`, like `Math.random` (the default). */
 	random?: () => number;
 }
 
@@ -25,17 +25,17 @@ export interface RandomNumberOptions extends RandomOptions {
 const TWO_32 = 2 ** 32;
 const TWO_53 = 2 ** 53;
 
-/** Redraws before accepting that a stubbed source keeps repeating a rejected draw. */
+/** Number of redraws before concluding that a stubbed source keeps repeating a rejected draw. */
 const MAX_DRAWS = 64;
 
-/** Below this many values, a sample of a longer array reads only the drawn positions. */
+/** Below this count, sampling a longer array reads only the selected positions. */
 const MIN_COPY_SAMPLE = 5;
 
 function isOptionsArgument(x: unknown): x is RandomNumberOptions {
 	return typeof x === "object" && x !== null;
 }
 
-/** The source `options` names, checked on every draw against the `[0, 1)` contract. */
+/** The source specified in `options`, checked on every draw against the `[0, 1)` contract. */
 function sourceOf(options: RandomOptions | undefined): () => number {
 	const source = options?.random ?? Math.random;
 	if (typeof source !== "function")
@@ -62,8 +62,8 @@ function draw53(source: () => number): number {
 }
 
 function uniformInt(min: number, max: number, source: () => number): number {
-	// A span of up to 2^32 values takes one 32-bit draw, a wider one a 53-bit draw, and a span wider
-	// than 2^53 adds a coin flip for the top bit.
+	// A span of up to 2^32 values uses one 32-bit draw; a wider span uses a 53-bit draw, and a span
+	// wider than 2^53 adds a coin flip for the top bit.
 	const narrow = max - min < TWO_32;
 	const wide = max - min >= TWO_53;
 	const drawSize = narrow ? TWO_32 : TWO_53;
@@ -78,7 +78,7 @@ function uniformInt(min: number, max: number, source: () => number): number {
 	return max;
 }
 
-/** Moves `size` uniformly drawn items to the front of `items` (Fisher-Yates) and keeps those. */
+/** Moves `size` uniformly drawn items to the front of `items` using Fisher-Yates and keeps them. */
 function drawInPlace<T>(items: T[], size: number, source: () => number): T[] {
 	for (let i = 0; i < size && i < items.length - 1; i++) {
 		const j = uniformInt(i, items.length - 1, source);
@@ -116,14 +116,14 @@ function drawPresentIndices(
 }
 
 /**
- * Returns a uniform random integer from `min` to `max`, both included, across any span of safe
+ * Returns a uniform random integer from `min` to `max` (inclusive), across any span of safe
  * integers.
- * @param min The lower bound (included).
- * @param max The upper bound (included).
+ * @param min The lower bound (inclusive).
+ * @param max The upper bound (inclusive).
  * @param options `random`, the source of randomness.
  * @returns The integer.
- * @throws {TypeError} when a bound is not a number, `random` is not a function or it returns a
- *   value that is not a number.
+ * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
+ *   non-number.
  * @throws {RangeError} when a bound is not a safe integer, `max < min`, or `random` returns a
  *   number outside `[0, 1)`.
  * @example
@@ -147,15 +147,15 @@ export function randomInt(
 }
 
 /**
- * Returns a random number from `min` (default 0) to `max` (default 1), as lodash does: an integer
- * with both bounds included, or a float in `[min, max)` when `float` is set or a bound is not a
- * safe integer. One number is `max`.
+ * Returns a random number from `min` (default 0) to `max` (default 1), as in lodash: an integer
+ * with both bounds inclusive, or a float in `[min, max)` when `float` is set or either bound is not
+ * a safe integer. When only one number is given, it is used as `max`.
  * @param min The lower bound, or `max` when it is the only number.
  * @param max The upper bound.
  * @param options `float` and `random`.
  * @returns The random number.
- * @throws {TypeError} when a bound is not a number, `random` is not a function or it returns a
- *   value that is not a number.
+ * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
+ *   non-number.
  * @throws {RangeError} when a bound is not finite, `max < min`, or `random` returns a number
  *   outside `[0, 1)`.
  * @example
@@ -211,16 +211,16 @@ export function random(
 }
 
 /**
- * Returns a random value of a collection, or `undefined` when it has none. Collections follow the
- * `atomic-fns/collections` shapes: an object gives its own enumerable values, an array its
- * elements (holes skipped), a string its code points, a `Map` or `Set` its values, and any other
- * iterable its items. Arrays and typed arrays read only selected positions unless an array hole
- * triggers a full scan. Sparse arrays may consume extra draws, so their seeded results can differ
- * from sampling their collected values.
+ * Returns a random value from a collection, or `undefined` when it has no values. Collections
+ * follow the `atomic-fns/collections` shapes: an object yields its own enumerable values, an array
+ * its elements (skipping holes), a string its code points, a `Map` or `Set` its values, and any
+ * other iterable its items. For arrays and typed arrays, only selected positions are read unless an
+ * array hole triggers a full scan. Sparse arrays may consume extra draws, so their seeded results
+ * can differ from sampling their collected values.
  * @param collection The collection to draw from.
  * @param options `random`, the source of randomness.
  * @returns The value drawn.
- * @throws {TypeError} when `random` is not a function or returns a value that is not a number.
+ * @throws {TypeError} when `random` is not a function or returns a non-number.
  * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
  * @example
  * ```ts
@@ -247,17 +247,18 @@ export function sample<C extends Collection>(
 }
 
 /**
- * Returns `n` values of a collection at distinct positions, in random order, or every value when
- * it has fewer than `n`. Sampling follows {@link sample}, including its collection shapes and
- * sparse-array behavior. Full samples, and samples of at least five values covering at least half
- * an array or typed array, copy its values before drawing. Smaller partial samples read only
- * selected positions unless a missing position triggers a full scan. An `n` of 0 reads no values.
+ * Returns `n` values from distinct positions in a collection, in random order, or all values when
+ * the collection has fewer than `n`. Sampling follows {@link sample}, including its collection
+ * shapes and sparse-array behavior. Full samples, as well as samples of at least five values
+ * covering at least half of an array or typed array, copy its values before drawing. Smaller
+ * partial samples read only selected positions unless a missing position triggers a full scan. When
+ * `n` is 0, no values are read.
  * @param collection The collection to draw from.
- * @param n How many values to draw.
+ * @param n Number of values to draw.
  * @param options `random`, the source of randomness.
  * @returns The values drawn.
- * @throws {TypeError} when `n` is not a number, `random` is not a function or it returns a value
- *   that is not a number.
+ * @throws {TypeError} when `n` is not a number, or when `random` is not a function or returns a
+ *   non-number.
  * @throws {RangeError} when `n` is not a non-negative safe integer or `random` returns a number
  *   outside `[0, 1)`.
  * @example
@@ -293,12 +294,12 @@ export function sampleSize<C extends Collection>(
 }
 
 /**
- * Returns the values of a collection in random order, with a Fisher-Yates shuffle. It never
- * changes `collection`; collections follow the shapes of {@link sample}.
+ * Returns the values of a collection in random order using a Fisher-Yates shuffle. It never mutates
+ * `collection`; collections follow the shapes of {@link sample}.
  * @param collection The collection to shuffle.
  * @param options `random`, the source of randomness.
  * @returns A new array of the values.
- * @throws {TypeError} when `random` is not a function or returns a value that is not a number.
+ * @throws {TypeError} when `random` is not a function or returns a non-number.
  * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
  * @example
  * ```ts

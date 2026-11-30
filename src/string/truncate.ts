@@ -3,11 +3,11 @@ import { toText } from "../internal/text.ts";
 /** Options for {@link truncate}. */
 export interface TruncateOptions {
 	/**
-	 * Most graphemes in the result, `omission` included (default 30), unless `omission` alone is
-	 * at least as long, in which case the result is `omission`.
+	 * Maximum number of graphemes in the result, including `omission` (default 30). If `omission`
+	 * alone is at least as long, the result is `omission`.
 	 */
 	length?: number;
-	/** What marks the cut (default `'...'`). */
+	/** String that marks the cut (default `'...'`). */
 	omission?: string;
 }
 
@@ -22,7 +22,7 @@ function getGraphemeSegmenter(): Intl.Segmenter {
 }
 
 /**
- * Shortens a string to at most `length` graphemes, ending with `omission` when it cuts. Lengths
+ * Shortens a string to at most `length` graphemes, ending with `omission` when truncated. Lengths
  * count user-perceived characters, so an emoji family or a letter with its marks is never split.
  * When `omission` alone is at least as long as `length`, the result is `omission`, as in lodash.
  * @param s The string to shorten.

@@ -7,8 +7,8 @@ function format(bytes: Uint8Array): string {
 }
 
 /**
- * A random (version 4) UUID, from `crypto.randomUUID` where the runtime has it (secure contexts) and
- * from `crypto.getRandomValues` elsewhere. Throws `TypeError` where neither exists.
+ * A random (version 4) UUID, from `crypto.randomUUID` where the runtime provides it (secure
+ * contexts) and from `crypto.getRandomValues` elsewhere. Throws `TypeError` if neither exists.
  * @returns A lowercase UUID string.
  * @example
  * ```ts
@@ -32,12 +32,12 @@ let lastTime = -1;
 let sequence = 0;
 
 /**
- * A time-ordered (version 7) UUID, RFC 9562: 48 bits of Unix milliseconds, then a 12-bit sequence
- * and 62 random bits, so ids sort by creation time as strings and as bytes. Ids made in one
- * millisecond, or while the clock steps back, count up the sequence from a random start, so they
- * still sort in the order this process made them: they keep the last timestamp, and when its
- * sequence runs out they borrow the next millisecond (RFC 9562 section 6.2), so the timestamp can
- * run ahead of the clock. Throws `TypeError` without Web Crypto.
+ * A time-ordered (version 7) UUID, per RFC 9562: 48 bits of Unix milliseconds, a 12-bit sequence
+ * and 62 random bits, so ids sort by creation time both as strings and as bytes. Ids generated
+ * within the same millisecond, or while the clock steps back, increment the sequence from a random
+ * starting value so they still sort in the order this process created them. They retain the last
+ * timestamp and borrow the next millisecond when the sequence runs out (RFC 9562 section 6.2), so
+ * the timestamp can run ahead of the clock. Throws `TypeError` without Web Crypto.
  * @returns A lowercase UUID string.
  * @example
  * ```ts

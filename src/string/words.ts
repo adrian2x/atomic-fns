@@ -12,7 +12,9 @@ const IS_UPPER = /^[\p{Lu}\p{Lt}]$/u;
 const IS_LOWER = /^\p{Ll}$/u;
 const IS_OTHER_LETTER = /^[\p{Lo}\p{Lm}]$/u;
 const IS_NUMBER = /^\p{N}$/u;
-/** Format characters the segmenter keeps inside a word, but that must not reach a slug or key. */
+/**
+ * Format characters that the segmenter keeps inside a word, but that must not reach a slug or key.
+ */
 const IS_BIDI_CONTROL = /^[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]$/u;
 const IS_MARK_OR_FORMAT = /^[\p{M}\p{Cf}]$/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
@@ -56,7 +58,7 @@ function classifyNonAscii(ch: string): CharClass {
 	return "separator";
 }
 
-/** ASCII takes a few compares; only the regexp-based non-ASCII classes are worth caching. */
+/** ASCII takes a few comparisons; only the regexp-based non-ASCII classes are worth caching. */
 function classifyCp(cp: number, cache: Map<number, CharClass>): CharClass {
 	if (cp < 0x80) return classifyAscii(cp);
 	let cls = cache.get(cp);
@@ -84,7 +86,7 @@ function isLetter(cls: CharClass): boolean {
 	return cls === "upper" || cls === "lower" || cls === "otherLetter";
 }
 
-/** `IDs`, `APIs`: an `s` at `sIndex`, then the end, a non-letter or a new capital. */
+/** `IDs`, `APIs`: an `s` at `sIndex` followed by the end, a non-letter or a new capital. */
 function isPluralAcronym(
 	s: string,
 	sIndex: number,
@@ -95,7 +97,10 @@ function isPluralAcronym(
 	return afterCls === undefined || !isLetter(afterCls) || afterCls === "upper";
 }
 
-/** `11th`, `1stPlace`, `1ST`: an ordinal suffix at `start`, then the end, a non-letter or a capital. */
+/**
+ * `11th`, `1stPlace`, `1ST`: an ordinal suffix at `start` followed by the end, a non-letter or a
+ * capital.
+ */
 function isOrdinalSuffix(
 	s: string,
 	start: number,
@@ -244,10 +249,10 @@ export { fromSegments as segmenterWords };
  * Splits a string into words. Without `pattern`, it uses `Intl.Segmenter` word boundaries plus
  * identifier case rules: `fooBar` and `HTTPServer` split at case changes, ordinals (`11th`) and
  * plural acronyms (`IDs`) stay whole, digits split from letters, emoji stay whole, and bidi
- * controls separate words. With a `pattern`, every match of it is a word, even when the pattern
- * is not global, and capture groups are ignored; lodash returns only the first match and its
- * groups for a non-global pattern. A `null` pattern means no pattern, where lodash matches
- * `'null'`. `null` and `undefined` read as `''`, and other values go through `String`.
+ * controls separate words. With a `pattern`, every match is a word even when the pattern is not
+ * global, and capture groups are ignored; lodash returns only the first match and its groups for a
+ * non-global pattern. A `null` pattern is treated as no pattern, whereas lodash matches `'null'`. A
+ * `null` or `undefined` input is treated as `''`, and other values are passed through `String`.
  * @param s The string to split.
  * @param pattern A regular expression that matches each word.
  * @throws {TypeError} When `pattern` is neither a `RegExp` nor `null` or `undefined`.
@@ -272,6 +277,7 @@ export function words(s: unknown, pattern?: RegExp | null): string[] {
 			(match) => match[0],
 		);
 	}
-	// On ASCII the segmenter breaks only where splitRun splits too, so ASCII text skips it.
+	// On ASCII, the segmenter breaks only where splitRun also splits, so ASCII text skips the
+	// segmenter.
 	return isAsciiString(text) ? splitRun(text, new Map()) : fromSegments(text);
 }

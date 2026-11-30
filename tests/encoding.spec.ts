@@ -57,7 +57,7 @@ const RFC_4648_VECTORS: [text: string, base64: string, base16: string][] = [
 	["foobar", "Zm9vYmFy", "666f6f626172"],
 ];
 
-/** Text `Uint8Array.fromBase64` decodes, with the bytes it returns. */
+/** Text that `Uint8Array.fromBase64` decodes, along with the bytes it returns. */
 const BASE64_DECODES: [
 	text: string,
 	alphabet: "base64" | "base64url",
@@ -76,7 +76,7 @@ const BASE64_DECODES: [
 	["-_", "base64url", [0xfb]],
 ];
 
-/** Text `Uint8Array.fromBase64` rejects with `SyntaxError`. */
+/** Text that `Uint8Array.fromBase64` rejects with `SyntaxError`. */
 const BASE64_MALFORMED: [text: string, alphabet: "base64" | "base64url"][] = [
 	["a", "base64"],
 	["ab=", "base64"],
@@ -92,7 +92,7 @@ const BASE64_MALFORMED: [text: string, alphabet: "base64" | "base64url"][] = [
 	["abé", "base64"],
 ];
 
-/** Text `Uint8Array.fromHex` rejects with `SyntaxError`. */
+/** Text that `Uint8Array.fromHex` rejects with `SyntaxError`. */
 const HEX_MALFORMED = ["abc", "zz", "0x00", " 00", "00 "];
 
 describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {

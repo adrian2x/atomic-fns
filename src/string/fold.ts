@@ -49,10 +49,10 @@ const FOLDABLE_LETTER = new RegExp(
 );
 
 /**
- * Removes accents from Latin letters with a subset of the Unicode CLDR Latin-ASCII transform:
- * combining marks after Latin letters and digits, and the common letter folds (`ß` to `ss`,
- * `Æ` to `AE`, `ø` to `o`). Marks on other scripts and variation selectors stay (`й`, `が`,
- * `1️⃣`), the result is NFC, and a run of marks is cut to 30 so normalizing stays linear.
+ * Removes accents from Latin letters using a subset of the Unicode CLDR Latin-ASCII transform: it
+ * removes combining marks after Latin letters and digits and applies the common letter folds (`ß`
+ * to `ss`, `Æ` to `AE`, `ø` to `o`). Variation selectors and marks on other scripts are kept (`й`,
+ * `が`, `1️⃣`). The result is NFC, and a run of marks is cut to 30 so normalizing stays linear.
  * @param s The string to fold.
  * @returns The folded string.
  * @example
@@ -76,7 +76,10 @@ export function deburr(s: unknown): string {
 
 /** Bounded so a long two-byte run cannot overflow the regexp stack; `-+` merges the chunks. */
 const SEPARATORS = /[^\p{L}\p{M}\p{N}]{1,1024}/gu;
-/** Invisible, so dropped as UTS #46 drops them: no word splits on one and no slug hides one. */
+/**
+ * Invisible, so they are dropped as UTS #46 drops them: no word splits on one and no slug hides
+ * one.
+ */
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 /** Mark runs are cut to 30 by {@link deburr}, so the lookbehind stays bounded. */
 const MID_WORD_APOSTROPHE =
@@ -90,10 +93,10 @@ export interface SlugifyOptions {
 }
 
 /**
- * Returns a URL slug: {@link deburr}, lowercased unless `lower` is `false`, default-ignorable
- * code points (soft hyphen, ZWNJ, variation selectors, Hangul fillers) and apostrophes inside
- * words dropped, then runs of Unicode letters, marks and digits joined with `-`. Letters of other
- * scripts stay.
+ * Returns a URL slug. It applies {@link deburr}, lowercases the result unless `lower` is `false`,
+ * drops default-ignorable code points (soft hyphen, ZWNJ, variation selectors, Hangul fillers) and
+ * apostrophes inside words, and then joins runs of Unicode letters, marks and digits with `-`.
+ * Letters of other scripts are kept.
  * @param s The string to slugify.
  * @param options `lower`.
  * @returns The slug.

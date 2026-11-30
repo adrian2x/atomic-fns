@@ -1,6 +1,6 @@
 import { round } from "./round.ts";
 
-/** Adds the numbers of `values` from left to right and counts them. */
+/** Adds the numbers in `values` from left to right and counts them. */
 function total(
 	values: Iterable<number>,
 	name: string,
@@ -23,12 +23,12 @@ function total(
 }
 
 /**
- * Adds the numbers of an iterable from left to right, as a loop with `+` does; an empty iterable
- * sums to `0`. For a correctly rounded total, use `Math.sumPrecise` where the runtime has it.
+ * Adds the numbers in an iterable from left to right, like a loop with `+`; an empty iterable sums
+ * to `0`. For a correctly rounded total, use `Math.sumPrecise` where the runtime supports it.
  * @param values The numbers to add.
  * @returns The total.
- * @throws {TypeError} when `values` is not iterable, `null` and `undefined` included (lodash
- * sums those to `0`), or holds a non-number.
+ * @throws {TypeError} when `values` is not iterable (including `null` and `undefined`, which lodash
+ * sums to `0`) or contains a non-number.
  * @example
  * ```ts
  * sum([4, 2, 8, 6]); // 20
@@ -40,11 +40,11 @@ export function sum(values: Iterable<number>): number {
 }
 
 /**
- * Averages the numbers of an iterable; an empty iterable gives `NaN`, as in lodash.
+ * Averages the numbers in an iterable; an empty iterable returns `NaN`, as in lodash.
  * @param values The numbers to average.
  * @returns The arithmetic mean.
- * @throws {TypeError} when `values` is not iterable, `null` and `undefined` included (lodash
- * averages those to `NaN`), or holds a non-number.
+ * @throws {TypeError} when `values` is not iterable (including `null` and `undefined`, which lodash
+ * averages to `NaN`) or contains a non-number.
  * @example
  * ```ts
  * mean([4, 2, 8, 6]); // 5
@@ -58,7 +58,9 @@ export function mean(values: Iterable<number>): number {
 
 /** Options for {@link formatBytes}. */
 export interface FormatBytesOptions {
-	/** A BCP 47 tag or list of tags for the number, as `Intl.NumberFormat` takes. */
+	/**
+	 * A BCP 47 tag or list of tags for formatting the number, as `Intl.NumberFormat` accepts them.
+	 */
 	locale?: Intl.LocalesArgument;
 	/** Use powers of 1024 and IEC units (`KiB`, `MiB`) instead of powers of 1000 (`kB`, `MB`). */
 	binary?: boolean;
@@ -87,7 +89,7 @@ const BINARY_UNITS = [
 	"YiB",
 ] as const;
 
-/** Fraction digits that show three significant digits below 1000 and none above. */
+/** Fraction digits needed to show three significant digits below 1000 and none above. */
 function fractionDigits(size: number): number {
 	if (size < 10) return 2;
 	if (size < 100) return 1;
@@ -99,7 +101,10 @@ function roundSize(size: number): number {
 }
 
 const MAX_CACHED_FORMATS = 64;
-/** Formats by fraction digits and locale tag, cleared when full since locales may come from requests. */
+/**
+ * Formatters keyed by fraction digits and locale tag; cleared when full since locales may come from
+ * requests.
+ */
 const formats = new Map<string, Intl.NumberFormat>();
 
 function numberFormat(
@@ -121,10 +126,10 @@ function numberFormat(
 }
 
 /**
- * Formats a byte count for people: powers of 1000 with SI units by default, or powers of 1024
- * with IEC units when `binary` is set, rounded to about three significant digits. The number is
- * formatted with `Intl.NumberFormat` for `locale`; the unit symbol follows after a space. Bytes
- * past the yottabyte keep the largest unit.
+ * Formats a byte count as a human-readable string, rounded to about three significant digits. Uses
+ * powers of 1000 with SI units by default, or powers of 1024 with IEC units when `binary` is set.
+ * The number is formatted with `Intl.NumberFormat` using `locale`, followed by a space and the unit
+ * symbol. Values past the yottabyte keep the largest unit.
  * @param n The byte count; may be negative or fractional.
  * @param options `locale` and `binary`.
  * @returns The formatted size.
@@ -150,7 +155,7 @@ export function formatBytes(n: number, options?: FormatBytesOptions): string {
 		exponent++;
 		rounded = roundSize(size / base ** exponent);
 	}
-	// `|| 0` turns the -0 of a negative size that rounds to zero into 0.
+	// `|| 0` converts -0 to 0 when a negative size rounds to zero.
 	const value = (n < 0 ? -rounded : rounded) || 0;
 	const formatted = numberFormat(
 		options?.locale,

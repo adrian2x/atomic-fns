@@ -21,8 +21,8 @@ function upperFirstLowerRest(part: string): string {
 }
 
 /**
- * Converts a string to camel case: the words of {@link words}, without apostrophes, the first
- * lowercased and each later one with its first code point uppercased.
+ * Converts a string to camel case using the words from {@link words}, without apostrophes. The
+ * first word is lowercased and each subsequent word has its first code point uppercased.
  * @param s The string to convert.
  * @returns The camel-cased string.
  * @example
@@ -38,9 +38,9 @@ export function camelCase(s: unknown): string {
 }
 
 /**
- * Converts a string to Pascal case: as {@link camelCase}, with the first word capitalized too.
- * Each first code point is uppercased, as lodash's `upperFirst` does, not titlecased: `ǆemal`
- * becomes `Ǆemal`.
+ * Converts a string to Pascal case: like {@link camelCase}, but with the first word capitalized
+ * too. Each word's first code point is uppercased rather than titlecased, as lodash's `upperFirst`
+ * does: `ǆemal` becomes `Ǆemal`.
  * @param s The string to convert.
  * @returns The Pascal-cased string.
  * @example
@@ -79,9 +79,9 @@ export function kebabCase(s: unknown): string {
 }
 
 /**
- * Converts a string to start case: the words joined with spaces, each with its first code point
- * uppercased and the rest kept, as lodash does. Uppercased, not titlecased: `ǆemal` becomes
- * `Ǆemal`, where {@link capitalize} gives `ǅemal`.
+ * Converts a string to start case by joining the words with spaces, uppercasing each word's first
+ * code point and keeping the rest unchanged, as lodash does. The first code point is uppercased
+ * rather than titlecased: `ǆemal` becomes `Ǆemal`, whereas {@link capitalize} gives `ǅemal`.
  * @param s The string to convert.
  * @returns The start-cased string.
  * @example
@@ -100,7 +100,7 @@ export function startCase(s: unknown): string {
 		.join(" ");
 }
 
-/** Unicode titlecase forms, keyed by lowercase, that no uppercase or range rule can derive. */
+/** Unicode titlecase forms that no uppercase or range rule can derive, keyed by lowercase. */
 const TITLECASE_FIRST: Readonly<Record<string, string>> = Object.freeze({
 	"\u0149": "\u02BCN",
 	"\u01C6": "\u01C5",
@@ -143,14 +143,15 @@ function titleCaseFirstChar(ch: string): string {
 		return String.fromCodePoint(cp + YPOGEGRAMMENI_TITLECASE_OFFSET);
 	}
 	const upper = ch.toUpperCase();
-	// Multi-char uppercase (e.g. ß -> SS): titlecase is first upper + rest lower.
+	// Multi-char uppercase (e.g. ß -> SS): titlecase uppercases the first character and lowercases
+	// the rest.
 	return upper.length > 1 ? upper[0] + upper.slice(1).toLowerCase() : upper;
 }
 
 /**
  * Converts the first code point to Unicode title case and the rest to lower case. Digraphs take
- * their titlecase form (`ǆ` becomes `ǅ`), and a final sigma lowercases in context. The mapping is
- * the locale-independent Unicode default, so the result is the same on every host.
+ * their titlecase form (`ǆ` becomes `ǅ`), and a final sigma lowercases in context. Uses the
+ * locale-independent Unicode default mapping, so the result is the same on every host.
  * @param s The string to capitalize.
  * @returns The capitalized string.
  * @example

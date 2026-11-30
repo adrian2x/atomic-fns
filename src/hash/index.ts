@@ -1,5 +1,5 @@
 /**
- * String, structural and cryptographic hashes, and a stable JSON form.
+ * String, structural and cryptographic hashes, plus a stable JSON form.
  * @module hash
  */
 export { type DigestAlgorithm, digest } from "./digest.ts";

@@ -9,13 +9,13 @@ import {
 import { walkArrayIndices } from "../internal/sparse.ts";
 import { hashString } from "./hashString.ts";
 
-/** Levels below the root a hash reads; deeper structure counts only by its kind. */
+/** Number of levels below the root that a hash reads; deeper structure counts only by its kind. */
 const UNFOLD_DEPTH = 8;
 
-/** Past this many objects a hash stops remembering them; only time grows, not memory. */
+/** Past this many objects, a hash stops tracking them; only time grows, not memory. */
 const MAX_TRACKED_OBJECTS = 2 ** 24;
 
-/** Seeds that keep the hash of one kind apart from another's. */
+/** Seeds that separate hashes of one kind from those of another. */
 const Tag = {
 	Undefined: 4097,
 	Null: 4098,
@@ -77,8 +77,8 @@ function identityOf(value: WeakKey): number {
 }
 
 /**
- * A registered symbol by its key; any other by identity where the runtime can hold it weakly, and
- * by its description where it cannot, so that hashing never keeps a symbol alive.
+ * A registered symbol by its key; any other symbol by identity where the runtime can hold it
+ * weakly, and by its description where it cannot, so hashing never keeps a symbol alive.
  */
 function symbolHash(value: symbol): number {
 	const key = Symbol.keyFor(value);
@@ -88,7 +88,7 @@ function symbolHash(value: symbol): number {
 	return mix(Tag.Symbol, identityOf(value));
 }
 
-/** By SameValueZero: `0` and `-0` share a hash, and so do all NaNs. */
+/** By SameValueZero: `0` and `-0` share a hash, as do all NaNs. */
 function numberHash(value: number): number {
 	if (value !== value) return Tag.NaN;
 	return mix(Tag.Number, hashString(String(value === 0 ? 0 : value)));
@@ -120,7 +120,7 @@ function bytesHash(bytes: Uint8Array): number {
 	return state;
 }
 
-/** What a container hashes to once the levels a hash reads run out. */
+/** What a container hashes to once a hash runs out of levels to read. */
 const CONTAINER_TAGS = {
 	plain: Tag.Plain,
 	array: Tag.Array,
@@ -129,7 +129,7 @@ const CONTAINER_TAGS = {
 	error: Tag.Error,
 } as const;
 
-/** One `hash` call: hashes of shared objects, by how many levels were left below them. */
+/** For a single `hash` call: hashes of shared objects, by how many levels were left below them. */
 class Unfolding {
 	readonly #memo = new Map<object, (number | undefined)[]>();
 
@@ -177,7 +177,7 @@ class Unfolding {
 		}
 	}
 
-	/** The kinds that hold other values, read one level further down. */
+	/** The kinds that hold other values and are read one level further down. */
 	#container(
 		value: object,
 		kind: keyof typeof CONTAINER_TAGS,
@@ -205,7 +205,10 @@ class Unfolding {
 		}
 	}
 
-	/** Name, message, an own `cause` and own enumerable properties, as `isEqual` compares errors. */
+	/**
+	 * Name, message, an own `cause` and own enumerable properties, matching how `isEqual` compares
+	 * errors.
+	 */
 	#error(value: Error, below: number): number {
 		const cause = Object.hasOwn(value, "cause")
 			? this.of(value.cause, below)
@@ -234,7 +237,7 @@ class Unfolding {
 		return mix(mix(Tag.Plain, count), sum);
 	}
 
-	/** `undefined` and holes add nothing, since `isEqual` takes a hole to equal `undefined`. */
+	/** `undefined` and holes add nothing, since `isEqual` treats a hole as equal to `undefined`. */
 	#array(value: unknown[], below: number, tag: number): number {
 		let sum = 0;
 		let i = 0;
@@ -267,14 +270,14 @@ class Unfolding {
  * Structural hash, consistent with `isEqual`: whenever `isEqual(a, b)` is true, `hash(a)` equals
  * `hash(b)`, so values can be bucketed before they are compared. It reads the kinds `isEqual`
  * compares by content (plain objects, arrays, `Map`, `Set`, Dates, RegExps, buffers, typed arrays,
- * boxed primitives, errors, `arguments`), key order aside; class instances, functions,
+ * boxed primitives, errors and `arguments`), ignoring key order. Class instances, functions,
  * unregistered symbols and `Map` keys or `Set` members that are objects hash by identity, which
  * holds only for the life of the process. Not cryptographic, and not resistant to keys crafted to
  * collide.
  *
- * It reads at most 8 levels below the root, and structure deeper than that counts only by its
- * kind. So cyclic values that `isEqual` equates hash alike, and `hash`, unlike the other deep walks,
- * never throws on deep input.
+ * It reads at most 8 levels below the root; deeper structure counts only by its kind. As a result,
+ * cyclic values that `isEqual` considers equal produce the same hash, and unlike the other deep
+ * walks, `hash` never throws on deep input.
  * @param value Any value.
  * @returns An unsigned 32-bit integer.
  * @example

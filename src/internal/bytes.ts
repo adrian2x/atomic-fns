@@ -15,7 +15,7 @@ export function bytesToHex(bytes: Uint8Array): string {
 	return out;
 }
 
-/** UTF-8 bytes of `text`, with lone surrogates as U+FFFD, as `TextEncoder` writes them. */
+/** UTF-8 bytes of `text`, replacing lone surrogates with U+FFFD just as `TextEncoder` does. */
 export function utf8(text: string): Uint8Array {
 	return new TextEncoder().encode(text);
 }

@@ -8,7 +8,7 @@ function step(state: number, byte: number): number {
 
 /**
  * 32-bit FNV-1a hash of the UTF-8 bytes of `str`, so it matches FNV-1a in other languages. Lone
- * surrogates count as U+FFFD, as `TextEncoder` writes them. Fast and well spread, but not
+ * surrogates count as U+FFFD, just as `TextEncoder` writes them. Fast and well distributed, but not
  * cryptographic.
  * @param str The string to hash.
  * @returns An unsigned 32-bit integer.
@@ -22,8 +22,8 @@ export function hashString(str: string): number {
 	if (typeof str !== "string")
 		throw new TypeError("hashString expects a string");
 	let state = FNV_OFFSET;
-	// Encodes in place rather than through `TextEncoder`: `hash` calls this for every string and
-	// number it meets, and an allocation per call made it about five times slower.
+	// Encodes in place rather than using `TextEncoder`: `hash` calls this for every string and number
+	// it encounters, and an allocation per call made it about five times slower.
 	for (let i = 0; i < str.length; i++) {
 		let code = str.charCodeAt(i);
 		if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
