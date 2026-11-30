@@ -10,10 +10,7 @@ export function isCanonicalArrayIndex(key: string): boolean {
 }
 
 /** Own enumerable array indices at or after `start`, in `Object.keys` order. */
-export function arrayIndicesFrom(
-	arr: readonly unknown[],
-	start: number,
-): number[] {
+function arrayIndicesFrom(arr: readonly unknown[], start: number): number[] {
 	const indices: number[] = [];
 	for (const key of Object.keys(arr)) {
 		if (!isCanonicalArrayIndex(key)) continue;
@@ -24,11 +21,11 @@ export function arrayIndicesFrom(
 }
 
 /** A present index, or a contiguous hole run `[start, end)`. */
-export type ArrayWalkEvent =
+type ArrayWalkEvent =
 	| { readonly kind: "value"; readonly index: number; readonly value: unknown }
 	| { readonly kind: "holeRun"; readonly start: number; readonly end: number };
 
-export type ArrayIndexWalkEvent =
+type ArrayIndexWalkEvent =
 	| { readonly kind: "index"; readonly index: number }
 	| { readonly kind: "holeRun"; readonly start: number; readonly end: number };
 
@@ -36,7 +33,7 @@ export type ArrayIndexWalkEvent =
  * Number of holes a walk may visit one by one (beyond one per element seen) before switching to
  * Object.keys.
  */
-export const HOLE_BUDGET_BEFORE_KEYS = 256;
+const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
  * Walks the own enumerable indices of `arr` (the set `Object.keys` lists) without expanding huge
@@ -103,10 +100,10 @@ export function walkArray(
 }
 
 /** Absolute length at or below which per-index consumers never treat an array as huge-sparse. */
-export const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
+const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 
 /** Slack added to twice the own index count in the huge-sparse test. */
-export const HUGE_SPARSE_SLACK = 1024;
+const HUGE_SPARSE_SLACK = 1024;
 
 /**
  * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds `2 * ownIndexCount`
@@ -114,7 +111,7 @@ export const HUGE_SPARSE_SLACK = 1024;
  * holes. Counts via {@link walkArrayIndices}, stopping early for a dense array as soon as its own
  * indices prove it cannot qualify.
  */
-export function isHugeSparse(arr: readonly unknown[]): boolean {
+function isHugeSparse(arr: readonly unknown[]): boolean {
 	const len = arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	// own > (len - SLACK) / 2  =>  len < 2 * own + SLACK, so the final test is false: stop there.

@@ -74,7 +74,7 @@
 		"typecheck": "tsc -p .",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/declaration-imports.ts",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
 		"test:dist": "node scripts/check-dist.ts",
 		"test:consumer": "node scripts/check-consumer.ts",
 		"lint:pkg": "npm exec -- publint --strict && npm exec -- attw --pack . --profile esm-only",

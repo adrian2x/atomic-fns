@@ -15,11 +15,8 @@ import {
 import {
 	assertNotHugeSparse,
 	isCanonicalArrayIndex,
-	isHugeSparse,
 	walkArray,
 	walkArrayIndices,
-	type ArrayIndexWalkEvent,
-	type ArrayWalkEvent,
 } from "../src/internal/sparse.ts";
 import { truncateForError } from "../src/internal/truncate.ts";
 import {
@@ -202,7 +199,7 @@ describe("sparse arrays", () => {
 		({ length, indices, expected }) => {
 			const arr = new Array<unknown>(length);
 			for (const index of indices) arr[index] = index;
-			const seen: ArrayIndexWalkEvent[] = [];
+			const seen: unknown[] = [];
 
 			walkArrayIndices(arr, (event) => {
 				seen.push(event);
@@ -212,23 +209,26 @@ describe("sparse arrays", () => {
 		},
 	);
 
-	function walkEvents(arr: unknown[]): ArrayWalkEvent[] {
-		const events: ArrayWalkEvent[] = [];
+	function walkEvents(arr: unknown[], stopAfter = Infinity) {
+		const events: unknown[] = [];
 		walkArray(arr, (ev) => {
 			events.push(ev);
+			if (events.length >= stopAfter) return false;
 		});
 		return events;
 	}
 
+	const hugeWalkEvents = [
+		{ kind: "value", index: 0, value: "x" },
+		{ kind: "holeRun", start: 1, end: 1e9 },
+		{ kind: "value", index: 1e9, value: "y" },
+		{ kind: "holeRun", start: 1e9 + 1, end: 4e9 },
+		{ kind: "value", index: 4e9, value: "admin" },
+		{ kind: "holeRun", start: 4e9 + 1, end: 4_294_967_294 },
+	];
+
 	it("walkArray reports values and hole runs without visiting each hole", () => {
-		expect(walkEvents(hugeSparse())).toEqual([
-			{ kind: "value", index: 0, value: "x" },
-			{ kind: "holeRun", start: 1, end: 1e9 },
-			{ kind: "value", index: 1e9, value: "y" },
-			{ kind: "holeRun", start: 1e9 + 1, end: 4e9 },
-			{ kind: "value", index: 4e9, value: "admin" },
-			{ kind: "holeRun", start: 4e9 + 1, end: 4_294_967_294 },
-		]);
+		expect(walkEvents(hugeSparse())).toEqual(hugeWalkEvents);
 	});
 
 	it("walkArray reports one hole run when no element follows the switch to Object.keys", () => {
@@ -237,6 +237,12 @@ describe("sparse arrays", () => {
 		expect(walkEvents(tail)).toEqual([
 			{ kind: "value", index: 0, value: "a" },
 			{ kind: "holeRun", start: 1, end: 1000 },
+		]);
+	});
+
+	it("walkArray reports an array with no own indices as one hole run", () => {
+		expect(walkEvents(new Array(300))).toEqual([
+			{ kind: "holeRun", start: 0, end: 300 },
 		]);
 	});
 
@@ -262,15 +268,11 @@ describe("sparse arrays", () => {
 	});
 
 	it("walkArray stops after Object.keys when the visitor returns false", () => {
-		const events: ArrayWalkEvent[] = [];
-		walkArray(hugeSparse(), (ev) => {
-			events.push(ev);
-			return ev.kind === "holeRun" ? false : undefined;
-		});
-		expect(events).toEqual([
-			{ kind: "value", index: 0, value: "x" },
-			{ kind: "holeRun", start: 1, end: 1e9 },
-		]);
+		for (let stopAfter = 1; stopAfter <= hugeWalkEvents.length; stopAfter++) {
+			expect(walkEvents(hugeSparse(), stopAfter)).toEqual(
+				hugeWalkEvents.slice(0, stopAfter),
+			);
+		}
 	});
 
 	it("walkArray treats inherited and non-enumerable indices as holes at any spacing", () => {
@@ -312,18 +314,22 @@ describe("sparse arrays", () => {
 		}
 	});
 
-	it("isHugeSparse needs a length past 2^24 and mostly holes", {
+	it("assertNotHugeSparse checks length and density", {
 		timeout: 30_000,
 	}, () => {
 		const justOverLimit: unknown[] = [];
 		justOverLimit.length = 2 ** 24 + 1;
 		justOverLimit[0] = "x";
-		expect(isHugeSparse(justOverLimit)).toBe(true);
+		expect(() => assertNotHugeSparse(justOverLimit)).toThrow(
+			new RangeError("sparse array too large"),
+		);
 		const atLimit: unknown[] = [];
 		atLimit.length = 2 ** 24;
 		atLimit[0] = "x";
-		expect(isHugeSparse(atLimit)).toBe(false);
-		expect(isHugeSparse(new Array(2 ** 24 + 1).fill(0))).toBe(false);
+		expect(() => assertNotHugeSparse(atLimit)).not.toThrow();
+		expect(() =>
+			assertNotHugeSparse(new Array(2 ** 24 + 1).fill(0)),
+		).not.toThrow();
 	});
 
 	it("assertNotHugeSparse throws only for a huge sparse array", () => {

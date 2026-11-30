@@ -1,4 +1,4 @@
-import { assertNotHugeSparse, walkArray } from "./arrayKeys.ts";
+import { assertNotHugeSparse, walkArray } from "../../internal/sparse.ts";
 
 function isIterable(x: unknown): x is Iterable<unknown> {
 	if (x == null) return false;
@@ -68,7 +68,10 @@ export function forEachArrayElement<T>(
 	visit: (value: T, index: number) => boolean | undefined,
 ): void {
 	walkArray(arr, (ev) => {
-		if (ev.kind === "value") return visit(ev.value as T, ev.index);
-		return visit(undefined as T, ev.start);
+		const result =
+			ev.kind === "value"
+				? visit(ev.value as T, ev.index)
+				: visit(undefined as T, ev.start);
+		return result === false ? false : undefined;
 	});
 }

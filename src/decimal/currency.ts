@@ -4,7 +4,7 @@ import {
 	type DivideOptions,
 	type RoundingMode,
 } from "./decimal.ts";
-import { quoteForError } from "./internal/echo.ts";
+import { truncateForError } from "../internal/truncate.ts";
 import { isoMinorUnits } from "./internal/minor-units.ts";
 
 /**
@@ -88,7 +88,7 @@ export class Currency {
 		}
 		if (!CURRENCY_CODE.test(currency)) {
 			throw new RangeError(
-				`currency must be a three-letter ISO 4217 code, not ${quoteForError(currency)}`,
+				`currency must be a three-letter ISO 4217 code, not ${truncateForError(currency)}`,
 			);
 		}
 		this.#amount = amount instanceof Decimal ? amount : new Decimal(amount);

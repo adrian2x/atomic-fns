@@ -1,5 +1,5 @@
 import { type Comparator, defaultCompare } from "../internal/compare.ts";
-import { assertNotHugeSparse } from "./internal/arrayKeys.ts";
+import { assertNotHugeSparse } from "../internal/sparse.ts";
 
 /**
  * Check the search bounds and return the exclusive end: `hi` clamped to the length of `array`, or

@@ -102,8 +102,8 @@ describe("construction", () => {
 		expect(() => d(bad)).toThrow(
 			`invalid decimal string: "${"1".repeat(40)}"...`,
 		);
-		expect(() => d(`${"😀".repeat(30)}`)).toThrow(
-			`invalid decimal string: "${"😀".repeat(20)}"...`,
+		expect(() => d(`${"x".repeat(39)}😀`)).toThrow(
+			`invalid decimal string: "${"x".repeat(39)}"...`,
 		);
 	});
 

@@ -1,5 +1,5 @@
 import { bitLength } from "./internal/bits.ts";
-import { quoteForError } from "./internal/echo.ts";
+import { truncateForError } from "../internal/truncate.ts";
 import { isqrtRoot } from "./internal/isqrt.ts";
 import { canonicalLocales } from "./internal/locale.ts";
 import { pow10, pow10Squares } from "./internal/pow10.ts";
@@ -384,7 +384,7 @@ export class Decimal {
 		if (dotted) {
 			return Decimal.#parseParts(dotted[1], "0", dotted[2], dotted[3]);
 		}
-		throw new RangeError(`invalid decimal string: ${quoteForError(value)}`);
+		throw new RangeError(`invalid decimal string: ${truncateForError(value)}`);
 	}
 
 	static #parseParts(
@@ -826,7 +826,7 @@ export class Decimal {
 	toBigInt(): bigint {
 		if (this.#e < 0) {
 			throw new RangeError(
-				`${quoteForError(this.toString())} is not an integer`,
+				`${truncateForError(this.toString())} is not an integer`,
 			);
 		}
 		return this.#i * pow10(this.#e);
