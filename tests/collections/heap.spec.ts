@@ -59,6 +59,25 @@ function heapWithHighIndex(compare: (a: number, b: number) => number) {
 }
 
 describe("Heap", () => {
+	it("preserves the comparator receiver for the parent check in delete", () => {
+		const receivers: (Heap<number> | undefined)[] = [];
+		const heap = new Heap(
+			[1, 2, 3],
+			function (this: Heap<number> | undefined, a, b) {
+				receivers.push(this);
+				return a - b;
+			},
+		);
+		expect(receivers.length).toBeGreaterThan(0);
+		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
+
+		receivers.length = 0;
+		expect(heap.delete(2)).toBe(true);
+		expect(receivers).toHaveLength(1);
+		expect(receivers[0]).toBe(heap);
+		expect([...heap]).toEqual([1, 3]);
+	});
+
 	it.each(["clear", "push", "pop", "delete"] as const)(
 		"rejects comparator reentry through %s and preserves contents",
 		(method) => {

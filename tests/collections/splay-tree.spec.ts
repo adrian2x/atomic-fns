@@ -109,11 +109,16 @@ describe("SplayTree", () => {
 		}
 	});
 
-	it.each(["delete", "lower", "higher"] as const)(
+	it.each(["delete", "lower", "higher", "set"] as const)(
 		"rejects comparator reentry through %s during the first insertion",
 		(method) => {
+			let armed = true;
 			const tree = new SplayTree<number, number>([], (a, b) => {
-				tree[method](a);
+				if (armed) {
+					armed = false;
+					if (method === "set") tree.set(2, 2);
+					else tree[method](a);
+				}
 				return a - b;
 			});
 			expect(() => tree.set(1, 1)).toThrow(TypeError);

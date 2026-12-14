@@ -233,7 +233,23 @@ it("honors a custom iterator on a huge foreign array", () => {
 	expect([...new Deque(source)]).toEqual([[3, 5]]);
 });
 
-it("uses legacy index presence with a native foreign array iterator", () => {
+it("preserves the sparse shortcut for the local native array iterator", () => {
+	const source = new Array<number>(2 ** 25);
+	Object.defineProperty(source, 0, { value: 1 });
+	Object.setPrototypeOf(
+		source,
+		Object.create(Array.prototype, { 1: { value: 2 } }),
+	);
+	Object.defineProperty(source, 1024, {
+		get() {
+			throw new Error("read hidden index after sparse switch");
+		},
+	});
+	source[2048] = 3;
+	expect([...new FrozenSet(source)]).toEqual([1, 2, undefined, 3]);
+});
+
+it("propagates a getter error from a native foreign array iterator", () => {
 	const source = runInNewContext(`
 		const array = Array(2 ** 25);
 		Object.defineProperty(array, 0, { value: 1 });
@@ -246,7 +262,9 @@ it("uses legacy index presence with a native foreign array iterator", () => {
 		array[2048] = 3;
 		array;
 	`) as number[];
-	expect([...new FrozenSet(source)]).toEqual([1, 2, undefined, 3]);
+	expect(() => new FrozenSet(source)).toThrow(
+		"read hidden index after sparse switch",
+	);
 });
 
 it("guards or consumes the same resolved iterator in Deque and FrozenSet", () => {

@@ -112,15 +112,16 @@ export class Heap<T> {
 		if (compareFn != null && typeof compareFn !== "function") {
 			throw new TypeError("comparator must be a function");
 		}
+		const owner = this;
 		this.#compare =
 			compareFn == null
 				? defaultCompare
-				: (a, b) => {
-						this.#comparing = true;
+				: function (this: Heap<T> | undefined, a, b) {
+						owner.#comparing = true;
 						try {
-							return compareFn(a, b);
+							return Reflect.apply(compareFn, this, [a, b]);
 						} finally {
-							this.#comparing = false;
+							owner.#comparing = false;
 						}
 					};
 		this.#checksItems = compareFn == null;
