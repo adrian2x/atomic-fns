@@ -18,15 +18,16 @@ import {
 import { isEnumerable } from "../internal/keys.ts";
 import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
 import {
+	ArrayIndexCursor,
 	growArray,
 	isCanonicalArrayIndex,
-	walkArrayIndices,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 interface Copies extends Map<object, unknown> {
 	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
 	buffers?: Map<ArrayBufferLike, ArrayBufferLike>;
+	pendingViews?: Set<object>;
 }
 
 const dateTime = Date.prototype.getTime;
@@ -61,6 +62,8 @@ const VIEW_CONSTRUCTORS = new Map<string, TypedArrayConstructor>([
 /** Which own enumerable keys {@link copyKeys} copies besides symbols. */
 type StringKeys = "all" | "non-index" | "none";
 
+type CloneFrame<Result = unknown> = Generator<unknown, Result, unknown>;
+
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
 	const proto: unknown = Object.getPrototypeOf(out);
 	// Only an ordinary prototype chain lets `in` rule out setters without running proxy traps.
@@ -81,22 +84,21 @@ function defineValue(out: object, key: PropertyKey, value: unknown): void {
 	});
 }
 
-function copyKeys(
+function* copyKeys(
 	src: object,
 	out: object,
-	copies: Copies,
 	strings: StringKeys,
-): void {
+): CloneFrame<void> {
 	const record = src as Record<PropertyKey, unknown>;
 	if (strings !== "none") {
 		for (const key of Object.keys(src)) {
 			if (strings === "non-index" && isCanonicalArrayIndex(key)) continue;
-			defineValue(out, key, cloneValue(record[key], copies));
+			defineValue(out, key, yield record[key]);
 		}
 	}
 	for (const sym of Object.getOwnPropertySymbols(src)) {
 		if (!isEnumerable(src, sym)) continue;
-		defineValue(out, sym, cloneValue(record[sym], copies));
+		defineValue(out, sym, yield record[sym]);
 	}
 }
 
@@ -106,18 +108,22 @@ function withPrototype<T extends object>(out: T, src: object): T {
 	return out;
 }
 
-function finish<T extends object>(
+function* finish<T extends object>(
 	src: object,
 	out: T,
 	copies: Copies,
 	strings: StringKeys,
-): T {
+): CloneFrame<T> {
 	copies.set(src, out);
-	copyKeys(src, out, copies, strings);
+	yield* copyKeys(src, out, strings);
 	return out;
 }
 
-function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
+function* cloneBuffer(
+	src: ArrayBufferLike,
+	copies: Copies,
+	view?: ArrayBufferView,
+): CloneFrame<ArrayBufferLike> {
 	const buffers = (copies.buffers ??= new Map());
 	const known = buffers.get(src);
 	if (known !== undefined) return known;
@@ -145,17 +151,29 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	buffers.set(src, out);
 	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
 	const tag = nativeTag(src);
-	return tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]"
-		? finish(src, out, copies, "all")
-		: out;
+	if (tag !== "[object ArrayBuffer]" && tag !== "[object SharedArrayBuffer]")
+		return out;
+	if (view === undefined) return yield* finish(src, out, copies, "all");
+
+	// A back edge can reach the view before its dimensions are sampled.
+	const pendingViews = (copies.pendingViews ??= new Set());
+	pendingViews.add(view);
+	try {
+		return yield* finish(src, out, copies, "all");
+	} finally {
+		pendingViews.delete(view);
+	}
 }
 
-function cloneView(src: ArrayBufferView, copies: Copies): unknown {
+function* cloneView(src: ArrayBufferView, copies: Copies): CloneFrame {
 	const name = typedArrayName(src);
-	const buffer = cloneBuffer(viewBuffer(src), copies);
-	// The buffer's own keys can lead back to this view, in which case it has already been copied.
+	const buffer = yield* cloneBuffer(viewBuffer(src), copies, src);
+	// A back edge allocates the view, but its own children belong at the original depth.
 	const known = copies.get(src);
-	if (known !== undefined) return known;
+	if (known !== undefined) {
+		yield* copyKeys(src, known as object, "none");
+		return known;
+	}
 	let offset = 0;
 	let byteLength = 0;
 	try {
@@ -180,19 +198,19 @@ function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 			Math.floor(byteLength / ctor.BYTES_PER_ELEMENT),
 		);
 	}
-	return finish(src, withPrototype(out, src), copies, "none");
+	withPrototype(out, src);
+	copies.set(src, out);
+	if (!copies.pendingViews?.has(src)) yield* copyKeys(src, out, "none");
+	return out;
 }
 
-function cloneValue(value: unknown, copies: Copies): unknown {
-	if (value === null || typeof value !== "object") return value;
-	const known = copies.get(value);
-	if (known !== undefined) return known;
-	const src = value;
-	enterDepth();
+function* cloneObject(src: object, copies: Copies): CloneFrame {
+	const countDepth = !copies.pendingViews?.has(src);
+	if (countDepth) enterDepth();
 	try {
 		switch (kindOf(src)) {
 			case "plain":
-				return finish(
+				return yield* finish(
 					src,
 					Object.create(Object.getPrototypeOf(src) as object | null),
 					copies,
@@ -203,17 +221,17 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 				const out = withPrototype([] as unknown[], src);
 				copies.set(src, out);
 				const length = list.length;
-				walkArrayIndices(list, (event) => {
-					if (event.kind === "index")
-						defineValue(
-							out,
-							event.index,
-							cloneValue(list[event.index], copies),
-						);
-				});
+				const indices = new ArrayIndexCursor(list, list.length);
+				for (
+					let i = indices.nextOwnIndex();
+					i !== undefined;
+					i = indices.nextOwnIndex()
+				) {
+					defineValue(out, i, yield list[i]);
+				}
 				if (out.length < length)
 					growArray(out, length, Object.keys(out).length);
-				copyKeys(src, out, copies, "non-index");
+				yield* copyKeys(src, out, "non-index");
 				return out;
 			}
 			case "map": {
@@ -222,22 +240,22 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 				for (const [key, value] of mapEntries.call(src) as MapIterator<
 					[unknown, unknown]
 				>) {
-					mapSet.call(out, key, cloneValue(value, copies));
+					mapSet.call(out, key, yield value);
 				}
-				copyKeys(src, out, copies, "all");
+				yield* copyKeys(src, out, "all");
 				return out;
 			}
 			case "set": {
 				const out = withPrototype(new Set<unknown>(), src);
 				copies.set(src, out);
 				for (const value of setValues.call(src) as SetIterator<unknown>) {
-					setAdd.call(out, cloneValue(value, copies));
+					setAdd.call(out, yield value);
 				}
-				copyKeys(src, out, copies, "all");
+				yield* copyKeys(src, out, "all");
 				return out;
 			}
 			case "date":
-				return finish(
+				return yield* finish(
 					src,
 					withPrototype(new Date(dateTime.call(src)), src),
 					copies,
@@ -250,18 +268,19 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 					src,
 				);
 				copies.set(src, out);
-				out.lastIndex = cloneValue(re.lastIndex, copies) as number;
-				return finish(src, out, copies, "all");
+				out.lastIndex = (yield re.lastIndex) as number;
+				yield* copyKeys(src, out, "all");
+				return out;
 			}
 			case "buffer":
-				return cloneBuffer(src as ArrayBuffer | SharedArrayBuffer, copies);
+				return yield* cloneBuffer(src as ArrayBufferLike, copies);
 			case "view":
-				return cloneView(src as ArrayBufferView, copies);
+				return yield* cloneView(src as ArrayBufferView, copies);
 			case "boxed": {
 				const primitive = unbox(src);
 				const out = withPrototype(Object(primitive) as object, src);
 				// A String wrapper lists one index key per character; only its symbol keys are copied.
-				return finish(
+				return yield* finish(
 					src,
 					out,
 					copies,
@@ -272,7 +291,41 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 				return src;
 		}
 	} finally {
-		exitDepth();
+		if (countDepth) exitDepth();
+	}
+}
+
+function cloneValue(value: unknown): unknown {
+	const copies: Copies = new Map();
+	const frames: CloneFrame[] = [];
+	try {
+		while (true) {
+			if (value !== null && typeof value === "object") {
+				const known = copies.get(value);
+				if (known === undefined) {
+					frames.push(cloneObject(value, copies));
+					value = undefined;
+				} else {
+					value = known;
+				}
+			}
+			while (frames.length > 0) {
+				const step = frames[frames.length - 1].next(value);
+				value = step.value;
+				if (!step.done) break;
+				frames.pop();
+			}
+			if (frames.length === 0) return value;
+		}
+	} catch (error) {
+		while (frames.length > 0) {
+			try {
+				frames.pop()?.throw(error);
+			} catch {
+				// Resuming a suspended frame closes its iterators and propagates the error.
+			}
+		}
+		throw error;
 	}
 }
 
@@ -306,5 +359,5 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * ```
  */
 export function cloneDeep<T>(value: T): T {
-	return guardDepth(() => cloneValue(value, new Map())) as T;
+	return guardDepth(() => cloneValue(value)) as T;
 }
