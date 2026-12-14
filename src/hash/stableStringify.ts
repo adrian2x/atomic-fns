@@ -3,6 +3,15 @@ import { assertNotHugeSparse } from "../internal/sparse.ts";
 import { Ancestors, guardDepth } from "../internal/walk.ts";
 
 const isRawJSON = "isRawJSON" in JSON ? JSON.isRawJSON : undefined;
+const pushFrame = Array.prototype.push;
+
+interface Frame {
+	readonly holder: Record<string, unknown>;
+	keys: string[] | undefined;
+	length: number;
+	next: number;
+	first: boolean;
+}
 
 /**
  * The value JSON writes for `holder[key]`, after `toJSON` and unboxing. JSON unboxes numbers,
@@ -32,6 +41,7 @@ function writeIfSerializable(
 	value: unknown,
 	path: Ancestors,
 	out: string[],
+	frames: Frame[],
 ): boolean {
 	switch (typeof value) {
 		case "string":
@@ -60,36 +70,61 @@ function writeIfSerializable(
 	}
 	if (path.has(value))
 		throw new TypeError("stableStringify cannot serialize a cyclic structure");
+	const frame: Frame = {
+		holder: value as Record<string, unknown>,
+		keys: undefined,
+		length: 0,
+		next: 0,
+		first: true,
+	};
 	path.enter(value);
-	try {
-		if (Array.isArray(value)) {
-			assertNotHugeSparse(value);
-			const length = value.length;
-			out.push("[");
-			for (let i = 0; i < length; i++) {
-				if (i > 0) out.push(",");
-				const item = jsonValue(
-					value as unknown as Record<PropertyKey, unknown>,
-					String(i),
-				);
-				if (!writeIfSerializable(item, path, out)) out.push("null");
-			}
-			out.push("]");
-			return true;
-		}
-		const record = value as Record<PropertyKey, unknown>;
+	pushFrame.call(frames, frame);
+	if (Array.isArray(value)) {
+		assertNotHugeSparse(value);
+		frame.length = value.length;
+		out.push("[");
+	} else {
 		out.push("{");
-		let first = true;
-		for (const key of Object.keys(record).sort()) {
-			const mark = out.length;
-			out.push(first ? "" : ",", JSON.stringify(key), ":");
-			if (writeIfSerializable(jsonValue(record, key), path, out)) first = false;
-			else out.length = mark;
+		frame.keys = Object.keys(value).sort();
+		frame.length = frame.keys.length;
+	}
+	return true;
+}
+
+function write(value: unknown, out: string[]): boolean {
+	const path = new Ancestors();
+	const frames: Frame[] = [];
+	try {
+		if (!writeIfSerializable(jsonValue({ "": value }, ""), path, out, frames))
+			return false;
+		while (frames.length > 0) {
+			const frame = frames[frames.length - 1];
+			const { holder, keys } = frame;
+			if (frame.next < frame.length) {
+				const index = frame.next++;
+				if (keys === undefined) {
+					if (index > 0) out.push(",");
+					const item = jsonValue(holder, String(index));
+					if (!writeIfSerializable(item, path, out, frames)) out.push("null");
+				} else {
+					const key = keys[index];
+					const mark = out.length;
+					out.push(`${frame.first ? "" : ","}${JSON.stringify(key)}:`);
+					if (writeIfSerializable(jsonValue(holder, key), path, out, frames))
+						frame.first = false;
+					else out.length = mark;
+				}
+			} else {
+				out.push(keys === undefined ? "]" : "}");
+				frames.length--;
+				path.leave(holder);
+			}
 		}
-		out.push("}");
 		return true;
 	} finally {
-		path.leave(value);
+		for (let i = frames.length - 1; i >= 0; i--) {
+			path.leave(frames[i].holder);
+		}
 	}
 }
 
@@ -114,8 +149,6 @@ function writeIfSerializable(
  */
 export function stableStringify(value: unknown): string | undefined {
 	const out: string[] = [];
-	const wrote = guardDepth(() =>
-		writeIfSerializable(jsonValue({ "": value }, ""), new Ancestors(), out),
-	);
+	const wrote = guardDepth(() => write(value, out));
 	return wrote ? out.join("") : undefined;
 }
