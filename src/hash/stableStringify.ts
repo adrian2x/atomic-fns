@@ -1,9 +1,28 @@
 import { unbox } from "../internal/intrinsics.ts";
 import { assertNotHugeSparse } from "../internal/sparse.ts";
-import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
+import {
+	enterDepth,
+	exitDepth,
+	guardDepth,
+	revisitCost,
+} from "../internal/walk.ts";
 
 const isRawJSON = "isRawJSON" in JSON ? JSON.isRawJSON : undefined;
-const pushFrame = Array.prototype.push;
+const IndexMap = WeakMap;
+const pushFrame: (frames: Frame[], frame: Frame) => void =
+	Function.prototype.call.bind(Array.prototype.push);
+const popFrame: (frames: Frame[]) => void = Function.prototype.call.bind(
+	Array.prototype.pop,
+);
+const getLastIndex: (
+	indices: WeakMap<object, number>,
+	value: object,
+) => number | undefined = Function.prototype.call.bind(WeakMap.prototype.get);
+const setLastIndex: (
+	indices: WeakMap<object, number>,
+	value: object,
+	index: number,
+) => void = Function.prototype.call.bind(WeakMap.prototype.set);
 const { floor, min } = Math;
 
 interface Frame {
@@ -12,6 +31,12 @@ interface Frame {
 	length: number;
 	next: number;
 	first: boolean;
+}
+
+interface Walk {
+	readonly frames: Frame[];
+	readonly lastIndex: WeakMap<object, number>;
+	remaining: number;
 }
 
 /**
@@ -40,10 +65,8 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 
 function writeIfSerializable(
 	value: unknown,
-	path: Ancestors,
-	revisits: RevisitBudget,
+	walk: Walk,
 	out: string[],
-	frames: Frame[],
 ): boolean {
 	switch (typeof value) {
 		case "string":
@@ -70,8 +93,14 @@ function writeIfSerializable(
 		out.push(JSON.stringify(value));
 		return true;
 	}
-	if (path.has(value))
+	const { frames, lastIndex } = walk;
+	const index = frames.length;
+	// A saved index counts as active only while this object still occupies that frame.
+	const last = getLastIndex(lastIndex, value);
+	if (last !== undefined && last < index && frames[last].holder === value)
 		throw new TypeError("stableStringify cannot serialize a cyclic structure");
+	enterDepth();
+	if (last !== index) setLastIndex(lastIndex, value, index);
 	const frame: Frame = {
 		holder: value as Record<string, unknown>,
 		keys: undefined,
@@ -79,8 +108,7 @@ function writeIfSerializable(
 		next: 0,
 		first: true,
 	};
-	path.enter(value);
-	pushFrame.call(frames, frame);
+	pushFrame(frames, frame);
 	if (Array.isArray(value)) {
 		const length = +value.length;
 		frame.length = length > 0 ? min(floor(length), Number.MAX_SAFE_INTEGER) : 0;
@@ -91,66 +119,43 @@ function writeIfSerializable(
 		frame.keys = Object.keys(value).sort();
 		frame.length = frame.keys.length;
 	}
-	revisits.note(value, frame.length);
+	if (last !== undefined) {
+		walk.remaining -= revisitCost(frame.length);
+		if (walk.remaining < 0)
+			throw new RangeError("stableStringify shared expansion budget exceeded");
+	}
 	return true;
 }
 
 function write(value: unknown, out: string[]): boolean {
-	const path = new Ancestors();
-	const revisits = new RevisitBudget(
-		250_000,
-		"stableStringify shared expansion budget exceeded",
-	);
 	const frames: Frame[] = [];
-	try {
-		if (
-			!writeIfSerializable(
-				jsonValue({ "": value }, ""),
-				path,
-				revisits,
-				out,
-				frames,
-			)
-		)
-			return false;
-		while (frames.length > 0) {
-			const frame = frames[frames.length - 1];
-			const { holder, keys } = frame;
-			if (frame.next < frame.length) {
-				const index = frame.next++;
-				if (keys === undefined) {
-					if (index > 0) out.push(",");
-					const item = jsonValue(holder, String(index));
-					if (!writeIfSerializable(item, path, revisits, out, frames))
-						out.push("null");
-				} else {
-					const key = keys[index];
-					const mark = out.length;
-					out.push(`${frame.first ? "" : ","}${JSON.stringify(key)}:`);
-					if (
-						writeIfSerializable(
-							jsonValue(holder, key),
-							path,
-							revisits,
-							out,
-							frames,
-						)
-					)
-						frame.first = false;
-					else out.length = mark;
-				}
+	const walk: Walk = { frames, lastIndex: new IndexMap(), remaining: 250_000 };
+	if (!writeIfSerializable(jsonValue({ "": value }, ""), walk, out))
+		return false;
+	while (frames.length > 0) {
+		const frame = frames[frames.length - 1];
+		const { holder, keys } = frame;
+		if (frame.next < frame.length) {
+			const index = frame.next++;
+			if (keys === undefined) {
+				if (index > 0) out.push(",");
+				const item = jsonValue(holder, String(index));
+				if (!writeIfSerializable(item, walk, out)) out.push("null");
 			} else {
-				out.push(keys === undefined ? "]" : "}");
-				frames.length--;
-				path.leave(holder);
+				const key = keys[index];
+				const mark = out.length;
+				out.push(`${frame.first ? "" : ","}${JSON.stringify(key)}:`);
+				if (writeIfSerializable(jsonValue(holder, key), walk, out))
+					frame.first = false;
+				else out.length = mark;
 			}
-		}
-		return true;
-	} finally {
-		for (let i = frames.length - 1; i >= 0; i--) {
-			path.leave(frames[i].holder);
+		} else {
+			out.push(keys === undefined ? "]" : "}");
+			popFrame(frames);
+			exitDepth();
 		}
 	}
+	return true;
 }
 
 /**

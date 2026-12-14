@@ -664,6 +664,91 @@ describe("stableStringify", () => {
 		expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
 	});
 
+	it.each(["push", "pop"] as const)(
+		"keeps private frame %s calls out of getters' reach",
+		(method) => {
+			const intrinsic = Array.prototype[method];
+			const input = {
+				get a() {
+					Object.defineProperty(intrinsic, "call", {
+						configurable: true,
+						value() {
+							throw new Error("frame operation intercepted");
+						},
+					});
+					return [1];
+				},
+			};
+			let result: string | undefined;
+			try {
+				result = stableStringify(input);
+			} finally {
+				Reflect.deleteProperty(intrinsic, "call");
+			}
+			expect(result).toBe('{"a":[1]}');
+		},
+	);
+
+	it("keeps the original WeakMap for reentrant serialization", () => {
+		const original = globalThis.WeakMap;
+		const input = {
+			get a() {
+				globalThis.WeakMap = new Proxy(original, {
+					construct() {
+						throw new Error("replacement constructor");
+					},
+				});
+				try {
+					return stableStringify([]);
+				} finally {
+					globalThis.WeakMap = original;
+				}
+			},
+		};
+		expect(stableStringify(input)).toBe('{"a":"[]"}');
+	});
+
+	it("detects cycles when a getter replaces WeakMap.prototype.get", () => {
+		const get = WeakMap.prototype.get;
+		const cyclic = {
+			get self() {
+				WeakMap.prototype.get = () => undefined;
+				return cyclic;
+			},
+		};
+		expect(() => {
+			try {
+				stableStringify(cyclic);
+			} finally {
+				WeakMap.prototype.get = get;
+			}
+		}).toThrow(
+			new TypeError("stableStringify cannot serialize a cyclic structure"),
+		);
+	});
+
+	it("caps shared expansion when toJSON replaces WeakMap.prototype.set", () => {
+		const set = WeakMap.prototype.set;
+		const input: unknown[] = Array(250_003).fill([]);
+		input[0] = {
+			toJSON() {
+				WeakMap.prototype.set = function (this: WeakMap<object, number>) {
+					return this;
+				};
+				return 0;
+			},
+		};
+		expect(() => {
+			try {
+				stableStringify(input);
+			} finally {
+				WeakMap.prototype.set = set;
+			}
+		}).toThrow(
+			new RangeError("stableStringify shared expansion budget exceeded"),
+		);
+	});
+
 	it("caps a shared binary DAG and restores traversal state after failure", () => {
 		const leaf: unknown[] = [];
 		let dag = leaf;
@@ -678,6 +763,22 @@ describe("stableStringify", () => {
 		expect(stableStringify(deep)).toBe(
 			`${"[".repeat(1000)}${"]".repeat(1000)}`,
 		);
+	});
+
+	it("detects a cycle when a previously shared object is active at a new depth", () => {
+		let visits = 0;
+		const shared = {
+			get next(): unknown {
+				return ++visits === 3 ? shared : visits;
+			},
+		};
+
+		expect(() =>
+			stableStringify([shared, { first: shared, second: shared }]),
+		).toThrow(
+			new TypeError("stableStringify cannot serialize a cyclic structure"),
+		);
+		expect(visits).toBe(3);
 	});
 
 	it.each([

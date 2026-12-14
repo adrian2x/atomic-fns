@@ -66,6 +66,10 @@ export class Ancestors {
 const KEYS_PER_WORK_UNIT = 16;
 const { ceil, max } = Math;
 
+export function revisitCost(keyCount: number): number {
+	return max(1, ceil(keyCount / KEYS_PER_WORK_UNIT));
+}
+
 /**
  * A budget for walks that re-expand shared containers (`merge` copies a shared row once for each
  * place it appears). The first expansion of a container is free; each subsequent one costs one unit
@@ -89,7 +93,7 @@ export class RevisitBudget {
 			this.#seen.add(obj);
 			return;
 		}
-		this.#spent += max(1, ceil(keyCount / KEYS_PER_WORK_UNIT));
+		this.#spent += revisitCost(keyCount);
 		if (this.#spent > this.#limit) throw new RangeError(this.#message);
 	}
 }
