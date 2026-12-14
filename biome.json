@@ -1,61 +1,48 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.5/schema.json",
-  "assist": {
-    "enabled": false
-  },
-  "files": {
-    "includes": [
-      "src/**",
-      "tests/**",
-      "scripts/**",
-      "*.json",
-      "*.ts",
-      "!**/dist",
-      "!**/tsconfig.json"
-    ]
-  },
-  "formatter": {
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100
-  },
-  "javascript": {
-    "formatter": {
-      "semicolons": "asNeeded",
-      "quoteStyle": "single",
-      "trailingCommas": "none",
-      "arrowParentheses": "always",
-      "bracketSameLine": true
-    }
-  },
-  "linter": {
-    "rules": {
-      "preset": "recommended",
-      "complexity": {
-        "noArguments": "error"
-      },
-      "correctness": {
-        "noConstructorReturn": "off",
-        "noSwitchDeclarations": "off",
-        "noVoidTypeReturn": "off"
-      },
-      "style": {
-        "useExponentiationOperator": "error",
-        "useImportType": "error",
-        "useNodejsImportProtocol": "error",
-        "useTemplate": "error"
-      },
-      "suspicious": {
-        "noAssignInExpressions": "off",
-        "noControlCharactersInRegex": "off",
-        "noDoubleEquals": "off",
-        "noFallthroughSwitchClause": "off",
-        "noGlobalIsFinite": "error",
-        "noImplicitAnyLet": "off",
-        "noPrototypeBuiltins": "error",
-        "noSelfCompare": "off",
-        "noShadowRestrictedNames": "off"
-      }
-    }
-  }
+	"$schema": "https://biomejs.dev/schemas/2.6.5/schema.json",
+	"assist": {
+		"enabled": false
+	},
+	"files": {
+		"includes": [
+			"src/**",
+			"tests/**",
+			"scripts/**",
+			"bench/**",
+			"*.json",
+			"*.ts",
+			"!**/dist",
+			"!**/tsconfig.json"
+		]
+	},
+	"linter": {
+		"rules": {
+			"preset": "recommended",
+			"complexity": {
+				"noArguments": "error"
+			},
+			"correctness": {
+				"noConstructorReturn": "off",
+				"noSwitchDeclarations": "off",
+				"noVoidTypeReturn": "off"
+			},
+			"style": {
+				"useExponentiationOperator": "error",
+				"useImportType": "error",
+				"useNodejsImportProtocol": "error",
+				"useTemplate": "error"
+			},
+			"suspicious": {
+				"noAssignInExpressions": "off",
+				"noControlCharactersInRegex": "off",
+				"noDoubleEquals": "off",
+				"noFallthroughSwitchClause": "off",
+				"noGlobalIsFinite": "error",
+				"noImplicitAnyLet": "off",
+				"noPrototypeBuiltins": "error",
+				"noSelfCompare": "off",
+				"noShadowRestrictedNames": "off"
+			}
+		}
+	}
 }

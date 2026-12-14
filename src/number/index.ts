@@ -3,5 +3,5 @@
  * `formatBytes`.
  * @module number
  */
-export { ceil, clamp, floor, inRange, round } from './round.ts'
-export { type FormatBytesOptions, formatBytes, mean, sum } from './stats.ts'
+export { ceil, clamp, floor, inRange, round } from "./round.ts";
+export { type FormatBytesOptions, formatBytes, mean, sum } from "./stats.ts";
