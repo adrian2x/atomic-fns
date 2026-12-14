@@ -128,7 +128,7 @@ function typeProbes(
 // Exercise inference and extracted signatures against the declarations in the tarball.
 const compatibilityCalls = `
 import { entries, filter, includes, keys, map, partition, reduce, values } from "atomic-fns/collections";
-import { compose, flow } from "atomic-fns/function";
+import { compose, curry, flow } from "atomic-fns/function";
 import { get, type Path } from "atomic-fns";
 import { has, invert, mapKeys, mapValues, omit, omitBy, type Paths, type PickedBy, pick, pickBy, type PlainKey, set, unset } from "atomic-fns/object";
 
@@ -184,6 +184,172 @@ const forward: (value: number, suffix: string) => boolean =
 	flow([toText, length, (value) => value > 2]);
 const backward: (value: number, suffix: string) => boolean =
 	compose([(value) => value > 2, length, toText]);
+
+type CurryEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends
+	(<T>() => T extends B ? 1 : 2) ? true : false;
+type CurryCheck<T extends true> = T;
+const addTwo = (a: number, b: number) => a + b;
+const implicitAdd: import("atomic-fns/function").Curried<[number, number], number> = curry(addTwo);
+const implicitStage = implicitAdd(1);
+const implicitGroup = implicitAdd(1, 2);
+type CurryImplicitStage = CurryCheck<CurryEqual<typeof implicitStage, unknown>>;
+type CurryImplicitGroup = CurryCheck<CurryEqual<typeof implicitGroup, unknown>>;
+// @ts-expect-error An implicit arity requires narrowing before chaining.
+curry(addTwo)(1)(2);
+// @ts-expect-error Implicit arity still checks required slots.
+implicitAdd(1, undefined);
+const curriedAdd = curry(addTwo, 2);
+const curriedStages = curry(addTwo, 2)(1)(2);
+const curriedGroup = curriedAdd(1, 2);
+const reusableAdd = curriedAdd(1);
+const firstReuse = reusableAdd(2);
+const secondReuse = reusableAdd(3);
+type CurryStages = CurryCheck<CurryEqual<typeof curriedStages, number>>;
+type CurryGroup = CurryCheck<CurryEqual<typeof curriedGroup, number>>;
+type CurryFirstReuse = CurryCheck<CurryEqual<typeof firstReuse, number>>;
+type CurrySecondReuse = CurryCheck<CurryEqual<typeof secondReuse, number>>;
+// @ts-expect-error Undefined cannot occupy a required slot.
+curriedAdd(undefined)(2);
+// @ts-expect-error Undefined cannot occupy a required slot in a group.
+curriedAdd(1, undefined);
+
+function curryDefaults(a = 2, b: number) { return a + b; }
+const inferredDefault = curry(curryDefaults);
+const uncertainDefault = inferredDefault(1);
+type CurryUncertainDefault = CurryCheck<CurryEqual<typeof uncertainDefault, unknown>>;
+// @ts-expect-error fn.length can make the first call terminal.
+inferredDefault(1)(2);
+const knownDefault = curry(curryDefaults, 2);
+const defaultResult = knownDefault(undefined)(3);
+type CurryDefaultResult = CurryCheck<CurryEqual<typeof defaultResult, number>>;
+// @ts-expect-error Explicit arity still checks required arguments.
+knownDefault(undefined)(undefined);
+// @ts-expect-error A number result is terminal.
+knownDefault(undefined, 3)(4);
+
+const earlyCurry = curry((a: number, b: number) => a + b, 1);
+const earlyResult = earlyCurry(1);
+const earlyGroup = earlyCurry(1, 2);
+type CurryEarly = CurryCheck<CurryEqual<typeof earlyResult, unknown>>;
+type CurryEarlyGroup = CurryCheck<CurryEqual<typeof earlyGroup, number>>;
+// @ts-expect-error The arity has already been reached.
+earlyCurry(1)(2);
+const lateCurry = curry((a: number, b: number, extra?: string) => a + b + (extra?.length ?? 0), 3);
+const lateResult = lateCurry(1, 2)("extra");
+type CurryLate = CurryCheck<CurryEqual<typeof lateResult, number>>;
+// @ts-expect-error The argument must fit the declared optional slot.
+lateCurry(1, 2)(false);
+// @ts-expect-error A greater arity does not add parameter slots.
+curry(addTwo, 3)(1, 2)(3);
+// @ts-expect-error Implicit arity does not accept surplus arguments.
+curry(addTwo)(1, 2, 3);
+const variadicResult = curry((...args: number[]) => args, 2)(1)(2);
+type CurryVariadic = CurryCheck<CurryEqual<typeof variadicResult, number[]>>;
+// @ts-expect-error The variadic parameter type still applies.
+curry((...args: number[]) => args, 2)(1)("2");
+
+const tupleRest = curry((...[a, b]: [number, number]) => a + b)(1);
+const hiddenDefault: (a: number, b: number) => number = (a = 2, b) => a + b;
+const implicitHidden = curry(hiddenDefault)(1);
+type CurryTupleRest = CurryCheck<CurryEqual<typeof tupleRest, unknown>>;
+type CurryHiddenDefault = CurryCheck<CurryEqual<typeof implicitHidden, unknown>>;
+// @ts-expect-error The tuple can hide a runtime length of 0.
+tupleRest(2);
+// @ts-expect-error The required slots can hide a default.
+implicitHidden(2);
+
+declare function pair(...args: [number, number] | [string, string]): string;
+const curriedPair = curry(pair, 2);
+const numericPair = curriedPair(1);
+const numericPairResult = numericPair(2);
+const stringPairResult = curriedPair("a")("b");
+type CurryNumericPair = CurryCheck<CurryEqual<typeof numericPairResult, string>>;
+type CurryStringPair = CurryCheck<CurryEqual<typeof stringPairResult, string>>;
+// @ts-expect-error A number selects the numeric tuple branch.
+numericPair("x");
+
+declare function readBranch(...args: [number] | [number, string]): string;
+const curriedBranch = curry(readBranch, 2);
+const branchResult = curriedBranch(1)("x");
+type CurryBranch = CurryCheck<CurryEqual<typeof branchResult, string>>;
+// @ts-expect-error The longer tuple branch requires a string.
+curriedBranch(1, false);
+// @ts-expect-error The short branch does not accept a surplus argument.
+curriedBranch(1)(false);
+declare const narrowRead: (value: number) => string;
+// @ts-expect-error A narrower declaration cannot accept an extra argument.
+curry(narrowRead, 2)(1, false);
+
+declare function readReceiver(this: { text: string }, a: number, b: number): string;
+const curriedReceiver = curry(readReceiver, 2);
+const finishReceiver = curriedReceiver(1);
+const host = { text: "x", curriedReceiver, finishReceiver };
+const groupedReceiver = host.curriedReceiver(1, 2);
+const stagedReceiver = host.finishReceiver(2);
+type CurryGroupedReceiver = CurryCheck<CurryEqual<typeof groupedReceiver, string>>;
+type CurryStagedReceiver = CurryCheck<CurryEqual<typeof stagedReceiver, string>>;
+// @ts-expect-error The final group requires a receiver.
+finishReceiver(2);
+// @ts-expect-error A single terminal group also requires a receiver.
+curriedReceiver(1, 2);
+declare const maybeTerminal: [number] | [number, number];
+// @ts-expect-error One length can reach the arity, so a receiver is required.
+curriedReceiver(...maybeTerminal);
+// @ts-expect-error An implicit stage can already be terminal.
+curry(readReceiver)(1);
+
+declare function maybeReceiver(this: { text: string } | undefined, a: number): string;
+const maybeRead = curry(maybeReceiver, 1);
+const noReceiver: string = maybeRead(1);
+const maybeHost = { text: "x", maybeRead };
+const validReceiver: string = maybeHost.maybeRead(1);
+// @ts-expect-error An optional receiver still requires text when supplied.
+({ maybeRead }).maybeRead(1);
+
+const optionalAdd = curry((a: number, b: number, c?: number, d?: number) =>
+	a + b + (c ?? 0) + (d ?? 0), 4);
+// @ts-expect-error The longer prefix leaves only two declared slots.
+optionalAdd(...maybeTerminal)(3, 4, 5);
+
+declare function suffix(...args: [...number[], string]): string;
+const curriedSuffix = curry(suffix, 2);
+const suffixResult = curriedSuffix(1)("x");
+type CurrySuffix = CurryCheck<CurryEqual<typeof suffixResult, string>>;
+// @ts-expect-error The second group still checks the rest element and suffix types.
+curriedSuffix(1)(true);
+
+declare const requiredSuffix: [...number[], number, number];
+declare const spreadValues: number[];
+const collect = curry((...args: number[]) => args, 2);
+const guaranteedSpread = collect(...requiredSuffix);
+const uncertainSpread = collect(...spreadValues);
+type CurryGuaranteedSpread = CurryCheck<CurryEqual<typeof guaranteedSpread, number[]>>;
+type CurryUncertainSpread = CurryCheck<CurryEqual<typeof uncertainSpread, unknown>>;
+
+const chunk = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] as const;
+const prefix = [...chunk, ...chunk, ...chunk] as const;
+declare function wide(...args: [...typeof prefix, number]): number;
+const wideResult = curry(wide, 32)(...prefix);
+type CurryWide = CurryCheck<CurryEqual<typeof wideResult, unknown>>;
+
+declare const runtimeArity: number;
+declare const maybeArity: 1 | undefined;
+declare const eitherArity: 1 | 2;
+const runtimeCurry = curry(curryDefaults, runtimeArity)(1);
+const maybeCurry = curry(curryDefaults, maybeArity)(1);
+const eitherCurry = curry(curryDefaults, eitherArity)(1);
+const hugeCurry = curry(curryDefaults, 9007199254740991)(1);
+type CurryRuntime = CurryCheck<CurryEqual<typeof runtimeCurry, unknown>>;
+type CurryMaybe = CurryCheck<CurryEqual<typeof maybeCurry, unknown>>;
+type CurryEither = CurryCheck<CurryEqual<typeof eitherCurry, unknown>>;
+type CurryHuge = CurryCheck<CurryEqual<typeof hugeCurry, unknown>>;
+// @ts-expect-error The first call may have finished the runtime arity.
+curry(curryDefaults, runtimeArity)(1)(2);
+declare const looseCurry: import("atomic-fns/function").LooseFunction;
+const looseResult = looseCurry(1);
+type CurryLoose = CurryCheck<CurryEqual<typeof looseResult, unknown>>;
+// @ts-expect-error A loose result must be narrowed before calling it.
+looseCurry(1)(2);
 
 const pickSource: Parameters<typeof pickBy>[0] = { x: 1 };
 const omitSource: Parameters<typeof omitBy>[0] = [1];

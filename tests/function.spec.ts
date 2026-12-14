@@ -1065,31 +1065,32 @@ describe("throttle", () => {
 describe("curry", () => {
 	it("curry accumulates until arity then applies", () => {
 		const add = (a: number, b: number, c: number) => a + b + c;
-		const curried = curry(add);
+		const curried = curry(add, 3);
 		expect(curried(1)(2)(3)).toBe(6);
 		expect(curried(1, 2)(3)).toBe(6);
 		expect(curried(1)(2, 3)).toBe(6);
 		expect(curried(1, 2, 3)).toBe(6);
+		expect(curry(add)(1, 2, 3)).toBe(6);
 	});
 
 	it("curry types each partial application and the result", () => {
-		const curried = curry((a: number, b: string, c: boolean) => `${a}${b}${c}`);
-		expectTypeOf(curried).toEqualTypeOf<
-			Curried<[a: number, b: string, c: boolean], string>
-		>();
+		const join = (a: number, b: string, c: boolean) => `${a}${b}${c}`;
+		const implicit: Curried<[number, string, boolean], string> = curry(join);
+		expectTypeOf(implicit(1, "x", true)).toEqualTypeOf<unknown>();
+		const curried = curry(join, 3);
 		expectTypeOf(curried(1)("x")(true)).toEqualTypeOf<string>();
 		expectTypeOf(curried(1, "x")(true)).toEqualTypeOf<string>();
 		expectTypeOf(curried(1, "x", true)).toEqualTypeOf<string>();
-		expectTypeOf(curried(1)).toEqualTypeOf<
-			Curried<[b: string, c: boolean], string>
-		>();
-		expectTypeOf(
-			curry((a: number, b?: number) => a + (b ?? 0))(1),
-		).toEqualTypeOf<number>();
-		expectTypeOf(curry(() => 1)()).toEqualTypeOf<number>();
+		expectTypeOf(curry(() => 1, 0)()).toEqualTypeOf<number>();
 		const misuses = [
+			// @ts-expect-error implicit arity requires narrowing before chaining
+			() => implicit(1)("x", true),
+			// @ts-expect-error implicit arity still checks required slots
+			() => implicit(1, undefined),
 			// @ts-expect-error a wrong argument type is rejected
 			() => curried("1", "x", true),
+			// @ts-expect-error undefined is not a placeholder for a required argument
+			() => curried(1, undefined)(true),
 			// @ts-expect-error the result is not callable once every parameter is given
 			() => curried(1)("x")(true)(0),
 		];
@@ -1097,7 +1098,7 @@ describe("curry", () => {
 	});
 
 	it("curry partial applications can be reused", () => {
-		const curried = curry((a: number, b: number, c: number) => a + b + c);
+		const curried = curry((a: number, b: number, c: number) => a + b + c, 3);
 		const inc = curried(1);
 		expect(inc(2)(3)).toBe(6);
 		expect(inc(10)(20)).toBe(31);
@@ -1106,20 +1107,176 @@ describe("curry", () => {
 		expect(incTwice(4)).toBe(7);
 	});
 
-	it("curry uses the latest this and an explicit arity", () => {
-		const curried = curry(function (
-			this: { n: number } | undefined,
-			a: number,
-			b: number,
-		) {
-			return [this?.n, a, b];
-		});
-		const host = { n: 1, finish: curried(2) };
+	it("curry uses the latest receiver when completing reusable stages", () => {
+		function read(this: { n: number }, a: number, b: number) {
+			return [this.n, a, b];
+		}
+		const curried = curry(read, 2);
+		const start = { n: 0, curried };
+		const finish = start.curried(2);
+		const host = { n: 1, curried, finish };
 		expect(host.finish(3)).toEqual([1, 2, 3]);
+		expect(host.curried(2, 3)).toEqual([1, 2, 3]);
+		expect(finish.call({ n: 4 }, 5)).toEqual([4, 2, 5]);
+		const barePartial = curried(2);
+		const bareHost = { n: 6, barePartial };
+		expect(bareHost.barePartial(3)).toEqual([6, 2, 3]);
+		expect(() => {
+			// @ts-expect-error The final group requires a receiver.
+			barePartial(3);
+		}).toThrow(TypeError);
+		expect(() => {
+			// @ts-expect-error A single terminal group also requires a receiver.
+			curried(2, 3);
+		}).toThrow(TypeError);
+		expect(() => {
+			// @ts-expect-error An implicit stage can already be terminal.
+			curry(read)(2, 3);
+		}).toThrow(TypeError);
+	});
+
+	it("curry tracks an explicit arity independently of the parameter list", () => {
+		const add = (a: number, b: number) => a + b;
+		const early = curry(add, 1);
+		expectTypeOf(early(1)).toEqualTypeOf<unknown>();
+		expect(early(1)).toBeNaN();
+		expectTypeOf(early(1, 2)).toEqualTypeOf<number>();
+		expect(early(1, 2)).toBe(3);
+
+		const late = curry((a: number, b: number, extra?: string) => {
+			return a + b + (extra?.length ?? 0);
+		}, 3);
+		expectTypeOf(late(1)(2)("extra")).toEqualTypeOf<number>();
+		expect(late(1, 2)("extra")).toBe(8);
+		expect(late(1, 2, "extra")).toBe(8);
+
 		const variadic = curry((...args: number[]) => args, 2);
-		expectTypeOf(variadic).toEqualTypeOf<LooseFunction>();
+		expectTypeOf(variadic(1)(2)).toEqualTypeOf<number[]>();
 		expect(variadic(1)(2)).toEqual([1, 2]);
-		expect(curry((a: number) => a, 0)()).toBeUndefined();
+		const zero = curry((a: number) => a, 0);
+		expectTypeOf(zero()).toEqualTypeOf<unknown>();
+		expect(zero()).toBeUndefined();
+		expectTypeOf(zero(1)).toEqualTypeOf<number>();
+	});
+
+	it("curry honors runtime defaults and lets callers supply an explicit arity", () => {
+		function defaults(a = 2, b: number): number {
+			return a + b;
+		}
+		const inferred = curry(defaults);
+		expectTypeOf(inferred(1)).toEqualTypeOf<unknown>();
+		expect(inferred(1)).toBeNaN();
+		expect(inferred(undefined, 3)).toBe(5);
+		const explicit = curry(defaults, 2);
+		expectTypeOf(explicit(undefined)(3)).toEqualTypeOf<number>();
+		expect(explicit(undefined)(3)).toBe(5);
+		expectTypeOf(
+			curry((a: number, b?: number) => a + (b ?? 0))(1),
+		).toEqualTypeOf<unknown>();
+		const loose: LooseFunction = curry((...args: unknown[]) => args);
+		expectTypeOf(loose()).toEqualTypeOf<unknown>();
+	});
+
+	it("curry uses runtime arity even when a tuple hides a default or rest", () => {
+		const tuple = curry((...[a, b]: [number, number]) => a + b)(1);
+		const add: (a: number, b: number) => number = (a = 2, b) => a + b;
+		const hidden = curry(add)(1);
+		expectTypeOf(tuple).toEqualTypeOf<unknown>();
+		expectTypeOf(hidden).toEqualTypeOf<unknown>();
+		expect(tuple).toBeNaN();
+		expect(hidden).toBeNaN();
+		expect(() => {
+			// @ts-expect-error the tuple rest gives the function a runtime length of 0
+			tuple(2);
+		}).toThrow(TypeError);
+		expect(() => {
+			// @ts-expect-error the default gives the function a runtime length of 0
+			hidden(2);
+		}).toThrow(TypeError);
+		expect(curry(add, 2)(1)(2)).toBe(3);
+
+		const unary: (a: number) => number = (a, b?: number) => a + (b ?? 0);
+		const grouped = curry(unary)(1);
+		expectTypeOf(grouped).toEqualTypeOf<unknown>();
+		if (typeof grouped === "function") expect(grouped(2)).toBe(3);
+		expect(grouped).toBeTypeOf("function");
+	});
+
+	it("curry preserves tuple branches across partial calls", () => {
+		function pair(...args: [number, number] | [string, string]): string {
+			return typeof args[0] === "number"
+				? (args[1] as number).toFixed()
+				: String(args[1]);
+		}
+		const curried = curry(pair, 2);
+		const numeric = curried(1);
+		expect(numeric(2)).toBe("2");
+		expect(curried("a")("b")).toBe("b");
+		expect(() => {
+			// @ts-expect-error the numeric branch requires a numeric second argument
+			numeric("x");
+		}).toThrow(TypeError);
+	});
+
+	it("curry checks arguments against overlapping declared tuple branches", () => {
+		function read(...args: [number] | [number, string]): string {
+			return args.length === 2 ? args[1].toUpperCase() : args[0].toFixed();
+		}
+		const curried = curry(read, 2);
+		expect(curried(1, "x")).toBe("X");
+		expect(curried(1)("x")).toBe("X");
+		expect(() => {
+			// @ts-expect-error The longer tuple branch requires a string.
+			curried(1, false);
+		}).toThrow(TypeError);
+		expect(() => {
+			// @ts-expect-error The short branch does not accept a surplus argument.
+			curried(1)(false);
+		}).toThrow(TypeError);
+	});
+
+	it("curry lets a later group supply a required rest suffix", () => {
+		const curried = curry((...args: [...number[], string]) => args.at(-1), 2);
+		const result = curried(1)("x");
+		expectTypeOf(result).toEqualTypeOf<number | string | undefined>();
+		expect(result).toBe("x");
+	});
+
+	it("curry infers the result of a spread with enough required slots", () => {
+		const values: number[] = [5];
+		const suffix: [...number[], number, number] = [...values, 1, 2];
+		const curried = curry((...args: number[]) => args, 2);
+		const result = curried(...suffix);
+		expectTypeOf(result).toEqualTypeOf<number[]>();
+		expect(result).toEqual([5, 1, 2]);
+		expectTypeOf(curried(...values)).toEqualTypeOf<unknown>();
+	});
+
+	it("curry rejects groups that can exceed the remaining declared slots", () => {
+		const add = curry(
+			(a: number, b: number, c?: number, d?: number) =>
+				a + b + (c ?? 0) + (d ?? 0),
+			4,
+		);
+		function finish(prefix: [number] | [number, number]) {
+			// @ts-expect-error Three more arguments exceed the longer branch's remaining slots.
+			return add(...prefix)(3, 4, 5);
+		}
+		expect(add(1)(3, 4, 5)).toBe(13);
+		expect(add(1, 2)(3, 4)).toBe(10);
+		expect(finish([1, 2])).toBe(10);
+	});
+
+	it("curry accepts wide prefixes and leaves incomplete results unknown", () => {
+		const chunk = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] as const;
+		const prefix = [...chunk, ...chunk, ...chunk] as const;
+		const curried = curry(
+			(...[first]: [...typeof prefix, number]) => first,
+			32,
+		);
+		const result = curried(...prefix);
+		expectTypeOf(result).toEqualTypeOf<unknown>();
+		expect(result).toBe(1);
 	});
 });
 

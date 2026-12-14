@@ -2,64 +2,177 @@ import { assertFunction } from "./shared.ts";
 
 type AnyFunction = (...args: never[]) => unknown;
 
+type CurryTypeLimit = 32;
+
+/** @internal */
+type AritySlots<
+	N extends number,
+	Slots extends unknown[] = [],
+> = number extends N
+	? unknown[]
+	: [N] extends [Slots["length"]]
+		? Slots
+		: Slots["length"] extends N | CurryTypeLimit
+			? unknown[]
+			: AritySlots<N, [...Slots, unknown]>;
+
+type CurryPrefixes<
+	A extends unknown[],
+	Head extends unknown[] = [],
+	Prefixes extends unknown[] = never,
+> = A extends unknown
+	? "0" extends keyof A
+		? A extends [unknown?, ...infer Rest]
+			? CurryPrefixes<Rest, [...Head, A[0]], Prefixes | Head>
+			: never
+		: A extends [...infer Rest, unknown]
+			? CurryPrefixes<Rest, Head, Prefixes | [...Head, ...A]>
+			: Prefixes | [...Head, ...A]
+	: never;
+
+// A leading rest may consume First, or be empty and leave it for the suffix.
+type CurryTail<A extends unknown[], First> = A extends unknown
+	? "0" extends keyof A
+		? A extends [unknown?, ...infer Rest]
+			? [First] extends [A[0]]
+				? Rest
+				: never
+			: never
+		: A extends [...infer Rest, infer Last]
+			?
+					| [...CurryTail<Rest, First>, Last]
+					| ([First] extends [Last] ? ([] extends Rest ? [] : never) : never)
+			: [First] extends [A[number]]
+				? A
+				: never
+	: never;
+
+type DropCurryArgs<A extends unknown[], P extends unknown[]> = P extends [
+	infer First,
+	...infer More,
+]
+	? DropCurryArgs<CurryTail<A, First>, More>
+	: A;
+
+type ReachesCurryArity<
+	P extends unknown[],
+	Slots extends unknown[],
+> = P extends [...Slots, ...unknown[]]
+	? true
+	: Slots extends [unknown, ...infer More]
+		? P extends [...infer Rest, unknown]
+			? ReachesCurryArity<Rest, More>
+			: false
+		: false;
+
+type CurryReceiver<
+	Receiver,
+	P extends unknown[],
+	Slots extends unknown[],
+> = Slots extends [unknown, ...infer BeforeArity]
+	? P["length"] extends Partial<BeforeArity>["length"]
+		? unknown
+		: CurryThis<Receiver>
+	: CurryThis<Receiver>;
+
+type CurryThis<Receiver> = undefined extends Receiver
+	? Receiver | void
+	: Receiver;
+
+/** @internal */
+type CurryStage<
+	A extends unknown[],
+	R,
+	Slots extends unknown[],
+	Receiver = unknown,
+> = <P extends CurryPrefixes<A>>(
+	this: CurryReceiver<Receiver, P, Slots>,
+	...args: P
+) => number extends Slots["length"]
+	? unknown
+	: P extends unknown
+		? ReachesCurryArity<P, Slots> extends true
+			? P extends A
+				? R
+				: unknown
+			: number extends P["length"]
+				? unknown
+				: P extends Required<P>
+					? CurryStage<
+							DropCurryArgs<A, P>,
+							R,
+							DropCurryArgs<Slots, P>,
+							Receiver
+						>
+					: unknown
+		: never;
+
 /**
- * A curried function over the parameters `A`: each call takes any leading slice of the remaining
- * parameters and returns the result once no required parameters are left, or another `Curried`
- * otherwise.
+ * A curried function over the parameters `A` with implicit arity. Each call accepts a prefix of
+ * `A` and returns `unknown`: the parameter tuple does not determine the runtime arity.
+ * Use `curry(fn, arity)` with a literal arity to infer typed stages and results.
  * @example
  * ```ts
  * const add: Curried<[number, number], number> = curry(
  * 	(a: number, b: number) => a + b,
  * );
- * add(2)(3); // 5
+ * const result = add(2, 3); // 5 at runtime, unknown in TypeScript
  * ```
  */
-export type Curried<A extends unknown[], R> = <P extends Partial<A>>(
-	...args: P
-) => A extends [
-	...Extract<{ [K in keyof P]: unknown }, unknown[]>,
-	...infer Rest,
-]
-	? [] extends Rest
-		? R
-		: Curried<Rest, R>
-	: R;
+export type Curried<A extends unknown[], R> = CurryStage<A, R, unknown[]>;
 
 /**
- * A function curried to an explicit arity, which the type system does not track: every call is
- * typed as returning another `LooseFunction`, so narrow the final result yourself.
+ * A callable with an unknown result. With a runtime arity, narrow the result of a curry stage
+ * before calling it again or using it as a value of a specific type.
  * @example
  * ```ts
- * const add: LooseFunction = curry((a: number, b: number) => a + b, 2);
- * add(2)(3); // 5 at runtime
+ * const add = (a: number, b: number) => a + b;
+ * const arity: number = add.length;
+ * const next = curry(add, arity)(2);
+ * if (typeof next === "function") next(3); // 5
  * ```
  */
-export type LooseFunction = (...args: unknown[]) => LooseFunction;
+export type LooseFunction = (...args: unknown[]) => unknown;
 
 /**
  * Creates a function that collects arguments until it has received `arity` of them (default
  * `fn.length`), then invokes `fn` with those arguments and the `this` of the latest call. Each
  * partial application can be reused. Throws `RangeError` unless `arity` is a non-negative safe
  * integer.
+ * Without a literal arity, every call returns `unknown` in TypeScript. Defaults, optional
+ * parameters, and tuple rest parameters can make `fn.length` differ from the declared parameters.
+ * To migrate `curry(fn)(a)(b)`, write `curry(fn, 2)(a)(b)` when the function should wait for
+ * two arguments. Literal arities from 0 to 32 track partial applications. A call that reaches
+ * the arity before supplying all required parameters has an `unknown` result.
+ * Arguments must fit the declared parameters. Declare an optional or rest parameter to accept
+ * arguments beyond `fn.length`. If `fn` requires a receiver, supply it on any call that could
+ * reach the arity, or bind `fn` before currying it.
  * @param fn The function to curry.
  * @param arity How many arguments to wait for.
  * @returns The curried function.
  * @example
  * ```ts
- * const add = curry((a: number, b: number, c: number) => a + b + c);
- * add(1)(2)(3); // 6
+ * const add = curry((a: number, b: number, c: number) => a + b + c, 3);
+ * const addOne = add(1);
+ * addOne(2)(3); // 6
+ * addOne(2, 3); // 6
  * add(1, 2, 3); // 6
  * ```
  */
-export function curry<A extends unknown[], R>(
-	fn: (...args: A) => R,
+export function curry<A extends unknown[], R, Receiver = unknown>(
+	fn: (this: Receiver, ...args: A) => R,
 	arity?: undefined,
-): Curried<A, R>;
-/** Curries to an explicit arity, typed loosely. */
-export function curry(
-	fn: (...args: never[]) => unknown,
-	arity: number,
-): LooseFunction;
+): CurryStage<A, R, unknown[], Receiver>;
+/** Curries to the supplied arity. A runtime arity returns a stage with an unknown result. */
+export function curry<
+	A extends unknown[],
+	R,
+	const N extends number | undefined,
+	Receiver = unknown,
+>(
+	fn: (this: Receiver, ...args: A) => R,
+	arity: N,
+): CurryStage<A, R, [N] extends [number] ? AritySlots<N> : unknown[], Receiver>;
 export function curry(fn: AnyFunction, arity?: number): unknown {
 	assertFunction(fn, "fn");
 	const required = arity ?? fn.length;
