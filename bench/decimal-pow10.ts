@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	cpSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Decimal as DecimalType } from "../src/decimal/decimal.ts";
+import {
+	cachedDigits,
+	pow10CacheExports,
+	type Pow10Module,
+} from "../tests/decimal/pow10-cache.ts";
 
-type Pow10Module = typeof import("../src/decimal/internal/pow10.ts");
 type Modules = {
 	Decimal: typeof DecimalType;
 	pow10: Pow10Module["pow10"];
@@ -81,15 +91,20 @@ try {
 					recursive: true,
 				});
 				writeFileSync(join(directory, "package.json"), '{"type":"module"}');
-				if (variant === "old")
-					writeFileSync(join(decimal, "internal/pow10.ts"), oldPow10);
+				const pow10Path = join(decimal, "internal/pow10.ts");
+				if (variant === "old") {
+					// The baseline caches linear and square powers only.
+					writeFileSync(
+						pow10Path,
+						`${oldPow10}\nconst POW10_BLOCK_TABLE = [];\n`,
+					);
+				}
+				appendFileSync(pow10Path, pow10CacheExports);
 				const { Decimal }: { Decimal: typeof DecimalType } = await import(
 					pathToFileURL(join(decimal, "decimal.ts")).href
 				);
-				const { pow10, getPow10CachedDigits }: Pow10Module = await import(
-					pathToFileURL(join(decimal, "internal/pow10.ts")).href
-				);
-				const work = workload.work({ Decimal, pow10 });
+				const cache: Pow10Module = await import(pathToFileURL(pow10Path).href);
+				const work = workload.work({ Decimal, pow10: cache.pow10 });
 				for (let i = 0; i < warmup; i++) work(i);
 				let checksum = 0;
 				const cpuStart = process.cpuUsage();
@@ -111,7 +126,7 @@ try {
 					ms,
 					cpuMs: (cpu.user + cpu.system) / 1000,
 					// These caches only grow, so their final size is also their peak.
-					peakCachedDigits: getPow10CachedDigits(),
+					peakCachedDigits: cachedDigits(cache),
 					checksum,
 				});
 			}

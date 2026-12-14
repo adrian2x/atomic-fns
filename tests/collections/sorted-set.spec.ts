@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { SortedSet } from "../../src/collections/index.ts";
-import { checkSortedMap } from "../../src/collections/internal/invariants.ts";
 import {
 	createSetMap,
 	insertIfAbsent,
 } from "../../src/collections/sorted-map.ts";
 import { undefinedLast } from "../undefinedLast.ts";
+import { checkSortedMap } from "./sorted-map-invariants.ts";
 
 describe("SortedSet", () => {
 	it("an empty set has size 0, iterates nothing and has no first or last", () => {

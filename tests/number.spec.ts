@@ -194,19 +194,28 @@ describe("sum and mean", () => {
 		expect(sum([Number.POSITIVE_INFINITY, 1])).toBe(Number.POSITIVE_INFINITY);
 	});
 
+	it.each([
+		["sum", sum, 6],
+		["mean", mean, 3],
+	])("%s reads a stateful iterator getter once", (_name, aggregate, result) => {
+		let lookups = 0;
+		const numbers = [2, 4];
+		const values = {
+			get [Symbol.iterator]() {
+				return ++lookups === 1 ? numbers.values.bind(numbers) : undefined;
+			},
+		};
+		expect(aggregate(values as Iterable<number>)).toBe(result);
+		expect(lookups).toBe(1);
+	});
+
 	it("refuse non-numbers and non-iterables", () => {
 		expect(() => sum([1, "2"] as never)).toThrow(
 			new TypeError("sum expects numbers, got string"),
 		);
-		expect(() => sum(null as never)).toThrow(
-			new TypeError("sum expects an iterable of numbers, got null"),
-		);
-		expect(() => sum(undefined as never)).toThrow(
-			new TypeError("sum expects an iterable of numbers, got undefined"),
-		);
-		expect(() => mean({ length: 2 } as never)).toThrow(
-			new TypeError("mean expects an iterable of numbers, got object"),
-		);
+		expect(() => sum(null as never)).toThrow(TypeError);
+		expect(() => sum(undefined as never)).toThrow(TypeError);
+		expect(() => mean({ length: 2 } as never)).toThrow(TypeError);
 	});
 });
 

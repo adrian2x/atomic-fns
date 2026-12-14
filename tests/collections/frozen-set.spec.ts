@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { FrozenSet } from "../../src/collections/index.ts";
 
@@ -97,4 +98,11 @@ describe("FrozenSet", () => {
 		expect(fs.has(0)).toBe(true);
 		expect(fs.size).toBe(2);
 	});
+});
+
+it("preserves the published iterator behavior for foreign arrays", () => {
+	const source = runInNewContext(
+		'Object.defineProperty(Array(600), "599", { value: "hidden" })',
+	) as string[];
+	expect([...new FrozenSet(source)]).toEqual([undefined, "hidden"]);
 });

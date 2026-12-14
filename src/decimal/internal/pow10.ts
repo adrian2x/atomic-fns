@@ -69,31 +69,3 @@ export function pow10Squares(): readonly bigint[] {
 	ensureSquares(14);
 	return POW10_SQUARE_TABLE;
 }
-
-/** Length of the linear `10^k` cache (1 right after import). For tests. */
-export function getPow10CacheLength(): number {
-	return POW10_TABLE.length;
-}
-
-/** Length of the square `10^(2^k)` cache (0 right after import). For tests. */
-export function getPow10SquareCacheLength(): number {
-	return POW10_SQUARE_TABLE.length;
-}
-
-/**
- * Total decimal digits across every cached power-of-ten bigint.
- * 10^e contributes e+1 digits. For tests.
- */
-export function getPow10CachedDigits(): number {
-	let total = 0;
-	for (let i = 0; i < POW10_TABLE.length; i++) {
-		total += i + 1;
-	}
-	for (let j = 0; j < POW10_SQUARE_TABLE.length; j++) {
-		total += (1 << j) + 1;
-	}
-	for (let i = 0; i < POW10_BLOCK_TABLE.length; i++) {
-		total += i * LINEAR_MAX + 1;
-	}
-	return total;
-}

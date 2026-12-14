@@ -1,14 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { seededRandom } from "./helpers.ts";
-
-type Pow10Module = typeof import("../../src/decimal/internal/pow10.ts");
+import { cachedDigits, type Pow10Module } from "./pow10-cache.ts";
 
 /**
  * A fresh copy of the module, so each test starts with empty tables regardless of what ran before.
  */
 async function freshPow10(): Promise<Pow10Module> {
 	vi.resetModules();
-	return import("../../src/decimal/internal/pow10.ts");
+	return (await import("../../src/decimal/internal/pow10.ts")) as Pow10Module;
 }
 
 describe("powers of ten", () => {
@@ -16,7 +15,7 @@ describe("powers of ten", () => {
 		const m = await freshPow10();
 		expect(m.pow10(300)).toBe(10n ** 300n);
 		expect(m.pow10Squares()[13]).toBe(10n ** 8192n);
-		expect(m.getPow10CachedDigits()).toBeLessThan(27_000);
+		expect(cachedDigits(m)).toBeLessThan(27_000);
 	});
 
 	it("match 10n ** k on boundaries and 100 seeded exponents", async () => {
@@ -32,6 +31,6 @@ describe("powers of ten", () => {
 			const k = next() % 32_768;
 			expect(m.pow10(k)).toBe(10n ** BigInt(k));
 		}
-		expect(m.getPow10CachedDigits()).toBeLessThan(44_000);
+		expect(cachedDigits(m)).toBeLessThan(44_000);
 	});
 });

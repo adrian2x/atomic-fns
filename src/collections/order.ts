@@ -2,8 +2,6 @@
  * The default key order used by the key helpers.
  */
 
-import { isNil } from "../is/isNil.ts";
-
 /** The two key families compared by the default order: numbers with bigints, and strings. */
 export type KeyKind = "number" | "string";
 
@@ -36,10 +34,6 @@ function ascendingOrder<T extends number | bigint | string>(
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function assertSortKey(x: unknown): void {
-	keyKind(x);
-}
-
 /**
  * Order two keys in `direction` (`1` for ascending, `-1` for descending): numbers and bigints by
  * value (`<` is exact across both), strings by UTF-16 code units as with `<`, and `null` /
@@ -52,13 +46,13 @@ export function compareKeys(
 	b: unknown,
 	direction: 1 | -1 = 1,
 ): number {
-	const aNil = isNil(a);
-	const bNil = isNil(b);
+	const aNil = a == null;
+	const bNil = b == null;
 	if (aNil && bNil) return 0;
 	if (aNil) return 1;
 	if (bNil) return -1;
-	assertSortKey(a);
-	assertSortKey(b);
+	keyKind(a);
+	keyKind(b);
 	if (typeof a === "string" && typeof b === "string")
 		return ascendingOrder(a, b) * direction;
 	if (isNumeric(a) && isNumeric(b)) return ascendingOrder(a, b) * direction;

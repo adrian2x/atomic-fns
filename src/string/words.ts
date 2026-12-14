@@ -242,9 +242,6 @@ function fromSegments(s: string): string[] {
 	return out;
 }
 
-/** Word extraction forced through Intl.Segmenter, for path-equivalence tests. */
-export { fromSegments as segmenterWords };
-
 /**
  * Splits a string into words. Without `pattern`, it uses `Intl.Segmenter` word boundaries plus
  * identifier case rules: `fooBar` and `HTTPServer` split at case changes, ordinals (`11th`) and

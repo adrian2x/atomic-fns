@@ -72,9 +72,13 @@ function pipelineOf(
 ): AnyFunction[] {
 	const pipeline: AnyFunction[] = [];
 	for (const entry of fns) {
-		if (Array.isArray(entry)) pipeline.push(...Array.from(entry));
-		// `Array.isArray` does not narrow a readonly array out of the union
-		else pipeline.push(entry as AnyFunction);
+		if (Array.isArray(entry)) {
+			// Array.from preserves the indexed fallback when an array has no iterator.
+			for (const fn of Array.from(entry)) pipeline.push(fn);
+		} else {
+			// Array.isArray does not narrow readonly arrays out of the union.
+			pipeline.push(entry as AnyFunction);
+		}
 	}
 	for (const fn of pipeline) assertFunction(fn, "each argument");
 	return pipeline;

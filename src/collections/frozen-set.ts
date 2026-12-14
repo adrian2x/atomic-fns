@@ -1,4 +1,8 @@
-import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
+import {
+	forEachArrayElement,
+	requireIteratorMethod,
+	withIterator,
+} from "./internal/iterable.ts";
 
 /**
  * A `Set` whose contents cannot change after construction: `add`, `delete` and `clear` throw
@@ -18,21 +22,23 @@ import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
  */
 export class FrozenSet<T> extends Set<T> {
 	/**
-	 * Create a frozen set holding `iterable`'s values. A plain array is walked in own-element time,
-	 * so a huge sparse array costs its elements, not its length.
+	 * Create a frozen set holding `iterable`'s values. For arrays using this realm's built-in array
+	 * iterator, construction time is proportional to the number of own elements. Other iterables,
+	 * including arrays using another realm's built-in iterator, are consumed in iterator order.
 	 * @param iterable Initial values. `null` means none.
 	 * @throws {TypeError} when `iterable` is not iterable.
 	 */
 	constructor(iterable?: Iterable<T> | null) {
 		super();
 		if (iterable == null) return;
-		if (iteratesAsArray(iterable)) {
+		const method = requireIteratorMethod<T>(iterable);
+		if (Array.isArray(iterable) && method === Array.prototype.values) {
 			forEachArrayElement(iterable as T[], (x) => {
 				super.add(x);
 			});
 			return;
 		}
-		for (const x of iterable) {
+		for (const x of withIterator(iterable, method)) {
 			super.add(x);
 		}
 	}

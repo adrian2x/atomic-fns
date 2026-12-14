@@ -983,6 +983,39 @@ describe("flow and compose", () => {
 		expect(compose([add1], mul2)(1)).toBe(3);
 	});
 
+	it("flow and compose accept stage arrays beyond the argument limit", () => {
+		const steps = new Array<(x: number) => number>(200_000).fill((x) => x + 1);
+		expect(flow(steps)(2)).toBe(200_002);
+		expect(compose(steps)(2)).toBe(200_002);
+	});
+
+	it("flow and compose accept stage arrays with a disabled iterator", () => {
+		const steps = Object.defineProperty(
+			[(x: number) => x + 1, (x: number) => x * 2],
+			Symbol.iterator,
+			{ value: undefined },
+		);
+		expect(flow(steps)(2)).toBe(6);
+		expect(compose(steps)(2)).toBe(5);
+	});
+
+	it.each([
+		["flow", flow],
+		["compose", compose],
+	] as const)(
+		"%s reads stage arrays before validating stages",
+		(_name, pipeline) => {
+			const failure = new RangeError("stage source");
+			const stages = [(x: number) => x];
+			stages[Symbol.iterator] = () => {
+				throw failure;
+			};
+			expect(() =>
+				pipeline(null as unknown as (x: number) => number, stages),
+			).toThrow(failure);
+		},
+	);
+
 	it("flow and compose refuse holes in a nested array", () => {
 		const add1 = (x: number) => x + 1;
 		const sparse = new Array<(x: number) => number>(3);
