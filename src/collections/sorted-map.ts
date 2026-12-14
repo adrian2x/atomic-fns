@@ -411,6 +411,54 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	/**
+	 * Iterate lazily over entries in `[from, to)`. Bounds stay in comparator order even in
+	 * reverse. O(log n + k) for k entries on an unchanged map.
+	 * @param options `inclusiveStart` defaults to true, `inclusiveEnd` and `reverse` to false.
+	 * Only `true` enables a flag. `limit` caps entries in traversal order (default `Infinity`).
+	 * @throws {TypeError} when options are invalid, `limit` is not a number or the comparator
+	 * cannot order the bounds.
+	 * @throws {RangeError} for a `NaN` bound in default order or a numeric limit other than a
+	 * non-negative integer or `Infinity`.
+	 * @example
+	 * ```ts
+	 * const map = new SortedMap([
+	 * 	[1, "a"],
+	 * 	[2, "b"],
+	 * 	[3, "c"],
+	 * ]);
+	 * map
+	 * 	.range(1, 3, { reverse: true })
+	 * 	.map(([key]) => key)
+	 * 	.toArray(); // [2, 1]
+	 * ```
+	 */
+	range(
+		from: K,
+		to: K,
+		options?: {
+			inclusiveStart?: boolean;
+			inclusiveEnd?: boolean;
+			reverse?: boolean;
+			limit?: number;
+		},
+	): IteratorObject<[K, V]> {
+		assertOptions(options);
+		const limit = resolveLimit(options?.limit);
+		if (limit === 0) {
+			if (this.#compareFn === defaultCompare) defaultCompare(from, to);
+			return Iterator.from([]);
+		}
+		const { inclusiveStart = true, inclusiveEnd, reverse } = options ?? {};
+		return this.#range(
+			from,
+			to,
+			inclusiveEnd === true,
+			inclusiveStart === true,
+			reverse === true,
+		).take(limit);
+	}
+
+	/**
 	 * The entries with keys in `[from, to)` (or `[from, to]` with `inclusiveEnd`), in key order.
 	 * @param options `inclusiveEnd` includes `to` (default false); `limit` caps how many entries are
 	 * collected (a non-negative integer or `Infinity`, the default).
@@ -904,19 +952,29 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 	}
 
-	/** The entries from `from` up to `to`, in key order; it re-seeks after the map changes. */
-	*#range(
+	#range(
 		from: K,
 		to: K,
 		inclusiveEnd: boolean,
+		inclusiveStart = true,
+		reverse = false,
+	): IteratorObject<[K, V]> {
+		if (this.#cmp(from, to) > 0) return Iterator.from([]);
+		const low = { key: from, exclusive: !inclusiveStart };
+		const high = { key: to, exclusive: !inclusiveEnd };
+		return reverse
+			? this.#walkBetween(DESCENDING, high, low)
+			: this.#walkBetween(ASCENDING, low, high);
+	}
+
+	*#walkBetween(
+		direction: Direction,
+		start: SeekStart<K>,
+		end: SeekStart<K>,
 	): Generator<[K, V], void, unknown> {
-		if (this.#cmp(from, to) > 0) return;
-		for (const entry of this.#walk(ASCENDING, {
-			key: from,
-			exclusive: false,
-		})) {
-			const c = this.#cmp(entry[0], to);
-			if (inclusiveEnd ? c > 0 : c >= 0) return;
+		for (const entry of this.#walk(direction, start)) {
+			const c = this.#cmp(entry[0], end.key) * direction;
+			if (end.exclusive ? c >= 0 : c > 0) return;
 			yield entry;
 		}
 	}

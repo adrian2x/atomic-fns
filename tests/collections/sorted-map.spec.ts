@@ -14,6 +14,130 @@ const neverEqual = (a: number, b: number) => (a < b ? -1 : 1);
 const selfLess = (a: number, b: number) => (a <= b ? -1 : 1);
 
 describe("SortedMap", () => {
+	describe("range", () => {
+		const makeMap = () =>
+			new SortedMap([
+				[1, "a"],
+				[2, "b"],
+				[3, "c"],
+			]);
+
+		it("projects keys and values with iterator helpers", () => {
+			const map = makeMap();
+			const entries = () => map.range(2, 3, { inclusiveEnd: true });
+			expect(
+				entries()
+					.map(([k]) => k)
+					.toArray(),
+			).toEqual([2, 3]);
+			expect(
+				entries()
+					.map(([, v]) => v)
+					.toArray(),
+			).toEqual(["b", "c"]);
+		});
+
+		it("applies the limit after choosing direction and excluding endpoints", () => {
+			const map = makeMap();
+			expect(map.range(1, 3, { reverse: true }).toArray()).toEqual([
+				[2, "b"],
+				[1, "a"],
+			]);
+			expect(map.range(1, 2, { reverse: true }).toArray()).toEqual([[1, "a"]]);
+			expect(map.range(1, 2, { inclusiveStart: false }).toArray()).toEqual([]);
+			expect(map.range(1, 3, { reverse: true, limit: 1 }).toArray()).toEqual([
+				[2, "b"],
+			]);
+			expect(
+				map
+					.range(1, 3, {
+						reverse: true,
+						inclusiveStart: false,
+						inclusiveEnd: true,
+					})
+					.toArray(),
+			).toEqual([
+				[3, "c"],
+				[2, "b"],
+			]);
+			expect(map.range(3, 1, { reverse: true }).toArray()).toEqual([]);
+		});
+
+		it("requires both endpoints to be included for equal bounds", () => {
+			const map = makeMap();
+			for (const reverse of [true, false]) {
+				expect(map.range(2, 2, { reverse }).toArray()).toEqual([]);
+				expect(
+					map.range(2, 2, { reverse, inclusiveEnd: true }).toArray(),
+				).toEqual([[2, "b"]]);
+				expect(
+					map
+						.range(2, 2, { reverse, inclusiveEnd: true, inclusiveStart: false })
+						.toArray(),
+				).toEqual([]);
+			}
+			expect(
+				map
+					.range(0, 3, {
+						inclusiveStart: 1,
+						inclusiveEnd: 1,
+						reverse: 1,
+					} as never)
+					.toArray(),
+			).toEqual([
+				[1, "a"],
+				[2, "b"],
+			]);
+			expect(map.range(1, 3, { inclusiveStart: 1 as never }).toArray()).toEqual(
+				[[2, "b"]],
+			);
+		});
+
+		it("validates options and bounds like entriesBetween", () => {
+			const map = makeMap();
+			expect(() => map.range(1, 3, null as never)).toThrow(TypeError);
+			expect(() => map.range(1, 3, { limit: "1" as never })).toThrow(TypeError);
+			for (const limit of [-1, 1.5, NaN]) {
+				expect(() => map.range(1, 3, { limit })).toThrow(RangeError);
+			}
+			for (const limit of [0, Infinity]) {
+				expect(() => map.range(NaN, 3, { limit })).toThrow(RangeError);
+				expect(() => map.range(1, NaN, { limit })).toThrow(RangeError);
+				expect(map.range(1, 3, { limit }).toArray()).toEqual(
+					map.entriesBetween(1, 3, { limit }),
+				);
+			}
+			const compare = vi.fn(() => NaN);
+			const empty = new SortedMap<number, string>([], compare);
+			expect(empty.range(1, 3, { limit: 0 }).toArray()).toEqual([]);
+			expect(compare).not.toHaveBeenCalled();
+			expect(() => empty.range(1, 3)).toThrow(FINITE_ERROR);
+		});
+
+		it("seeks lazily and resumes beyond the last key after mutations", () => {
+			for (const reverse of [false, true]) {
+				const map = new SortedMap<number, string>();
+				const range = map.range(1, 5, { reverse });
+				map.set(1, "a").set(3, "c").set(5, "e");
+				const first = reverse ? 3 : 1;
+				expect(range.next().value).toEqual([first, reverse ? "c" : "a"]);
+				map.delete(first);
+				map.set(first, "again").set(2, "b").set(0, "outside");
+				expect(range.toArray()).toEqual(
+					reverse
+						? [
+								[2, "b"],
+								[1, "a"],
+							]
+						: [
+								[2, "b"],
+								[3, "c"],
+							],
+				);
+			}
+		});
+	});
+
 	it("injects tree inspection with CRLF and different indentation", () => {
 		const source = [
 			"export class SortedMap<K = unknown, V = unknown> {",

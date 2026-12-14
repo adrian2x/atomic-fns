@@ -2,6 +2,28 @@ import { describe, expect, it } from "vitest";
 import { LRUCache } from "../../src/collections/index.ts";
 
 describe("LRUCache", () => {
+	it("peek preserves eviction order while get refreshes a hit", () => {
+		const makeCache = () => new LRUCache(2).set("a", 1).set("b", 2);
+		const cache = makeCache();
+		expect(cache.peek("missing")).toBeUndefined();
+		expect([...cache.keys()]).toEqual(["a", "b"]);
+		expect(cache.peek("a")).toBe(1);
+		cache.set("c", 3);
+		expect([...cache.keys()]).toEqual(["b", "c"]);
+		const refreshed = makeCache();
+		expect(refreshed.get("a")).toBe(1);
+		refreshed.set("c", 3);
+		expect([...refreshed.keys()]).toEqual(["a", "c"]);
+	});
+
+	it("peeks through a forwarding Proxy with the same keys as has", () => {
+		const cache = new Proxy(new LRUCache(2), {});
+		cache.set(NaN, undefined).set(-0, "zero");
+		expect(cache.peek(NaN)).toBeUndefined();
+		expect(cache.has(NaN)).toBe(true);
+		expect(cache.peek(0)).toBe("zero");
+	});
+
 	it("a new cache is empty with capacity 1024", () => {
 		const cache = new LRUCache();
 		expect(cache.size).toBe(0);

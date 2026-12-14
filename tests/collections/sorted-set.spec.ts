@@ -8,6 +8,68 @@ import { undefinedLast } from "../undefinedLast.ts";
 import { checkSortedMap } from "./sorted-map-invariants.ts";
 
 describe("SortedSet", () => {
+	it("isolates writes to a set and its clone", () => {
+		const original = new SortedSet([1, 2]);
+		const copy = original.clone();
+		original.delete(1);
+		expect([...copy]).toEqual([1, 2]);
+		copy.add(3);
+		expect(original.has(3)).toBe(false);
+		const empty = new SortedSet<number>();
+		const other = empty.clone();
+		expect(other.size).toBe(0);
+		other.add(1);
+		expect(empty.size).toBe(0);
+	});
+
+	it("clones into a base set and preserves comparator order", () => {
+		class Descending extends SortedSet<number> {}
+		const set = new Descending([1, 2], (a, b) => b - a);
+		const copy = set.clone();
+		expect(copy.constructor).toBe(SortedSet);
+		expect([...set]).toEqual([2, 1]);
+		expect([...copy]).toEqual([2, 1]);
+		expect([...copy.add(3)]).toEqual([3, 2, 1]);
+	});
+
+	it("keeps the first representative and removes by comparator equality", () => {
+		const first = { id: 1 };
+		const set = new SortedSet(
+			[first, { id: 1 }, { id: 2 }],
+			(a, b) => a.id - b.id,
+		);
+		const copy = set.clone();
+		expect(copy.first()).toBe(first);
+		expect(copy.removeRange({ id: 1 }, { id: 2 })).toBe(1);
+		expect(copy.size).toBe(1);
+		expect(set.first()).toBe(first);
+	});
+
+	it("removes a half-open range unless inclusiveEnd is true", () => {
+		const set = new SortedSet([1, 2, 3]);
+		const copy = set.clone();
+		expect(set.removeRange(2, 2)).toBe(0);
+		expect(set.removeRange(1, 3)).toBe(2);
+		expect([...set]).toEqual([3]);
+		expect(copy.removeRange(1, 3, { inclusiveEnd: true })).toBe(3);
+		expect(copy.size).toBe(0);
+		expect(set.removeRange(3, 3, { inclusiveEnd: 1 as never })).toBe(0);
+		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
+		expect(() => set.removeRange(1, 3, null as never)).toThrow(TypeError);
+	});
+
+	it("rolls back range removal after a comparison fails mid-delete", () => {
+		let removing = false;
+		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {
+			if (removing && set.size === 2) throw new Error("comparison failed");
+			return a - b;
+		});
+		removing = true;
+		expect(() => set.removeRange(1, 3)).toThrow("comparison failed");
+		expect(set.size).toBe(3);
+		expect([...set]).toEqual([1, 2, 3]);
+	});
+
 	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
 		const s = new SortedSet([-0], (a, b) =>
 			a === 0 && b === 0

@@ -131,6 +131,21 @@ export class LRUCache<K = unknown, V = unknown> {
 		return entry.value;
 	}
 
+	/**
+	 * Return the value for `key` without refreshing its recency. O(1) on average.
+	 * Use `has` to distinguish a stored `undefined` from a missing key.
+	 * @example
+	 * ```ts
+	 * const cache = new LRUCache(2).set("a", 1).set("b", 2);
+	 * cache.peek("a"); // 1
+	 * cache.set("c", 3);
+	 * cache.has("a"); // false
+	 * ```
+	 */
+	peek(key: K): V | undefined {
+		return this.state.items.get(key)?.value;
+	}
+
 	/** Remove every entry. */
 	clear(): void {
 		const { state } = this;
