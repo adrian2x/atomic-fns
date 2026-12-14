@@ -285,6 +285,17 @@ describe("isEqual", () => {
 		expect(isEqual(args(1), { 0: 1 })).toBe(false);
 	});
 
+	it("compares sparse arguments objects whose length is a BigInt", () => {
+		const args = function () {
+			// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
+			return arguments;
+		};
+		const [left, right] = [args(), args()];
+		Object.assign(left, { length: 300n });
+		Object.assign(right, { length: 300n });
+		expect(isEqual(left, right)).toBe(true);
+	});
+
 	it.each([undefined, 1, "Arguments"])(
 		"compares and hashes genuine arguments with tag %s",
 		(tag) => {

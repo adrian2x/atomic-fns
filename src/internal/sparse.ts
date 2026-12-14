@@ -208,7 +208,9 @@ export function everyArrayIndexPair(
 		} else {
 			i++;
 			if (i < end && left.sparse && right.sparse) {
-				i = Math.min(left.next(i), right.next(i));
+				const [leftNext, rightNext] = [left.next(i), right.next(i)];
+				// biome-ignore lint/complexity/useMathMinMax: Math.min throws on a BigInt length, which an arguments object can hold
+				i = leftNext < rightNext ? leftNext : rightNext;
 			}
 		}
 	}
