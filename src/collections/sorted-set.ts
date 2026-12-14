@@ -6,7 +6,8 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * core method names (`has`, `add`, `delete`, `keys`, ...), so it can be passed to `Set`'s ES2025
  * set algebra (`union`, `intersection`, ...), though it has none of those methods itself. It
  * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
- * in O(log n), and range queries in O(log n + k) for k values. Calling `add` with a value that the
+ * in O(log n), and range queries in O(log n + k) for k values. `clone` takes O(1) and `removeRange`
+ * takes O(k log n) for k values removed in a nonempty range. Calling `add` with a value that the
  * comparator treats as equal keeps the value already in the set. As in `Set`, `-0` is stored as
  * `+0`. With the default comparator, values are numbers, bigints or strings: `NaN` throws
  * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
@@ -26,7 +27,7 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * ```
  */
 export class SortedSet<T = unknown> {
-	readonly #map: SortedMap<T, true>;
+	#map: SortedMap<T, true>;
 
 	/**
 	 * Create a set holding `values`; when values repeat, the first one seen is kept.
@@ -146,6 +147,42 @@ export class SortedSet<T = unknown> {
 		options?: { inclusiveEnd?: boolean; limit?: number },
 	): T[] {
 		return this.#map.entriesBetween(from, to, options).map(([v]) => v);
+	}
+
+	/**
+	 * Remove values in `[from, to)`, including `to` only when `inclusiveEnd` is true.
+	 * If a comparison throws, the set stays unchanged. O(k log n) for k values removed
+	 * in a nonempty range.
+	 * @returns The number of values removed.
+	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds,
+	 * including `NaN` against a nonnumeric value in default order.
+	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint.
+	 * @example
+	 * ```ts
+	 * const ids = new SortedSet([1, 2, 3]);
+	 * ids.removeRange(1, 3); // 2
+	 * [...ids]; // [3]
+	 * ```
+	 */
+	removeRange(from: T, to: T, options?: { inclusiveEnd?: boolean }): number {
+		return this.#map.removeRange(from, to, options);
+	}
+
+	/**
+	 * Make an independent `SortedSet` with the same values and comparator in O(1).
+	 * The sets share tree nodes until either writes.
+	 * @example
+	 * ```ts
+	 * const ids = new SortedSet([1, 2]);
+	 * const copy = ids.clone();
+	 * ids.delete(1);
+	 * [...copy]; // [1, 2]
+	 * ```
+	 */
+	clone(): SortedSet<T> {
+		const copy = new SortedSet<T>();
+		copy.#map = this.#map.clone();
+		return copy;
 	}
 
 	/** The values, largest first. */

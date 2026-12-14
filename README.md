@@ -359,6 +359,10 @@ scores.at(-1); // ["carol", 7]
 scores.rank("bob"); // 1
 scores.ceiling("b"); // ["bob", 8]
 scores.entriesBetween("a", "c"); // [["alice", 9], ["bob", 8]]
+scores
+	.range("a", "c", { reverse: true })
+	.map(([key]) => key)
+	.toArray(); // ["bob", "alice"]
 scores.removeRange("a", "b"); // 1
 const snapshot = scores.clone();
 snapshot.size; // 2
@@ -370,7 +374,8 @@ changes, the map rejects any non-finite comparator result, as well as a nonzero 
 comparing a key against itself.
 
 `SortedSet` has the same ordered queries over values: `first`, `last`, `lower`, `higher`, `floor`,
-`ceiling`, `at`, `rank` and `valuesBetween`. Pass a comparator to order other types.
+`ceiling`, `at`, `rank` and `valuesBetween`. It also supports O(1) copies with `clone` and atomic
+removal with `removeRange`. Pass a comparator to order other types.
 
 ```ts
 import { SortedMap, SortedSet } from "atomic-fns/collections";
@@ -416,7 +421,7 @@ recent.unshift("reopened"); // 3
 ```
 
 `LRUCache` evicts the least recently used entry when you add a new key at capacity. `get` marks an
-entry as recently used; `has` doesn't.
+entry as recently used. `peek` reads the value and `has` checks membership without changing recency.
 
 ```ts
 import { LRUCache } from "atomic-fns/collections";

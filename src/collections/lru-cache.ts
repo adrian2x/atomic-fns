@@ -47,9 +47,9 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
 }
 
 /**
- * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency;
- * `has` does not. Keys are compared with SameValueZero, as in `Map`. Iterators and `forEach` walk
- * a snapshot taken when they start, so calling `get` and `set` inside a loop is safe.
+ * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency.
+ * `has` and `peek` do not. Keys are compared with SameValueZero, as in `Map`. Iterators and
+ * `forEach` walk a snapshot taken when they start, so calling `get` and `set` inside a loop is safe.
  *
  * @example
  * ```ts
@@ -129,6 +129,21 @@ export class LRUCache<K = unknown, V = unknown> {
 		if (entry === undefined) return undefined;
 		refresh(state, entry);
 		return entry.value;
+	}
+
+	/**
+	 * Return the value for `key` without refreshing its recency. O(1) on average.
+	 * Use `has` to distinguish a stored `undefined` from a missing key.
+	 * @example
+	 * ```ts
+	 * const cache = new LRUCache(2).set("a", 1).set("b", 2);
+	 * cache.peek("a"); // 1
+	 * cache.set("c", 3);
+	 * cache.has("a"); // false
+	 * ```
+	 */
+	peek(key: K): V | undefined {
+		return this.state.items.get(key)?.value;
 	}
 
 	/** Remove every entry. */
