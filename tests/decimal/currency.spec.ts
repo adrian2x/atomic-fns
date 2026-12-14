@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { Currency, Decimal } from "../../src/decimal/index.ts";
+import { curry } from "../../src/function/index.ts";
 
 const usd = (amount: string | number) => new Currency(amount, "USD");
 const formatEnUS = (
@@ -311,6 +312,12 @@ describe("Currency format", () => {
 		expect(usd("123456789012345678901234567890.25").format("en-US")).toBe(
 			"$123,456,789,012,345,678,901,234,567,890.25",
 		);
+	});
+
+	it("formats with a single locale when bound and curried", () => {
+		const price = usd(2);
+		expect(curry(price.format.bind(price))("en-US")).toBe("$2.00");
+		expect(price.format.length).toBe(1);
 	});
 
 	it("follows the locale and Intl options", () => {

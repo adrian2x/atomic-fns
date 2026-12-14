@@ -23,6 +23,14 @@ describe("words", () => {
 		expect(words("a🅰️b")).toEqual(["a", "🅰️", "b"]);
 	});
 
+	it("drops a standalone skin tone from a word segment", () => {
+		expect(words("A🏿")).toEqual(["A"]);
+	});
+
+	it("recognizes embedded emoji before an ICU ZWJ boundary", () => {
+		expect(words("aℹ️b\u200D😀")).toEqual(["a", "ℹ️", "b", "😀"]);
+	});
+
 	it("keeps emoji runs whole and drops joiners before non-RGI pictographs", () => {
 		expect(words("A\u200D😀🏿")).toEqual(["A", "😀🏿"]);
 		expect(words("A\u200D♥")).toEqual(["A"]);
@@ -39,6 +47,12 @@ describe("words", () => {
 		expect(words(decomposed)).toEqual(["AP", "Is\u0301foo"]);
 		expect(words(decomposed.normalize())).toEqual(["AP", "Iśfoo"]);
 		expect(words("IDs\u0338foo")).toEqual(["I", "Ds\u0338foo"]);
+	});
+
+	it("looks past combining marks after a potential ordinal suffix", () => {
+		const decomposed = "5th\u0307x";
+		expect(words(decomposed)).toEqual(["5", "th\u0307x"]);
+		expect(words(decomposed.normalize())).toEqual(["5", "tḣx"]);
 	});
 
 	it("keeps an uppercase ordinal before a capitalized word", () => {

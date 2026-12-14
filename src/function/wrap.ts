@@ -124,49 +124,8 @@ function pipeThrough(
  * ```
  */
 export function flow(): <T>(value: T) => T;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], R>(
-	fn: (...a: A) => R,
-): (...a: A) => R;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], B, C>(
-	f1: (...a: A) => B,
-	f2: (b: B) => C,
-): (...a: A) => C;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], B, C, D>(
-	f1: (...a: A) => B,
-	f2: (b: B) => C,
-	f3: (c: C) => D,
-): (...a: A) => D;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], B, C, D, E>(
-	f1: (...a: A) => B,
-	f2: (b: B) => C,
-	f3: (c: C) => D,
-	f4: (d: D) => E,
-): (...a: A) => E;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], B, C, D, E, F>(
-	f1: (...a: A) => B,
-	f2: (b: B) => C,
-	f3: (c: C) => D,
-	f4: (d: D) => E,
-	f5: (e: E) => F,
-): (...a: A) => F;
-/** Flow over these functions, typed from first to last. */
-export function flow<A extends unknown[], B, C, D, E, F, G>(
-	f1: (...a: A) => B,
-	f2: (b: B) => C,
-	f3: (c: C) => D,
-	f4: (d: D) => E,
-	f5: (e: E) => F,
-	f6: (f: F) => G,
-): (...a: A) => G;
-/** Flow over any number of functions of one type, or arrays of them. */
-export function flow<T>(
-	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
-): (value: T) => T;
+/** The homogeneous array form provides the legacy contextual types for array calls. */
+export function flow<T>(fns: readonly ((value: T) => T)[]): (value: T) => T;
 /** Flow over a tuple of stages, typed from first to last. */
 export function flow<A extends unknown[], R>(
 	fns: readonly [(...a: A) => R],
@@ -204,6 +163,46 @@ export function flow<A extends unknown[], B, C, D, E, F, G>(
 		(f: F) => G,
 	],
 ): (...a: A) => G;
+// Keep positional signatures last at each generic arity for explicit instantiation.
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], R>(
+	fn: (...a: A) => R,
+): (...a: A) => R;
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], B, C>(
+	f1: (...a: A) => B,
+	f2: (b: B) => C,
+): (...a: A) => C;
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], B, C, D>(
+	f1: (...a: A) => B,
+	f2: (b: B) => C,
+	f3: (c: C) => D,
+): (...a: A) => D;
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E>(
+	f1: (...a: A) => B,
+	f2: (b: B) => C,
+	f3: (c: C) => D,
+	f4: (d: D) => E,
+): (...a: A) => E;
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E, F>(
+	f1: (...a: A) => B,
+	f2: (b: B) => C,
+	f3: (c: C) => D,
+	f4: (d: D) => E,
+	f5: (e: E) => F,
+): (...a: A) => F;
+/** Flow over these functions, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E, F, G>(
+	f1: (...a: A) => B,
+	f2: (b: B) => C,
+	f3: (c: C) => D,
+	f4: (d: D) => E,
+	f5: (e: E) => F,
+	f6: (f: F) => G,
+): (...a: A) => G;
 /** The homogeneous overload also supplies the parameter types for `Parameters<typeof flow>`. */
 export function flow<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
@@ -232,6 +231,46 @@ export function flow(
  * ```
  */
 export function compose(): <T>(value: T) => T;
+/** The homogeneous array form provides the legacy contextual types for array calls. */
+export function compose<T>(fns: readonly ((value: T) => T)[]): (value: T) => T;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], R>(
+	fns: readonly [(...a: A) => R],
+): (...a: A) => R;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C>(
+	fns: readonly [(b: B) => C, (...a: A) => B],
+): (...a: A) => C;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D>(
+	fns: readonly [(c: C) => D, (b: B) => C, (...a: A) => B],
+): (...a: A) => D;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E>(
+	fns: readonly [(d: D) => E, (c: C) => D, (b: B) => C, (...a: A) => B],
+): (...a: A) => E;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E, F>(
+	fns: readonly [
+		(e: E) => F,
+		(d: D) => E,
+		(c: C) => D,
+		(b: B) => C,
+		(...a: A) => B,
+	],
+): (...a: A) => F;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E, F, G>(
+	fns: readonly [
+		(f: F) => G,
+		(e: E) => F,
+		(d: D) => E,
+		(c: C) => D,
+		(b: B) => C,
+		(...a: A) => B,
+	],
+): (...a: A) => G;
+// Keep positional signatures last at each generic arity for explicit instantiation.
 /** Compose these functions, typed from last to first. */
 export function compose<A extends unknown[], R>(
 	fn: (...a: A) => R,
@@ -270,47 +309,6 @@ export function compose<A extends unknown[], B, C, D, E, F, G>(
 	f3: (c: C) => D,
 	f2: (b: B) => C,
 	f1: (...a: A) => B,
-): (...a: A) => G;
-/** Compose any number of functions of the same type, or arrays of them. */
-export function compose<T>(
-	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
-): (value: T) => T;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], R>(
-	fns: readonly [(...a: A) => R],
-): (...a: A) => R;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], B, C>(
-	fns: readonly [(b: B) => C, (...a: A) => B],
-): (...a: A) => C;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], B, C, D>(
-	fns: readonly [(c: C) => D, (b: B) => C, (...a: A) => B],
-): (...a: A) => D;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], B, C, D, E>(
-	fns: readonly [(d: D) => E, (c: C) => D, (b: B) => C, (...a: A) => B],
-): (...a: A) => E;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], B, C, D, E, F>(
-	fns: readonly [
-		(e: E) => F,
-		(d: D) => E,
-		(c: C) => D,
-		(b: B) => C,
-		(...a: A) => B,
-	],
-): (...a: A) => F;
-/** Compose a tuple of stages, typed from last to first. */
-export function compose<A extends unknown[], B, C, D, E, F, G>(
-	fns: readonly [
-		(f: F) => G,
-		(e: E) => F,
-		(d: D) => E,
-		(c: C) => D,
-		(b: B) => C,
-		(...a: A) => B,
-	],
 ): (...a: A) => G;
 /** The homogeneous overload also supplies the parameter types for `Parameters<typeof compose>`. */
 export function compose<T>(

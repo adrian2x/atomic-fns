@@ -147,6 +147,20 @@ const contextualFlow: number = flow([add, (value) => value * 2])(1);
 const contextualCompose: number = compose([(value) => value * 2, add])(1);
 const toText = (value: number, suffix: string) => value + suffix;
 const length = (value: string) => value.length;
+// Explicit instantiation must still expose the legacy positional tuples.
+const specializeFlow1: Parameters<typeof flow<[number, string], string>> = [toText];
+const specializeFlow2: Parameters<typeof flow<[number, string], string, number>> = [toText, length];
+const specializeFlow3: Parameters<typeof flow<[number, string], string, number, number>> = [toText, length, add];
+const specializeFlow4: Parameters<typeof flow<[number, string], string, number, number, number>> = [...specializeFlow3, add];
+const specializeFlow5: Parameters<typeof flow<[number, string], string, number, number, number, number>> = [...specializeFlow4, add];
+const specializeFlow6: Parameters<typeof flow<[number, string], string, number, number, number, number, number>> = [...specializeFlow5, add];
+const specializeCompose1: Parameters<typeof compose<[number, string], string>> = [toText];
+const specializeCompose2: Parameters<typeof compose<[number, string], string, number>> = [length, toText];
+const specializeCompose3: Parameters<typeof compose<[number, string], string, number, number>> = [add, ...specializeCompose2];
+const specializeCompose4: Parameters<typeof compose<[number, string], string, number, number, number>> = [add, ...specializeCompose3];
+const specializeCompose5: Parameters<typeof compose<[number, string], string, number, number, number, number>> = [add, ...specializeCompose4];
+const specializeCompose6: Parameters<typeof compose<[number, string], string, number, number, number, number, number>> = [add, ...specializeCompose5];
+
 const forward: (value: number, suffix: string) => boolean =
 	flow([toText, length, (value) => value > 2]);
 const backward: (value: number, suffix: string) => boolean =
@@ -166,6 +180,13 @@ const numericValue: number = mapValues({ 0: 1 }, (_value, key) => key)[0];
 mapKeys({ 0: 1 }, numericKey);
 pickBy({ 0: 1 }, numericKey);
 omitBy({ 0: 1 }, numericKey);
+const array = [1, 2] as const;
+const explicitArray = (value: 1 | 2, key: string, obj: typeof array) =>
+	key === "0" && value === obj[0];
+const picked: Record<string, 1 | 2> = pickBy(array, explicitArray);
+const omitted: Record<string, 1 | 2> = omitBy(array, explicitArray);
+pickBy<typeof array>(array, explicitArray);
+omitBy<typeof array>(array, explicitArray);
 `;
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));

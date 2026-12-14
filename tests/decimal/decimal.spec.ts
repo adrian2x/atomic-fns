@@ -371,6 +371,17 @@ describe("comparison", () => {
 });
 
 describe("conversion", () => {
+	it("reports fractional bigint conversion using the stored value", () => {
+		class Overridden extends Decimal {
+			override toString(): string {
+				throw new TypeError("override");
+			}
+		}
+		expect(() => new Overridden("1.5").toBigInt()).toThrow(
+			new RangeError('"1.5" is not an integer'),
+		);
+	});
+
 	it("serializes and inspects a Decimal subclass using its stored value", () => {
 		class Overridden extends Decimal {
 			override toString(): string {
@@ -432,6 +443,15 @@ describe("conversion", () => {
 		d(1).toLocaleString(locales);
 		expect(hasCalls).toBe(0);
 		expect(coercions).toBe(1);
+	});
+
+	it("truncates the locale array length before reading entries", () => {
+		const locales = new Proxy(["not a tag"], {
+			get(target, key, receiver) {
+				return key === "length" ? 0.5 : Reflect.get(target, key, receiver);
+			},
+		});
+		expect(d(1).toLocaleString(locales)).toBe(d(1).toLocaleString());
 	});
 
 	it("delegates locale canonicalization to Intl.NumberFormat", () => {

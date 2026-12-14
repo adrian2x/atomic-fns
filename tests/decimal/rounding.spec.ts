@@ -316,13 +316,21 @@ describe("toFixed", () => {
 		expect(new Overridden("1.25").toFixed(1)).toBe("1.3");
 	});
 
-	it("prints the stored value without calling a subclass toPlainString override", () => {
+	it("formats and serializes the stored value despite subclass overrides", () => {
 		class Overridden extends Decimal {
 			override toPlainString(): string {
 				return "100";
 			}
+
+			override toNumber(): number {
+				return Infinity;
+			}
 		}
-		expect(new Overridden("1.25").toFixed(2)).toBe("1.25");
+		const value = new Overridden("1.25");
+		expect(value.toFixed(2)).toBe("1.25");
+		expect(value.toString()).toBe("1.25");
+		expect(JSON.stringify(value)).toBe('"1.25"');
+		expect(value.toLocaleString("de-DE")).toBe("1,25");
 	});
 
 	it("pads or rounds to exactly the given digits, half away from zero", () => {

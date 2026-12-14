@@ -372,7 +372,7 @@ export class Currency {
 	 */
 	format(
 		locale?: Intl.LocalesArgument,
-		options?: Intl.NumberFormatOptions,
+		options: Intl.NumberFormatOptions | undefined = undefined,
 	): string {
 		return this.#format(locale, options);
 	}

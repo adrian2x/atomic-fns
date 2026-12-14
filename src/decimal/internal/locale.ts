@@ -18,7 +18,7 @@ export function boundedLocales(locales: Intl.LocalesArgument): string[] {
 	const entries: readonly unknown[] = Array.isArray(locales)
 		? locales
 		: [locales];
-	const count = +entries.length;
+	const count = Math.max(0, Math.trunc(+entries.length) || 0);
 	let length = count - 1;
 	assertLocaleLength(length);
 	const tags: string[] = [];

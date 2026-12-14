@@ -858,7 +858,7 @@ export class Decimal {
 	toBigInt(): bigint {
 		if (this.#e < 0) {
 			throw new RangeError(
-				`${truncateForError(this.toString())} is not an integer`,
+				`${truncateForError(this.#toString())} is not an integer`,
 			);
 		}
 		return this.#i * pow10(this.#e);
