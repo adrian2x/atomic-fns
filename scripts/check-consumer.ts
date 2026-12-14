@@ -358,6 +358,41 @@ exact<number[]>()(orderBy(Uint8Array.of(1), [(value, key) => {
 exact<number[]>()(orderBy(Array.from(nativeMap.values()), [(value) => value]));
 `;
 
+const objectPathProbes = `
+import * as rootPaths from '${specifier(".")}';
+import * as objectPaths from '${specifier("./object")}';
+
+type ExpectedPath = PropertyKey | readonly PropertyKey[];
+type ExpectedPaths = PropertyKey | readonly ExpectedPath[];
+declare const rootPath: rootPaths.Path;
+declare const objectPath: objectPaths.Path;
+declare const rootPathList: rootPaths.Paths;
+declare const objectPathList: objectPaths.Paths;
+exact<ExpectedPath>()(rootPath);
+exact<ExpectedPath>()(objectPath);
+exact<ExpectedPaths>()(rootPathList);
+exact<ExpectedPaths>()(objectPathList);
+
+const key = Symbol();
+const record = { 1: "one", [key]: true, list: [{ id: 7 }] };
+const nested = ["list", 0, "id"] as const;
+const keys = [1, key] as const;
+for (const api of [rootPaths, objectPaths]) {
+	for (const path of [1, key, nested] as const) {
+		api.get(record, path);
+		api.set(record, path, 8);
+		api.has(record, path);
+		api.unset(record, path);
+	}
+	for (const paths of [1, key, [1, key, nested]] as const) {
+		exact<Partial<typeof record>>()(api.pick(record, paths));
+		exact<Partial<typeof record>>()(api.omit(record, paths));
+	}
+	exact<Pick<typeof record, 1 | typeof key>>()(api.pick(record, keys));
+	exact<Omit<typeof record, 1 | typeof key>>()(api.omit(record, keys));
+}
+`;
+
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
 	const tarballs = join(work, "tarballs");
@@ -434,7 +469,7 @@ try {
 		[
 			...lines,
 			...(pkg.name === "atomic-fns"
-				? [...removedExportProbes, collectionInferenceProbes]
+				? [...removedExportProbes, collectionInferenceProbes, objectPathProbes]
 				: []),
 			`export const entries = [${bindings.join(", ")}]`,
 			"",

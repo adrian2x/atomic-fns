@@ -2,12 +2,16 @@ import { isPlainObject } from "./isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
 import {
 	ArrayIndexCursor,
-	assertNotHugeSparse,
 	growArray,
 	isCanonicalArrayIndex,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
-import { type Path, parsePath, writeKey } from "./parsePath.ts";
+import {
+	type Path,
+	parsePath,
+	pathArrayLength,
+	writeKey,
+} from "./parsePath.ts";
 import {
 	isObjectOrFunction,
 	isUnsubclassedArray,
@@ -15,13 +19,15 @@ import {
 } from "./path.ts";
 
 /**
- * A single path, or a list where each entry is a path or a single key.
+ * A single string path, a literal number or symbol key, or a readonly list of {@link Path} values.
+ * The list and any arrays within it are read by index up to their initial lengths, ignoring
+ * their iterators.
  * @example
  * ```ts
  * const paths: Paths = ["id", ["items", 0]];
  * ```
  */
-export type Paths = string | readonly (Path | PropertyKey)[];
+export type Paths = PropertyKey | readonly Path[];
 
 /** @internal */
 type PlainKey<T> = T extends readonly unknown[]
@@ -35,17 +41,11 @@ type PlainKey<T> = T extends readonly unknown[]
 				: Exclude<keyof T, `${string}${"." | "[" | "]"}${string}`>;
 
 function toPathList(paths: Paths): PropertyKey[][] {
-	if (typeof paths === "string") return [parsePath(paths)];
-	if (!Array.isArray(paths))
-		throw new TypeError(
-			`expected a path or a list of paths, got ${typeof paths}`,
-		);
-	assertNotHugeSparse(paths as unknown[]);
-	return Array.from(paths as readonly unknown[], (path) =>
-		typeof path === "string" || Array.isArray(path)
-			? parsePath(path as Path)
-			: parsePath([path as PropertyKey]),
-	);
+	if (!Array.isArray(paths)) return [parsePath(paths)];
+	const length = pathArrayLength(paths);
+	const list: PropertyKey[][] = [];
+	for (let i = 0; i < length; i++) list.push(parsePath(paths[i]));
+	return list;
 }
 
 interface Trie {
@@ -80,7 +80,7 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * and are not copied. Tuples of individual plain keys produce precise result types; union keys and
  * index signatures produce partial results.
  * @param obj The object to read.
- * @param paths A path, or a list of paths or keys.
+ * @param paths A {@link Paths} value. All paths are validated before reading `obj`.
  * @returns A new object.
  * @throws {TypeError} for a malformed path.
  * @example
@@ -334,7 +334,7 @@ function omitIn(value: object, trie: Trie): object {
  * of individual plain keys produce precise result types; union keys and index signatures produce
  * partial results.
  * @param obj A plain object or array.
- * @param paths A path, or a list of paths or keys.
+ * @param paths A {@link Paths} value. All paths are validated before reading `obj`.
  * @returns A new plain object or array.
  * @throws {TypeError} when `obj` or any value a path traverses is not a plain object or array, or
  * has an own `toJSON` function or accessor. Copying a class instance into a plain object would lose

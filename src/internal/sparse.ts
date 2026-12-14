@@ -248,6 +248,12 @@ const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 /** Slack added to twice the visited index count in the huge-sparse test. */
 const HUGE_SPARSE_SLACK = 1024;
 
+export function assertArrayLength(length: unknown): asserts length is number {
+	if (typeof length !== "number")
+		throw new TypeError("array length must be a number");
+	if (length >>> 0 !== length) throw new RangeError("invalid array length");
+}
+
 /**
  * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds twice the
  * own enumerable index count plus {@link HUGE_SPARSE_SLACK}. Stop counting as soon as the

@@ -116,8 +116,10 @@ assume an iterable of values. For records use `Object.values(record)` and for ma
 
 ### Read and write object paths
 
-`get`, `set`, `has` and `unset` in `atomic-fns/object` take dotted paths, bracket paths or arrays of
-keys. `set` changes the object and returns it.
+`get`, `set`, `has` and `unset` in `atomic-fns/object` take dotted paths, bracket paths, a literal
+number or symbol key, or a readonly array of literal keys. Numbers become strings through `String`,
+including `-0` becoming `"0"`, and symbol keys keep their identity. Arrays are read by index up to
+their initial length, ignoring their iterators. `set` changes the object and returns it.
 
 ```ts
 import { get, has, set, unset } from "atomic-fns/object";
@@ -125,6 +127,11 @@ import { get, has, set, unset } from "atomic-fns/object";
 const settings = { alerts: [{ channel: "email" }], "log.level": "info" };
 get(settings, "alerts[0].channel"); // "email"
 get(settings, "['log.level']"); // "info"
+get({ 1: "one" }, 1); // "one"
+const tag = Symbol("tag");
+get({ [tag]: "value" }, tag); // "value"
+const path = ["alerts", 0, "channel"] as const;
+get(settings, path); // "email"
 has(settings, "alerts[0].channel"); // true
 set({}, "alerts.channel", "email"); // { alerts: { channel: "email" } }
 unset(settings, "['log.level']"); // true
@@ -144,7 +151,8 @@ remove part of a string, replace the string with an edited copy.
 
 ### Pick, copy, merge and match
 
-`pick` and `omit` keep or remove paths.
+`pick` and `omit` take one string path, number or symbol key, or a readonly list of paths, and keep
+or remove them. A segmented path goes inside that list, as in `[["list", 0, "id"]]`.
 
 ```ts
 import { omit, pick } from "atomic-fns/object";

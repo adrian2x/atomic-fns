@@ -128,6 +128,40 @@ describe("path syntax", () => {
 		expect(get({ [sym]: 2 }, [sym])).toBe(2);
 	});
 
+	const symbol = Symbol();
+	it.each([
+		{ name: "number", key: 1, property: "1" },
+		{ name: "negative zero", key: -0, property: "0" },
+		{ name: "fraction", key: 1.5, property: "1.5" },
+		{ name: "NaN", key: NaN, property: "NaN" },
+		{ name: "infinity", key: Infinity, property: "Infinity" },
+		{ name: "symbol", key: symbol, property: symbol },
+	])("uses a bare $name as a literal key", ({ key, property }) => {
+		const obj = { [property]: "before", keep: true };
+		expect(get(obj, key)).toBe("before");
+		expect(has(obj, key)).toBe(true);
+		expect(pick(obj, key)).toStrictEqual({ [property]: "before" });
+		expect(omit(obj, key)).toStrictEqual({ keep: true });
+		expect(obj).toStrictEqual({ [property]: "before", keep: true });
+		expect(set(obj, key, "after")).toBe(obj);
+		expect(obj).toStrictEqual({ [property]: "after", keep: true });
+		expect(unset(obj, key)).toBe(true);
+		expect(obj).toStrictEqual({ keep: true });
+	});
+
+	it("reads the indexes of a path list and each path despite custom iterators", () => {
+		const obj = { 1: "one", list: [{ id: 7, label: "first" }] };
+		const path = ["list", 0, "id"] as const;
+		const paths = [1, path] as const;
+		for (const array of [path, paths])
+			Object.defineProperty(array, Symbol.iterator, {
+				value: () => [].values(),
+			});
+		expect(get(obj, path)).toBe(7);
+		expect(pick(obj, paths)).toStrictEqual({ 1: "one", list: [{ id: 7 }] });
+		expect(omit(obj, paths)).toStrictEqual({ list: [{ label: "first" }] });
+	});
+
 	it("reads a number segment as its string, so it indexes an array", () => {
 		expect(set({}, ["list", 0], "x")).toEqual({ list: ["x"] });
 		expect(() => set({}, ["a", 3], 1)).toThrow(RangeError);
@@ -149,7 +183,6 @@ describe("path syntax", () => {
 			expect(() => get({}, path)).toThrow(TypeError);
 		}
 		expect(() => get({}, [true] as never)).toThrow(TypeError);
-		expect(() => get({}, 5 as never)).toThrow(TypeError);
 	});
 
 	it("bounds the path it reads", () => {

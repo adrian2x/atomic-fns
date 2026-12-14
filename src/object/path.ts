@@ -48,7 +48,7 @@ function refuse(key: PropertyKey): TypeError {
  * missing, so a path cannot reach a prototype. An empty path names no property and is treated as
  * missing.
  * @param obj The object to read.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A string path, a literal number or symbol, or an array of keys. See {@link Path}.
  * @param defaultValue Returned when nothing is found.
  * @returns The value found, or `defaultValue`.
  * @throws {TypeError} for a malformed path.
@@ -79,7 +79,7 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
  * a non-function object does not count. The terminal value is not read. An empty path names no
  * property, so it is never present.
  * @param obj The object to test.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A string path, a literal number or symbol, or an array of keys. See {@link Path}.
  * @returns Whether the path is present.
  * @throws {TypeError} for a malformed path.
  * @example
@@ -129,7 +129,7 @@ function write(
  * `prototype` is written as an own data property. An empty path names no property, so `obj` is
  * returned unchanged.
  * @param obj The object to modify. A `null`, `undefined`, or primitive `obj` is returned unchanged.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A string path, a literal number or symbol, or an array of keys. See {@link Path}.
  * @param value The value to store.
  * @returns `obj`.
  * @throws {TypeError} when a `__proto__` or non-terminal `constructor` or `prototype` segment is
@@ -176,7 +176,7 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
 /**
  * Deletes the property at `path` in `obj`, as lodash's `unset` does.
  * @param obj The object to modify.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A string path, a literal number or symbol, or an array of keys. See {@link Path}.
  * @returns `true` when the property is removed (or was never there); `false` when it could not be
  * deleted, or when the path crosses an inherited step or a `__proto__`, `constructor`, or
  * `prototype` segment that is not an own data property of a plain object or array. An empty path
