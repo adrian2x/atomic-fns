@@ -45,6 +45,7 @@ type ArrayIndexWalkEvent =
 export interface WalkOptions {
 	/** Number of leading indices already visited, all present. */
 	readonly start?: number;
+	readonly length?: number;
 }
 
 type IndexVisitor = (event: ArrayIndexWalkEvent) => false | undefined;
@@ -66,9 +67,9 @@ const HOLE_BUDGET_BEFORE_KEYS = 256;
 export function walkArrayIndices(
 	arr: ArrayLike<unknown>,
 	visit: IndexVisitor,
-	{ start = 0 }: WalkOptions = {},
+	{ start = 0, length = arr.length }: WalkOptions = {},
 ): void {
-	const len = arr.length;
+	const len = length;
 	let i = start;
 	let elements = start;
 	let holes = 0;
@@ -252,22 +253,29 @@ const HUGE_SPARSE_SLACK = 1024;
  * own enumerable index count plus {@link HUGE_SPARSE_SLACK}. Stop counting as soon as the
  * array is too dense to qualify.
  */
-function isHugeSparse(arr: readonly unknown[]): boolean {
-	const len = arr.length;
+function isHugeSparse(arr: readonly unknown[], length?: number): boolean {
+	const len = length ?? arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	const denseCount = (len - HUGE_SPARSE_SLACK) / 2;
 	let count = 0;
-	walkArrayIndices(arr, (ev) => {
-		if (ev.kind !== "index") return;
-		count++;
-		if (count > denseCount) return false;
-	});
+	walkArrayIndices(
+		arr,
+		(ev) => {
+			if (ev.kind !== "index") return;
+			count++;
+			if (count > denseCount) return false;
+		},
+		{ length },
+	);
 	return len > 2 * count + HUGE_SPARSE_SLACK;
 }
 
 /** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
-export function assertNotHugeSparse(arr: readonly unknown[]): void {
-	if (isHugeSparse(arr)) {
+export function assertNotHugeSparse(
+	arr: readonly unknown[],
+	length?: number,
+): void {
+	if (isHugeSparse(arr, length)) {
 		throw new RangeError("sparse array too large");
 	}
 }
