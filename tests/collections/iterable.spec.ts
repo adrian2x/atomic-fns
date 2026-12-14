@@ -267,6 +267,16 @@ it("propagates a getter error from a native foreign array iterator", () => {
 	);
 });
 
+it("reads hidden sparse indices with a foreign array's native iterator", () => {
+	const source = runInNewContext(`
+		const array = Array(600);
+		Object.defineProperty(array, 450, { value: 1 });
+		array[500] = 2;
+		array;
+	`) as number[];
+	expect([...new FrozenSet(source)]).toEqual([undefined, 1, 2]);
+});
+
 it("guards or consumes the same resolved iterator in Deque and FrozenSet", () => {
 	function source(methods: readonly (() => Iterator<number>)[]) {
 		let reads = 0;

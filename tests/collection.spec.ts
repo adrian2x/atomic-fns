@@ -935,3 +935,19 @@ describe("minBy, maxBy, sumBy and meanBy", () => {
 		expect(() => sumBy(["1"], (s) => s as never)).toThrow(TypeError);
 	});
 });
+
+it("enumerates the keys of a sparse flatMap result once", () => {
+	const result = Array.from({ length: 1000 }, (_, i) => i + 1);
+	const source: number[] = [];
+	for (const value of result) source[value * 300] = value;
+	let scans = 0;
+	const sparseResult = new Proxy(source, {
+		ownKeys(target) {
+			scans++;
+			return Reflect.ownKeys(target);
+		},
+	});
+
+	expect(flatMap([0], () => sparseResult)).toEqual(result);
+	expect(scans).toBe(1);
+});
