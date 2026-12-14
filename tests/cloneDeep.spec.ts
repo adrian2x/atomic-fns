@@ -340,3 +340,228 @@ describe("cloneDeep", () => {
 		expect(() => cloneDeep(overflowing)).toThrow(new RangeError(DEPTH_ERROR));
 	});
 });
+
+describe("cloneDeep native state", () => {
+	it("bounds typed array and DataView snapshots when a buffer getter grows it", () => {
+		for (const createView of [
+			(buffer: SharedArrayBuffer) => new Uint16Array(buffer),
+			(buffer: SharedArrayBuffer) => new DataView(buffer),
+		]) {
+			const buffer = new SharedArrayBuffer(4, { maxByteLength: 8 });
+			Object.defineProperty(buffer, "growDuringCopy", {
+				enumerable: true,
+				get() {
+					buffer.grow(8);
+				},
+			});
+			const copy = cloneDeep(createView(buffer));
+			expect(copy.buffer.byteLength).toBe(4);
+			expect(copy.byteLength).toBe(4);
+		}
+	});
+
+	it("bounds view offsets and lengths by a buffer copied earlier", () => {
+		for (const growable of [false, true]) {
+			const b = growable
+				? new SharedArrayBuffer(4, { maxByteLength: 8 })
+				: new ArrayBuffer(4, { maxByteLength: 8 });
+			const view = new Uint8Array(b);
+			const copy = cloneDeep({
+				b,
+				get view() {
+					if (b instanceof ArrayBuffer) b.resize(8);
+					else b.grow(8);
+					return view;
+				},
+				get offsetView() {
+					return new DataView(b, 6);
+				},
+			});
+			expect(copy.view.buffer).toBe(copy.b);
+			expect(copy.view.byteLength).toBe(4);
+			expect(copy.offsetView.buffer).toBe(copy.b);
+			expect(copy.offsetView.byteOffset).toBe(0);
+			expect(copy.offsetView.byteLength).toBe(0);
+		}
+	});
+
+	it("copies a null-prototype backing buffer once in either property order", () => {
+		const buffer = Object.setPrototypeOf(
+			new ArrayBuffer(4),
+			null,
+		) as ArrayBuffer;
+		const view = new Uint8Array(buffer);
+		view.set([1, 2, 3, 4]);
+		for (const source of [
+			{ buffer, view },
+			{ view, buffer },
+		]) {
+			const copy = cloneDeep(source);
+			expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
+			expect(copy.buffer).not.toBe(buffer);
+			expect(copy.view.buffer).toBe(copy.buffer);
+			expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
+		}
+	});
+
+	it("reads typed array geometry from native slots", () => {
+		const buffer = Uint8Array.of(1, 2, 3, 4).buffer;
+		const view = new Uint16Array(buffer, 2, 1);
+		Object.defineProperties(view, {
+			buffer: { value: new ArrayBuffer(16) },
+			byteOffset: { value: 0 },
+			byteLength: { value: 0 },
+			length: { value: 0 },
+		});
+		const copy = cloneDeep({ buffer, view });
+		expect(copy.view.buffer).toBe(copy.buffer);
+		expect([
+			copy.view.byteOffset,
+			copy.view.byteLength,
+			copy.view.length,
+		]).toEqual([2, 2, 1]);
+		expect([...new Uint8Array(copy.view.buffer)]).toEqual([1, 2, 3, 4]);
+	});
+
+	it("reads DataView and resizable buffer geometry from native slots", () => {
+		const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+		Object.defineProperties(buffer, {
+			resizable: { value: false },
+			maxByteLength: { value: 8 },
+			[Symbol.toStringTag]: { value: "SharedArrayBuffer" },
+		});
+		const view = new DataView(buffer, 3, 2);
+		view.setUint16(0, 1234);
+		Object.defineProperties(view, {
+			buffer: { value: new ArrayBuffer(8) },
+			byteOffset: { value: 0 },
+			byteLength: { value: 8 },
+		});
+		const copy = cloneDeep({ buffer, view });
+		expect([copy.buffer.resizable, copy.buffer.maxByteLength]).toEqual([
+			true,
+			16,
+		]);
+		expect(copy.view.buffer).toBe(copy.buffer);
+		expect([
+			copy.view.byteOffset,
+			copy.view.byteLength,
+			copy.view.getUint16(0),
+		]).toEqual([3, 2, 1234]);
+	});
+
+	it("snapshots tracking views over growable shared buffers at fixed lengths", () => {
+		const buffer = new SharedArrayBuffer(4, { maxByteLength: 12 });
+		Object.defineProperties(buffer, {
+			[Symbol.toStringTag]: { value: "ArrayBuffer" },
+			growable: { value: false },
+			maxByteLength: { value: 4 },
+		});
+		const copy = cloneDeep({
+			bytes: new Uint16Array(buffer, 2),
+			view: new DataView(buffer, 1),
+		});
+		expect(copy.bytes.buffer).toBe(copy.view.buffer);
+		expect(copy.bytes.buffer.growable).toBe(true);
+		expect(copy.bytes.buffer.maxByteLength).toBe(12);
+		copy.bytes.buffer.grow(12);
+		expect([copy.bytes.byteOffset, copy.bytes.length]).toEqual([2, 1]);
+		expect([copy.view.byteOffset, copy.view.byteLength]).toEqual([1, 3]);
+		expect(buffer.byteLength).toBe(4);
+	});
+
+	it("snapshots readable view geometry and uses empty views for inaccessible offsets", () => {
+		const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+		const tracking = new Uint16Array(buffer, 2);
+		const fixed = new DataView(buffer, 2, 2);
+		const empty = new DataView(buffer, 4, 0);
+		const outOfBoundsBytes = new Uint16Array(buffer, 6, 1);
+		const outOfBoundsView = new DataView(buffer, 6, 1);
+		buffer.resize(4);
+		const copy = cloneDeep({
+			buffer,
+			tracking,
+			fixed,
+			empty,
+			outOfBoundsBytes,
+			outOfBoundsView,
+		});
+		copy.buffer.resize(16);
+		for (const view of [
+			copy.tracking,
+			copy.fixed,
+			copy.empty,
+			copy.outOfBoundsBytes,
+			copy.outOfBoundsView,
+		]) {
+			expect(view.buffer).toBe(copy.buffer);
+		}
+		expect([copy.tracking.byteOffset, copy.tracking.length]).toEqual([2, 1]);
+		expect([copy.fixed.byteOffset, copy.fixed.byteLength]).toEqual([2, 2]);
+		expect([copy.empty.byteOffset, copy.empty.byteLength]).toEqual([4, 0]);
+		expect([
+			copy.outOfBoundsBytes.byteOffset,
+			copy.outOfBoundsBytes.length,
+		]).toEqual([0, 0]);
+		expect([
+			copy.outOfBoundsView.byteOffset,
+			copy.outOfBoundsView.byteLength,
+		]).toEqual([0, 0]);
+		expect(buffer.byteLength).toBe(4);
+	});
+
+	it("clones a FrozenSet with its native entries and prototype", async () => {
+		const { FrozenSet } = await import("../src/collections/index.ts");
+		const value = { n: 1 };
+		const source = new FrozenSet([value]);
+		const copy = cloneDeep(source);
+		expect(copy).not.toBe(source);
+		expect(copy).toBeInstanceOf(FrozenSet);
+		expect([...copy]).toEqual([value]);
+		expect([...copy][0]).not.toBe(value);
+	});
+
+	it("defines array indices without invoking subclass prototype accessors", () => {
+		class Rows extends Array<number> {}
+		Object.defineProperty(Rows.prototype, "0", {
+			get() {
+				throw new Error("read inherited index");
+			},
+		});
+		const rows = new Rows();
+		Object.defineProperty(rows, "0", { value: 5, enumerable: true });
+		const copy = cloneDeep(rows);
+		expect(copy).toBeInstanceOf(Rows);
+		expect(Object.getOwnPropertyDescriptor(copy, "0")).toEqual({
+			value: 5,
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		});
+	});
+
+	it("uses intrinsic RegExp source and flags", () => {
+		const expression = /cat/gi;
+		Object.defineProperties(expression, {
+			source: { value: "dog" },
+			flags: { value: "y" },
+			global: { value: false },
+		});
+		const copy = cloneDeep(expression);
+		expect([copy.source, copy.flags, copy.test("CAT")]).toEqual([
+			"cat",
+			"gi",
+			true,
+		]);
+	});
+
+	it("clones object-valued RegExp lastIndex with cycles and aliases intact", () => {
+		const expression = /cat/g;
+		const cursor = { owner: expression };
+		(expression as { lastIndex: unknown }).lastIndex = cursor;
+		const copy = cloneDeep({ expression, cursor });
+		expect(copy.cursor).not.toBe(cursor);
+		expect(copy.cursor.owner).toBe(copy.expression);
+		expect(copy.expression.lastIndex).toBe(copy.cursor);
+	});
+});

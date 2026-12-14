@@ -8,7 +8,13 @@ import {
 } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 
-/** A dot-notation string with `[0]` and `['key']` segments, or an array of keys. */
+/**
+ * A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @example
+ * ```ts
+ * const path: Path = ["items", 0, "name"];
+ * ```
+ */
 export type Path = string | readonly PropertyKey[];
 
 const MAX_PATH_LENGTH = 2 ** 20;
@@ -33,12 +39,51 @@ export function writeKey(
 	if (typeof key === "string" && !DANGEROUS_KEYS.has(key)) {
 		(target as Record<string, unknown>)[key] = value;
 	} else {
+		const own = Object.getOwnPropertyDescriptor(target, key);
+		if (own && "value" in own) {
+			if (!own.writable)
+				throw new TypeError("cannot write a read-only property");
+			Object.defineProperty(target, key, { value });
+			return;
+		}
 		Object.defineProperty(target, key, {
 			value,
 			enumerable: true,
 			writable: true,
 			configurable: true,
 		});
+	}
+}
+
+export function assertPathLength(path: string): void {
+	if (path.length > MAX_PATH_LENGTH)
+		throw new RangeError(
+			`path longer than ${String(MAX_PATH_LENGTH)} characters`,
+		);
+}
+
+/**
+ * Extends an array without reserving dense backing storage for a large run of holes.
+ * Creating then removing the last index leaves the new length in place.
+ */
+export function growArray(
+	array: unknown[],
+	length: number,
+	keyCount: number,
+): void {
+	if (length <= array.length) return;
+	if (
+		length - array.length >= 1024 &&
+		Number.isInteger(length) &&
+		length <= 0xffff_ffff &&
+		length > 2 * keyCount &&
+		Object.isExtensible(array)
+	) {
+		const lastIndex = length - 1;
+		Object.defineProperty(array, lastIndex, { configurable: true });
+		Reflect.deleteProperty(array, lastIndex);
+	} else {
+		array.length = length;
 	}
 }
 
@@ -133,11 +178,7 @@ function splitString(path: string): string[] {
  */
 export function parsePath(path: Path): PropertyKey[] {
 	if (typeof path === "string") {
-		if (path.length > MAX_PATH_LENGTH) {
-			throw new RangeError(
-				`path longer than ${String(MAX_PATH_LENGTH)} characters`,
-			);
-		}
+		assertPathLength(path);
 		return path.includes("[") || path.includes("]")
 			? splitString(path)
 			: path.split(".");

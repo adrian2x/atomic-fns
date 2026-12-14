@@ -6,15 +6,25 @@ import {
 	walkArrayIndices,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
-import { type Path, parsePath, writeKey } from "./parsePath.ts";
+import { growArray, type Path, parsePath, writeKey } from "./parsePath.ts";
 import { isObjectOrFunction, reachesPrototype } from "./path.ts";
 
-/** A single path, or a list where each entry is a path or a single key. */
+/**
+ * A single path, or a list where each entry is a path or a single key.
+ * @example
+ * ```ts
+ * const paths: Paths = ["id", ["items", 0]];
+ * ```
+ */
 export type Paths = string | readonly (Path | PropertyKey)[];
 
 /**
  * Keys for the precise {@link pick}/{@link omit} overloads, excluding arrays, index
  * signatures, and string keys containing path syntax (`.`, `[` or `]`).
+ * @example
+ * ```ts
+ * const key: PlainKey<{ id: number; "item.name": string }> = "id";
+ * ```
  */
 export type PlainKey<T> = T extends readonly unknown[]
 	? never
@@ -29,6 +39,10 @@ export type PlainKey<T> = T extends readonly unknown[]
 /**
  * The result of {@link pickBy} and {@link omitBy}: a plain object, so an array's elements appear
  * under their index keys.
+ * @example
+ * ```ts
+ * const result: PickedBy<number[]> = { "0": 42 };
+ * ```
  */
 export type PickedBy<T> = T extends readonly unknown[]
 	? Record<string, T[number]>
@@ -52,6 +66,8 @@ interface Trie {
 	kids?: Map<PropertyKey, Trie>;
 	/** A path ends here. */
 	leaf?: boolean;
+	/** A successful path selects an index from this source array. */
+	array?: boolean;
 	/** The output node built by `pick` for this trie node. */
 	out?: object;
 }
@@ -73,8 +89,8 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
 /**
  * Returns a new object containing the values at `paths` in `obj`. Each path is read as {@link has}
  * does: own properties only, never through a prototype-reaching segment, with missing paths
- * omitted. Intermediate containers are newly created (as arrays where the source has an array and
- * the next segment is an index), while values at the end of each path come directly from the source
+ * omitted. Intermediate containers are newly created (as arrays when at least one selected child
+ * is an index of the source array), while values at the end of each path come directly from the source
  * and are not copied. Tuples of individual plain keys produce precise result types; union keys and
  * index signatures produce partial results.
  * @param obj The object to read.
@@ -114,17 +130,21 @@ export function pick<T>(obj: T, paths: Paths): Partial<T>;
 export function pick<T>(obj: T, paths: Paths): Partial<T> {
 	const list = toPathList(paths);
 	const root: Trie = { out: {} };
+	const selected: { parts: PropertyKey[]; nodes: Trie[]; value: unknown }[] =
+		[];
 	pathLoop: for (const parts of list) {
 		if (parts.length === 0) continue;
 		let src: unknown = obj;
 		let node = root;
-		/**
-		 * `nodes[i]` is the trie node for `parts[i]`, and `sources[i]` is the container it is read from.
-		 */
 		const nodes: Trie[] = [];
-		const sources: unknown[] = [];
+		const arrays: Trie[] = [];
 		for (const key of parts) {
-			sources.push(src);
+			if (
+				Array.isArray(src) &&
+				typeof key === "string" &&
+				isCanonicalArrayIndex(key)
+			)
+				arrays.push(node);
 			node = nodeAt(node, [key]);
 			nodes.push(node);
 			const pickedByShorterPath = node.leaf;
@@ -136,19 +156,29 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 			src = (base as Record<PropertyKey, unknown>)[key];
 		}
 		node.leaf = true;
+		for (const array of arrays) array.array = true;
+		selected.push({ parts, nodes, value: src });
+	}
+	for (const { parts, nodes, value } of selected) {
 		let parent = root;
 		for (let i = 0; i < parts.length - 1; i++) {
 			const child = nodes[i];
 			if (child.out === undefined) {
-				const next = parts[i + 1];
-				const nextIsIndex =
-					typeof next === "string" && isCanonicalArrayIndex(next);
-				child.out = Array.isArray(sources[i + 1]) && nextIsIndex ? [] : {};
+				child.out = child.array ? [] : {};
 				writeKey(parent.out as object, parts[i], child.out);
 			}
 			parent = child;
 		}
-		writeKey(parent.out as object, parts[parts.length - 1], src);
+		const key = parts[parts.length - 1];
+		const out = parent.out as object;
+		if (
+			Array.isArray(out) &&
+			key === "length" &&
+			typeof value === "number" &&
+			value > out.length
+		)
+			growArray(out, value, parent.kids?.size ?? 0);
+		else writeKey(out, key, value);
 	}
 	return root.out as Partial<T>;
 }
@@ -185,7 +215,7 @@ function omitIn(value: object, trie: Trie): object {
 		let keys: (string | symbol)[];
 		if (Array.isArray(value)) {
 			const array: unknown[] = [];
-			array.length = value.length;
+			const length = value.length;
 			walkArrayIndices(value, (event) => {
 				if (event.kind !== "index") return;
 				const child = trie.kids?.get(String(event.index));
@@ -193,6 +223,8 @@ function omitIn(value: object, trie: Trie): object {
 				const element = value[event.index];
 				array[event.index] = child?.kids ? omitStep(element, child) : element;
 			});
+			if (array.length < length)
+				growArray(array, length, Object.keys(array).length);
 			out = array;
 			keys = Object.getOwnPropertySymbols(value).filter((key) =>
 				isEnumerable(value, key),
@@ -299,15 +331,7 @@ export function pickBy<T extends object>(
 	obj: T | null | undefined,
 	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T> {
-	const out = {} as PickedBy<T>;
-	if (obj === null || obj === undefined) return out;
-	const record = obj as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		const value = record[key];
-		if (predicate(value as T[keyof T], key as keyof T & string, obj))
-			writeKey(out, key, value);
-	}
-	return out;
+	return selectBy(obj, predicate, true);
 }
 
 /**
@@ -325,5 +349,24 @@ export function omitBy<T extends object>(
 	obj: T | null | undefined,
 	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T> {
-	return pickBy(obj, (value, key, all) => !predicate(value, key, all));
+	return selectBy(obj, predicate, false);
+}
+
+function selectBy<T extends object>(
+	obj: T | null | undefined,
+	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
+	keepTruthy: boolean,
+): PickedBy<T> {
+	const out = {} as PickedBy<T>;
+	if (obj === null || obj === undefined) return out;
+	const record = obj as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		const value = record[key];
+		if (
+			Boolean(predicate(value as T[keyof T], key as keyof T & string, obj)) ===
+			keepTruthy
+		)
+			writeKey(out, key, value);
+	}
+	return out;
 }
