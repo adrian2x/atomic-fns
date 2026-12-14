@@ -20,7 +20,7 @@ function siftUp<T>(
 	let pos = start;
 	while (pos > 0) {
 		const parent = Math.floor((pos - 1) / 2);
-		if (compareFn(heap[parent], item) <= 0) break;
+		if (!(compareFn(heap[parent], item) > 0)) break;
 		pos = parent;
 	}
 	let hole = start;
@@ -61,7 +61,7 @@ function siftDown<T>(
 		let child = pos * 2 + 1;
 		const right = child + 1;
 		if (right < end && compareFn(heap[child], heap[right]) > 0) child = right;
-		if (compareFn(heap[child], item) >= 0) break;
+		if (!(compareFn(heap[child], item) < 0)) break;
 		steps++;
 		pos = child;
 	}
@@ -79,11 +79,16 @@ function siftDown<T>(
 
 /**
  * A binary min-heap: `peek` and `pop` return the smallest item according to the comparator, so a
- * reversed comparator creates a max-heap. Iteration follows heap order, not sorted order. `has`
- * and `delete` use SameValueZero, like `Set`. If the comparator throws, the heap is left
- * unchanged: a `push` of several items then adds none of them. With the default comparator, items
- * are numbers, bigints or strings, checked as they enter: `NaN` throws `RangeError`, while `null`,
- * `undefined` and other values throw `TypeError`; pass a comparator to order them.
+ * reversed comparator creates a max-heap. Extraction order among ties is unspecified. Iteration
+ * follows heap order, not sorted order. `has` and `delete` use SameValueZero, like `Set`.
+ * If the comparator throws, the heap is left unchanged: a `push` of several items then adds none
+ * of them. Calling `push` with items, calling `pop` or `clear`, or deleting a present item on
+ * the same heap from its comparator throws `TypeError`. Reads, `push()` with no items, deleting
+ * an absent item and operations on other heaps are allowed.
+ *
+ * With the default comparator, items are numbers, bigints or strings, checked as they enter:
+ * `NaN` throws `RangeError`, while `null`, `undefined` and other values throw `TypeError`; pass
+ * a comparator to order them.
  *
  * @example
  * ```ts
@@ -97,11 +102,15 @@ export class Heap<T> {
 	readonly #heap: T[];
 	readonly #compare: Comparator<T>;
 	readonly #checksItems: boolean;
+	#comparing = false;
 
 	/**
 	 * Build a heap from `items` in linear time.
 	 * @param items Initial items, copied. `null` means none.
-	 * @param compareFn Comparator; the smallest item comes out first. Defaults to the primitive
+	 * @param compareFn Called as `compareFn(a, b)` without a receiver. A negative result orders
+	 * `a` first, a positive result orders `b` first, and zero means a tie. Replacing zero with
+	 * numeric `NaN` gives the same results. The order must be consistent and transitive, with
+	 * tied items ordered the same way relative to every other item. Defaults to the primitive
 	 * order (numbers, bigints and strings).
 	 * @throws {TypeError} when `items` is not iterable, `compareFn` is not a function, or the default
 	 * comparator cannot order an item.
@@ -125,6 +134,11 @@ export class Heap<T> {
 		this.#heap = heap;
 	}
 
+	#assertWritable(): void {
+		if (this.#comparing)
+			throw new TypeError("cannot modify a heap from its comparator");
+	}
+
 	/** The number of items. */
 	get size(): number {
 		return this.#heap.length;
@@ -136,40 +150,67 @@ export class Heap<T> {
 	}
 
 	/**
-	 * Add one or more items. If the comparator throws, no items are added.
+	 * Add items. With no items, return the current size. If the comparator throws, no items
+	 * are added.
 	 * @returns The new size.
-	 * @throws {TypeError} when the default comparator cannot order an item.
+	 * @throws {TypeError} when the default comparator cannot order an item or the heap's
+	 * comparator calls this method with items.
 	 * @throws {RangeError} when an item is `NaN` under the default comparator.
 	 */
 	push(...items: T[]): number {
 		const heap = this.#heap;
-		if (items.length === 1) {
+		if (items.length === 1 && this.#checksItems) {
 			const item = items[0];
-			if (this.#checksItems) defaultCompare(item, item);
-			siftUp(heap, heap.length, item, this.#compare);
+			defaultCompare(item, item);
+			siftUp(heap, heap.length, item, defaultCompare);
 			return heap.length;
 		}
+		if (items.length === 0) return heap.length;
+		this.#assertWritable();
 		const firstStart = heap.length;
-		const landed: number[] = [];
+		const landed: number[] | undefined = items.length > 1 ? [] : undefined;
+		const custom = !this.#checksItems;
+		if (custom) this.#comparing = true;
 		try {
-			for (const item of items) {
-				if (this.#checksItems) defaultCompare(item, item);
-				landed.push(siftUp(heap, heap.length, item, this.#compare));
+			if (landed) {
+				for (const item of items) {
+					if (!custom) defaultCompare(item, item);
+					landed.push(siftUp(heap, heap.length, item, this.#compare));
+				}
+			} else {
+				siftUp(heap, firstStart, items[0], this.#compare);
 			}
 		} catch (error) {
-			for (let k = landed.length - 1; k >= 0; --k)
-				undoSiftUp(heap, firstStart + k, landed[k]);
+			if (landed)
+				for (let k = landed.length - 1; k >= 0; --k)
+					undoSiftUp(heap, firstStart + k, landed[k]);
 			throw error;
+		} finally {
+			if (custom) this.#comparing = false;
 		}
 		return heap.length;
 	}
 
-	/** Remove and return the smallest item, or `undefined` when empty. */
+	/**
+	 * Remove and return the smallest item, or `undefined` when empty.
+	 * @throws {TypeError} when the heap's comparator calls this method.
+	 */
 	pop(): T | undefined {
 		const heap = this.#heap;
-		if (heap.length === 0) return undefined;
+		const end = heap.length - 1;
+		if (end < 0) return undefined;
 		const top = heap[0];
-		siftDown(heap, 0, heap.length - 1, heap[heap.length - 1], this.#compare);
+		if (this.#checksItems) {
+			siftDown(heap, 0, end, heap[end], defaultCompare);
+		} else {
+			this.#assertWritable();
+			this.#comparing = true;
+			try {
+				siftDown(heap, 0, end, heap[end], this.#compare);
+			} finally {
+				this.#comparing = false;
+			}
+		}
 		heap.pop();
 		return top;
 	}
@@ -187,11 +228,13 @@ export class Heap<T> {
 	/**
 	 * Remove one occurrence of `item` (SameValueZero).
 	 * @returns Whether it was present.
+	 * @throws {TypeError} when the heap's comparator calls this method for a present item.
 	 */
 	delete(item: T): boolean {
 		const heap = this.#heap;
 		const index = heap.findIndex((x) => sameValueZero(x, item));
 		if (index < 0) return false;
+		this.#assertWritable();
 		if (index === 0) {
 			this.pop();
 			return true;
@@ -200,16 +243,27 @@ export class Heap<T> {
 		if (index < end) {
 			const last = heap[end];
 			const parent = Math.floor((index - 1) / 2);
-			if (this.#compare(heap[parent], last) > 0)
-				siftUp(heap, index, last, this.#compare);
-			else siftDown(heap, index, end, last, this.#compare);
+			const compareFn = this.#compare;
+			const custom = !this.#checksItems;
+			if (custom) this.#comparing = true;
+			try {
+				if (compareFn(heap[parent], last) > 0)
+					siftUp(heap, index, last, compareFn);
+				else siftDown(heap, index, end, last, compareFn);
+			} finally {
+				if (custom) this.#comparing = false;
+			}
 		}
 		heap.pop();
 		return true;
 	}
 
-	/** Remove every item. */
+	/**
+	 * Remove every item.
+	 * @throws {TypeError} when the heap's comparator calls this method.
+	 */
 	clear(): void {
+		this.#assertWritable();
 		this.#heap.length = 0;
 	}
 

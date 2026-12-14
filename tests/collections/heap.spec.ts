@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Heap } from "../../src/collections/index.ts";
 
 const ascending = (a: number, b: number): number => a - b;
+const priorityOf = (item: number): number => Math.floor(item / 10);
 const sorted = (items: Iterable<number>, reverse = false): number[] =>
 	[...items].toSorted(reverse ? (a, b) => b - a : ascending);
 const drain = (h: Heap<number>): number[] => {
@@ -59,34 +60,151 @@ function heapWithHighIndex(compare: (a: number, b: number) => number) {
 }
 
 describe("Heap", () => {
-	it("preserves the comparator receiver for the parent check in delete", () => {
-		const receivers: (Heap<number> | undefined)[] = [];
-		const heap = new Heap(
-			[1, 2, 3],
-			function (this: Heap<number> | undefined, a, b) {
-				receivers.push(this);
-				return a - b;
-			},
-		);
-		expect(receivers.length).toBeGreaterThan(0);
-		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
-
-		receivers.length = 0;
+	it("calls the comparator without a receiver during delete", () => {
+		const heap = new Heap([1, 2, 3], function (this: unknown, a, b) {
+			expect(this).toBeUndefined();
+			return a - b;
+		});
 		expect(heap.delete(2)).toBe(true);
-		expect(receivers).toHaveLength(1);
-		expect(receivers[0]).toBe(heap);
-		expect([...heap]).toEqual([1, 3]);
+		expect(drain(heap)).toEqual([1, 3]);
 	});
 
-	it("allows deleting a missing item from the comparator", () => {
-		const deleted: boolean[] = [];
+	it.each([
+		{
+			operation: "construction",
+			items: [11, 12, 30],
+			remaining: [11, 12, 30],
+		},
+		{
+			operation: "batch push",
+			items: [11, 30],
+			update: (heap: Heap<number>) => expect(heap.push(12, 0)).toBe(4),
+			remaining: [0, 11, 12, 30],
+		},
+		{
+			operation: "pop",
+			items: [0, 11, 12],
+			update: (heap: Heap<number>) => expect(heap.pop()).toBe(0),
+			remaining: [11, 12],
+		},
+		{
+			operation: "delete",
+			items: [0, 10, 20, 31, 40, 50, 32],
+			update: (heap: Heap<number>) => expect(heap.delete(10)).toBe(true),
+			remaining: [0, 20, 31, 32, 40, 50],
+		},
+	])(
+		"treats NaN like zero for ties during $operation",
+		({ items, update, remaining }) => {
+			const afterUpdate = (tie: number) => {
+				const heap = new Heap(
+					items,
+					(a, b) => priorityOf(a) - priorityOf(b) || tie,
+				);
+				update?.(heap);
+				return heap;
+			};
+			const nanHeap = afterUpdate(NaN);
+			const zeroHeap = afterUpdate(0);
+			const popped = drain(nanHeap);
+			expect(popped).toEqual(drain(zeroHeap));
+			expect(sorted(popped)).toEqual(remaining);
+			expect(popped.map(priorityOf)).toEqual(remaining.map(priorityOf));
+		},
+	);
+
+	it("preserves iteration and recovers when delete throws after a tie", () => {
+		let armed = false;
+		const heap = new Heap([0, 10, 20, 30, 31, 50, 40], (a, b) => {
+			if (armed && a === 30 && b === 40) heap.clear();
+			return priorityOf(a) - priorityOf(b) || NaN;
+		});
+		const before = [...heap];
+		armed = true;
+		expect(() => heap.delete(10)).toThrow(TypeError);
+		expect([...heap]).toStrictEqual(before);
+		armed = false;
+		expect(heap.delete(10)).toBe(true);
+		expect(sorted(heap)).toEqual([0, 20, 30, 31, 40, 50]);
+	});
+
+	it("rejects clear during a batch push and rolls back earlier insertions", () => {
+		const heap = new Heap([1, 5], (a, b) => {
+			if (b === 99) {
+				heap.clear();
+				throw new Error("comparison continued after clear");
+			}
+			return a - b;
+		});
+		const before = [...heap];
+		expect(() => heap.push(0, 99)).toThrow(TypeError);
+		expect([...heap]).toStrictEqual(before);
+		expect(heap.push(0)).toBe(3);
+		expect(drain(heap)).toEqual([0, 1, 5]);
+	});
+
+	it("rejects a nested push before it can lose an insertion", () => {
+		let reenter = true;
 		const heap = new Heap([1], (a, b) => {
-			deleted.push(heap.delete(99));
+			if (reenter) {
+				reenter = false;
+				heap.push(3);
+			}
+			return a - b;
+		});
+		const before = [...heap];
+		expect(() => heap.push(2)).toThrow(TypeError);
+		expect([...heap]).toStrictEqual(before);
+		expect(heap.push(2)).toBe(2);
+		expect(drain(heap)).toEqual([1, 2]);
+	});
+
+	it.each([
+		{
+			operation: "pop",
+			update: (heap: Heap<number>) => heap.pop(),
+			reenter: (heap: Heap<number>) => heap.delete(4),
+			remaining: [2, 3, 4],
+		},
+		{
+			operation: "delete",
+			update: (heap: Heap<number>) => heap.delete(2),
+			reenter: (heap: Heap<number>) => heap.pop(),
+			remaining: [1, 3, 4],
+		},
+	])(
+		"rejects reentrant writes during $operation, rolls back and recovers",
+		({ update, reenter, remaining }) => {
+			let armed = false;
+			const heap = new Heap([1, 2, 3, 4], (a, b) => {
+				if (armed) {
+					armed = false;
+					reenter(heap);
+				}
+				return a - b;
+			});
+			const before = [...heap];
+			armed = true;
+			expect(() => update(heap)).toThrow(TypeError);
+			expect([...heap]).toStrictEqual(before);
+			update(heap);
+			expect(drain(heap)).toEqual(remaining);
+		},
+	);
+
+	it("allows reads, absent deletes and writes to another heap from a comparator", () => {
+		const other = new Heap([0], ascending);
+		const heap = new Heap([1], (a, b) => {
+			expect(heap.peek()).toBe(1);
+			expect([...heap]).toEqual([1]);
+			expect(heap.push()).toBe(1);
+			expect(heap.delete(99)).toBe(false);
+			expect(other.push(b)).toBe(2);
 			return a - b;
 		});
 		expect(heap.push(2)).toBe(2);
-		expect(deleted).toEqual([false]);
 		expect([...heap]).toEqual([1, 2]);
+		expect(drain(other)).toEqual([0, 2]);
 	});
 
 	it("heapifies children above the signed 32-bit boundary", () => {
@@ -315,6 +433,8 @@ describe("Heap", () => {
 				"mid-sift boom",
 			);
 			expect([...h]).toStrictEqual(snap);
+			if (method === "push") expect(h.push(0)).toBe(16);
+			else expect(h.pop()).toBe(1);
 		},
 	);
 
