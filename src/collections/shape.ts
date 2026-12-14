@@ -101,15 +101,21 @@ export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 
 /**
  * Visit the entries of `collection` as `(value, key)` following the shape rules of
- * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
+ * `atomic-fns/collections`, until a visitor returns `true`. Returns whether it stopped early.
+ * `visitIterable` can override `visit` for strings and generic iterables.
  * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
  * Sparse arrays use the key snapshot described in eachIndex.
  */
-export function eachEntry(collection: unknown, visit: Visit): boolean {
+export function eachEntry(
+	collection: unknown,
+	visit: Visit,
+	visitIterable: Visit = visit,
+): boolean {
 	if (collection === null || collection === undefined) return false;
 	if (typeof collection === "string") {
 		let i = 0;
-		for (const ch of collection) if (visit(ch, i++) === true) return true;
+		for (const ch of collection)
+			if (visitIterable(ch, i++) === true) return true;
 		return false;
 	}
 	if (typeof collection !== "object" && typeof collection !== "function")
@@ -137,18 +143,19 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	return eachIterableOrRecord(collection, visit);
+	return eachIterableOrRecord(collection, visit, visitIterable);
 }
 
 export function eachIterableOrRecord(
 	collection: object,
 	visit: Visit,
+	visitIterable: Visit = visit,
 ): boolean {
 	const iterator = (collection as Partial<Iterable<unknown>>)[Symbol.iterator];
 	if (typeof iterator === "function") {
 		let i = 0;
 		for (const value of withIterator(collection, iterator))
-			if (visit(value, i++) === true) return true;
+			if (visitIterable(value, i++) === true) return true;
 		return false;
 	}
 	const record = collection as Record<string, unknown>;

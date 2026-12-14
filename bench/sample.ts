@@ -32,10 +32,12 @@ function draw(min: number, max: number, source: () => number) {
 		const value = min + (bits - (bits % bucket)) / bucket;
 		if (value <= max) return value;
 	}
-	return max;
+	throw new RangeError(
+		"Failed to draw an integer after 64 rejected candidates",
+	);
 }
 
-function copySample(input: number[], n: number, random: () => number) {
+function copySample(input: Iterable<number>, n: number, random: () => number) {
 	const source = sourceOf(random);
 	const items = values(input);
 	const size = Math.min(n, items.length);
@@ -61,56 +63,63 @@ function mapSample(input: number[], n: number, random: () => number) {
 	return indices.map((index) => input[index]);
 }
 
-const paths = {
-	copy: copySample,
-	map: mapSample,
-	current: (input: number[], n: number, random: () => number) =>
-		sampleSize(input, n, { random }),
-};
 const RUNS = 7;
 let checksum = 0;
+
+function measure(
+	paths: Record<string, (random: () => number) => number[]>,
+	n: number,
+	iterations: number,
+) {
+	const timings: Record<string, number[]> = {};
+	const entries = Object.entries(paths);
+	for (const [name, fn] of entries) {
+		timings[name] = [];
+		const random = seeded();
+		for (let i = 0; i < iterations; i++) checksum += fn(random)[0];
+	}
+	for (let run = 0; run < RUNS; run++) {
+		entries.reverse();
+		for (const [name, fn] of entries) {
+			const random = seeded();
+			const start = performance.now();
+			let count = 0;
+			for (let i = 0; i < iterations; i++) {
+				const result = fn(random);
+				count += result.length;
+				checksum += result[0];
+			}
+			timings[name].push((performance.now() - start) / iterations);
+			assert.equal(count, iterations * n);
+		}
+	}
+	return Object.fromEntries(
+		Object.entries(timings).map(([name, ms]) => {
+			ms.sort((a, b) => a - b);
+			return [
+				name,
+				{ median: ms[Math.floor(ms.length / 2)], min: ms[0], max: ms.at(-1) },
+			];
+		}),
+	);
+}
+
 for (const length of [10, 100, 1000, 100_000]) {
 	const input = Array.from({ length }, (_, i) => i);
 	for (const n of [1, 5, length / 2, length]) {
 		const iterations = Math.max(20, Math.floor(200_000 / length));
-		const timings: Record<string, number[]> = {
-			copy: [],
-			map: [],
-			current: [],
+		const paths = {
+			copy: (random: () => number) => copySample(input, n, random),
+			map: (random: () => number) => mapSample(input, n, random),
+			current: (random: () => number) => sampleSize(input, n, { random }),
 		};
-		const expected = copySample(input, n, seeded());
-		for (const fn of Object.values(paths)) {
-			assert.deepEqual(fn(input, n, seeded()), expected);
-			const random = seeded();
-			for (let i = 0; i < iterations; i++) checksum += fn(input, n, random)[0];
-		}
-		for (let run = 0; run < RUNS; run++) {
-			const entries = Object.entries(paths);
-			if (run % 2) entries.reverse();
-			for (const [name, fn] of entries) {
-				const random = seeded();
-				const start = performance.now();
-				let count = 0;
-				for (let i = 0; i < iterations; i++) {
-					const result = fn(input, n, random);
-					count += result.length;
-					checksum += result[0];
-				}
-				timings[name].push((performance.now() - start) / iterations);
-				assert.equal(count, iterations * n);
-			}
-		}
-		const stats = Object.fromEntries(
-			Object.entries(timings).map(([name, ms]) => {
-				ms.sort((a, b) => a - b);
-				return [
-					name,
-					{ median: ms[Math.floor(ms.length / 2)], min: ms[0], max: ms.at(-1) },
-				];
-			}),
-		);
+		const expected = paths.copy(seeded());
+		assert.deepEqual(paths.map(seeded()), expected);
+		assert.deepEqual(paths.current(seeded()), expected);
+		const stats = measure(paths, n, iterations);
 		console.log(
 			JSON.stringify({
+				shape: "array",
 				length,
 				n,
 				iterations,
@@ -121,5 +130,42 @@ for (const length of [10, 100, 1000, 100_000]) {
 		);
 	}
 }
+
+function* generate(length: number) {
+	for (let i = 0; i < length; i++) yield i;
+}
+
+for (const length of [1000, 100_000]) {
+	for (const n of [1, length / 100, length / 10, length / 2, length]) {
+		const iterations = Math.max(20, Math.floor(200_000 / length));
+		const paths = {
+			copy: (random: () => number) => copySample(generate(length), n, random),
+			reservoir: (random: () => number) =>
+				sampleSize(generate(length), n, { random }),
+		};
+		for (const fn of Object.values(paths)) {
+			const result = fn(seeded());
+			assert.equal(result.length, n);
+			assert.equal(new Set(result).size, n);
+			assert.ok(
+				result.every(
+					(item) => Number.isInteger(item) && item >= 0 && item < length,
+				),
+			);
+		}
+		const stats = measure(paths, n, iterations);
+		console.log(
+			JSON.stringify({
+				shape: "generator",
+				length,
+				n,
+				iterations,
+				milliseconds: stats,
+				reservoirOverCopy: stats.reservoir.median / stats.copy.median,
+			}),
+		);
+	}
+}
+
 assert.ok(Number.isFinite(checksum) && checksum > 0);
 console.log(JSON.stringify({ checksum }));

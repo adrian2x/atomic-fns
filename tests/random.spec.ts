@@ -153,9 +153,16 @@ describe("the random source", () => {
 		["randomInt", (random) => randomInt(0, 2, { random })],
 		["integer random", (source) => random(0, 2, { random: source })],
 		["sample array", (random) => sample([1, 2, 3], { random })],
-		["sample iterable", (random) => sample(new Set([1, 2, 3]), { random })],
 		["sampleSize partial", (random) => sampleSize([1, 2, 3], 1, { random })],
 		["sampleSize full", (random) => sampleSize([1, 2, 3], 3, { random })],
+		[
+			"sampleSize Set",
+			(random) => sampleSize(new Set([1, 2, 3]), 2, { random }),
+		],
+		[
+			"sampleSize iterable",
+			(random) => sampleSize([1, 2, 3].values(), 2, { random }),
+		],
 		["shuffle", (random) => shuffle([1, 2, 3], { random })],
 	])("%s throws after exactly 64 rejected one-draw candidates", (_, draw) => {
 		const random = vi.fn(fixed(LAST_DRAW));
@@ -337,27 +344,42 @@ describe("sample", () => {
 	it("draws one value, or undefined when there are none", () => {
 		expect(sample([1, 2, 3], { random: fixed(0) })).toBe(1);
 		expect(sample([1, 2, 3], { random: fixed(0.875) })).toBe(3);
-		expect(sample("ab", { random: fixed(0.5) })).toBe("b");
+		expect(sample("a😀", { random: fixed(0) })).toBe("😀");
+		expect(
+			sample(
+				new Map([
+					["a", 1],
+					["b", 2],
+				]),
+				{ random: fixed(0) },
+			),
+		).toBe(1);
+		expect(sample(new Set([1, 2]), { random: fixed(0) })).toBe(1);
+		expect(sample({ a: 1, b: 2 }, { random: fixed(0) })).toBe(1);
 		expect(sample([])).toBeUndefined();
 		expect(sample({})).toBeUndefined();
 	});
 
-	it("gives every position the same chance", () => {
-		const random = seeded53(3);
-		const counts = { a: 0, b: 0, c: 0 };
-		for (let i = 0; i < 30_000; i++)
-			counts[
-				sample(["a", "b", "c"] as const, { random }) as keyof typeof counts
-			]++;
-		for (const count of Object.values(counts))
-			expect(Math.abs(count / 30_000 - 1 / 3)).toBeLessThan(0.02);
-	});
+	it.each(["array", "iterator"] as const)(
+		"gives every position the same chance in an %s",
+		(shape) => {
+			const random = seeded53(3);
+			const counts = { a: 0, b: 0, c: 0 };
+			const values = ["a", "b", "c"] as const;
+			for (let i = 0; i < 30_000; i++) {
+				const source = shape === "array" ? values : values.values();
+				counts[sample(source, { random }) as keyof typeof counts]++;
+			}
+			for (const count of Object.values(counts))
+				expect(Math.abs(count / 30_000 - 1 / 3)).toBeLessThan(0.02);
+		},
+	);
 });
 
 describe("sampleSize", () => {
 	it("samples the values of other collection shapes", () => {
 		const random = fixed(0);
-		expect(sampleSize("a😀b", 2, { random })).toStrictEqual(["a", "😀"]);
+		expect(sampleSize("a😀b", 2, { random })).toStrictEqual(["b", "😀"]);
 		expect(
 			sampleSize(
 				new Map([
@@ -370,11 +392,7 @@ describe("sampleSize", () => {
 		).toStrictEqual([1]);
 		expect(sampleSize(new Set([1, 2]), 1, { random })).toStrictEqual([1]);
 		expect(sampleSize({ a: 1, b: 2 }, 1, { random })).toStrictEqual([1]);
-		const iterable = (function* () {
-			yield 1;
-			yield 2;
-		})();
-		expect(sampleSize(iterable, 1, { random })).toStrictEqual([1]);
+		expect(sampleSize([1, 2].values(), 1, { random })).toStrictEqual([2]);
 		expect(sampleSize(undefined, 1, { random })).toStrictEqual([]);
 	});
 
@@ -401,9 +419,11 @@ describe("sampleSize", () => {
 				array: () => [1],
 				object: () => ({ a: 1 }),
 				iterable: () => ({
-					*[Symbol.iterator]() {
+					get [Symbol.iterator]() {
 						reads++;
-						yield 1;
+						return function* () {
+							yield 1;
+						};
 					},
 				}),
 			};
@@ -737,6 +757,230 @@ describe("sampleSize", () => {
 				new RangeError("n must be a non-negative safe integer"),
 			);
 		}
+	});
+});
+
+describe("snapshot sampling", () => {
+	it("captures own record values before a draw deletes a property", () => {
+		const record = Object.assign(Object.create({ c: 99 }), {
+			a: 1,
+			b: 2,
+			c: 3,
+		}) as { a: number; b: number; c?: number };
+		const random = vi.fn(() => {
+			delete record.c;
+			return 0;
+		});
+
+		expect(sample(record, { random })).toBe(1);
+		expect(random).toHaveBeenCalledTimes(1);
+	});
+
+	it("captures Set members before a draw reinserts one", () => {
+		const set = new Set([1, 2, 3]);
+		const random = vi
+			.fn(fixed(0))
+			.mockImplementationOnce(() => {
+				set.delete(3);
+				set.add(3);
+				return 0;
+			})
+			.mockReturnValueOnce(0.25);
+
+		expect(sampleSize(set, 2, { random })).toStrictEqual([1, 2]);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
+	it("captures Map values before a draw replaces one", () => {
+		const map = new Map([
+			["a", 1],
+			["b", 2],
+			["c", 3],
+		]);
+		const random = vi.fn(fixed(0)).mockImplementationOnce(() => {
+			map.set("c", 99);
+			return 0.75;
+		});
+
+		expect(sampleSize(map, 1, { random })).toStrictEqual([3]);
+		expect(random).toHaveBeenCalledTimes(1);
+	});
+
+	it("classifies a record once per sample", () => {
+		const reads: PropertyKey[] = [];
+		const record = new Proxy(
+			{ a: 1 },
+			{
+				get(target, key, receiver) {
+					if (key === Symbol.toStringTag || key === Symbol.iterator)
+						reads.push(key);
+					return Reflect.get(target, key, receiver);
+				},
+			},
+		);
+		const options = { random: fixed(0) };
+
+		expect(sample(record, options)).toBe(1);
+		expect(sampleSize(record, 1, options)).toStrictEqual([1]);
+		expect(reads).toStrictEqual([
+			Symbol.toStringTag,
+			Symbol.iterator,
+			Symbol.toStringTag,
+			Symbol.iterator,
+		]);
+	});
+
+	it("reads native Map and Set values without invoking iterator or tag getters", () => {
+		const get = vi.fn();
+		for (const source of [new Map([["a", 1]]), new Set([1])]) {
+			Object.defineProperties(source, {
+				[Symbol.iterator]: { get },
+				[Symbol.toStringTag]: { get },
+			});
+			const options = { random: fixed(0) };
+			expect(sample(source, options)).toBe(1);
+			expect(sampleSize(source, 1, options)).toStrictEqual([1]);
+		}
+		expect(get).not.toHaveBeenCalled();
+	});
+
+	describe.each([
+		["record", (items: number[]) => Object.fromEntries(items.entries())],
+		["Map", (items: number[]) => new Map(items.entries())],
+		["Set", (items: number[]) => new Set(items)],
+	] as const)("%s", (_, collection) => {
+		it("uses one draw for sample of a singleton and none for the other empty or singleton cases", () => {
+			const random = vi.fn(fixed(0));
+			expect(sample(collection([]), { random })).toBeUndefined();
+			expect(sampleSize(collection([]), 2, { random })).toStrictEqual([]);
+			expect(sampleSize(collection([9]), 2, { random })).toStrictEqual([9]);
+			expect(random).not.toHaveBeenCalled();
+
+			expect(sample(collection([9]), { random })).toBe(9);
+			expect(random).toHaveBeenCalledTimes(1);
+		});
+
+		it("keeps seeded draws unchanged", () => {
+			const random = seeded32(17);
+			const source = collection([10, 20, 30, 40, 50]);
+
+			expect([
+				sample(collection([9]), { random }),
+				sampleSize(collection([9]), 1, { random }),
+				sample(source, { random }),
+				sampleSize(source, 3, { random }),
+				sampleSize(source, 5, { random }),
+				random(),
+			]).toStrictEqual([
+				9,
+				[9],
+				10,
+				[30, 20, 10],
+				[40, 30, 10, 20, 50],
+				0.6833786198403686,
+			]);
+		});
+	});
+});
+
+describe("reservoir sampling", () => {
+	it.each([
+		[1, 3, [1, 2, "draw", 3, "draw", "done"]],
+		[2, [3, 2], [1, 2, 3, "draw", "done", "draw"]],
+	])("interleaves reads and draws for a sample of %i", (n, expected, order) => {
+		const events: (number | string)[] = [];
+		const iterator = vi.fn(function* (this: { values: number[] }) {
+			for (const value of this.values) {
+				events.push(value);
+				yield value;
+			}
+			events.push("done");
+		});
+		const getIterator = vi.fn(() => iterator);
+		const source = {
+			values: [1, 2, 3],
+			get [Symbol.iterator]() {
+				return getIterator();
+			},
+		};
+		const options = {
+			random: () => {
+				events.push("draw");
+				return 0;
+			},
+		};
+
+		expect(
+			n === 1 ? sample(source, options) : sampleSize(source, n, options),
+		).toStrictEqual(expected);
+		expect(events).toStrictEqual(order);
+		expect(getIterator).toHaveBeenCalledTimes(1);
+		expect(iterator).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([1, 2])("closes on an invalid draw for a sample of %i", (n) => {
+		const close = vi.fn();
+		const source = (function* () {
+			try {
+				for (let i = 0; i <= n; i++) yield i;
+				throw new Error("unexpected read after invalid draw");
+			} finally {
+				close();
+			}
+		})();
+		const options = { random: vi.fn(fixed(1)) };
+
+		expect(() =>
+			n === 1 ? sample(source, options) : sampleSize(source, n, options),
+		).toThrow(new RangeError("random must return a number in [0, 1)"));
+		expect(options.random).toHaveBeenCalledTimes(1);
+		expect(close).toHaveBeenCalledTimes(1);
+	});
+
+	it("throws after 64 rejections following an accepted reservoir draw", () => {
+		const random = vi.fn(fixed(LAST_DRAW));
+		expect(() => sample([1, 2, 3].values(), { random })).toThrow(RangeError);
+		expect(random).toHaveBeenCalledTimes(65);
+	});
+
+	it("does not draw for empty or singleton iterators", () => {
+		const random = vi.fn(fixed(1));
+		expect(sample([].values(), { random })).toBeUndefined();
+		expect(sample([7].values(), { random })).toBe(7);
+		expect(sampleSize([].values(), 2, { random })).toStrictEqual([]);
+		expect(sampleSize([7].values(), 2, { random })).toStrictEqual([7]);
+		expect(random).not.toHaveBeenCalled();
+	});
+
+	it("returns a permutation for an oversized request", () => {
+		const random = vi.fn(fixed(0.5));
+		expect(
+			sampleSize([1, 2, 3].values(), Number.MAX_SAFE_INTEGER, { random }),
+		).toStrictEqual([2, 3, 1]);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
+	it("samples duplicate values from distinct positions", () => {
+		expect(
+			sampleSize([7, 7, 9].values(), 2, { random: fixed(0.75) }),
+		).toStrictEqual([7, 7]);
+	});
+
+	it.each([
+		[2, ["a,b", "a,c", "b,a", "b,c", "c,a", "c,b"]],
+		[3, ["a,b,c", "a,c,b", "b,a,c", "b,c,a", "c,a,b", "c,b,a"]],
+	])("gives each ordered sample of size %i the same chance", (n, expected) => {
+		const random = seeded53(23);
+		const values = ["a", "b", "c"];
+		const counts = new Map<string, number>();
+		for (let i = 0; i < 30_000; i++) {
+			const key = sampleSize(values.values(), n, { random }).join();
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+
+		expect([...counts.keys()].sort()).toStrictEqual(expected);
+		for (const count of counts.values())
+			expect(Math.abs(count / 30_000 - 1 / 6)).toBeLessThan(0.02);
 	});
 });
 

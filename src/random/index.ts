@@ -6,7 +6,11 @@
  * @module random
  */
 import { values } from "../collections/entries.ts";
-import type { Collection, CollectionValue } from "../collections/shape.ts";
+import {
+	type Collection,
+	type CollectionValue,
+	eachEntry,
+} from "../collections/shape.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { typedArrayLength } from "../internal/kind.ts";
 
@@ -229,6 +233,13 @@ export function random(
  * other iterable its items. For arrays and typed arrays, if the selected position is not an own
  * enumerable index, sampling collects the present values and draws again. This may consume extra
  * draws, so seeded results can differ from sampling the collected values directly.
+ * Records and recognized Maps and Sets are collected before the first index draw. They use one
+ * index draw when nonempty, including singletons. Keep native prototypes intact so Maps and
+ * Sets are recognized even when they supply an iterator.
+ * Strings and other iterables are read to the end in one pass, retaining one value. The input
+ * must be finite. Sampling makes an index draw for each value after the first, before advancing
+ * the iterator. During these draws, `random` must leave the input unchanged. Seeded results for
+ * strings and other iterables can differ from 2.x and from sampling an array of the same values.
  * @param collection The collection to draw from.
  * @param options `random`, the source of randomness.
  * @returns The value drawn.
@@ -247,13 +258,30 @@ export function sample<C extends Collection>(
 ): CollectionValue<C> | undefined {
 	const source = sourceOf(options);
 	const length = indexedLength(collection);
-	if (length !== undefined) {
-		if (length === 0) return undefined;
-		const index = uniformInt(0, length - 1, source);
-		const indexed = collection as ArrayLike<CollectionValue<C>>;
-		if (isEnumerable(indexed, index)) {
-			return indexed[index];
-		}
+	if (length === undefined) {
+		let items: CollectionValue<C>[] | undefined;
+		let selected: CollectionValue<C> | undefined;
+		let index = 0;
+		eachEntry(
+			collection,
+			(value) => {
+				(items ??= []).push(value as CollectionValue<C>);
+			},
+			(value) => {
+				if (index === 0 || uniformInt(0, index, source) === 0)
+					selected = value as CollectionValue<C>;
+				index++;
+			},
+		);
+		return items === undefined
+			? selected
+			: items[uniformInt(0, items.length - 1, source)];
+	}
+	if (length === 0) return undefined;
+	const index = uniformInt(0, length - 1, source);
+	const indexed = collection as ArrayLike<CollectionValue<C>>;
+	if (isEnumerable(indexed, index)) {
+		return indexed[index];
 	}
 	const items = values(collection);
 	if (items.length === 0) return undefined;
@@ -266,8 +294,16 @@ export function sample<C extends Collection>(
  * shapes and sparse-array behavior. For arrays and typed arrays, when `0 < n < length`, all
  * positions are drawn before reading their values. If a selected position is missing during the
  * draw or before its value is read, sampling collects the present values and draws again.
- * Collecting values can run getters for previously read positions again. Full samples collect
- * values before drawing. When `n` is 0, no values are read.
+ * Collecting values can run getters for previously read positions again. Full indexed samples
+ * collect values before drawing. Records and recognized Maps and Sets do the same.
+ * These snapshots make one index draw per returned value, skipping the draw when only one
+ * position remains.
+ * Strings and other finite iterables are read to the end in one pass, retaining up to `n` values.
+ * Sampling makes an index draw for each value past the first `n`, before advancing the iterator.
+ * During these draws, `random` must leave the input unchanged. After traversal, sampling shuffles
+ * the retained values with one index draw for each position except the last. Seeded results for
+ * strings and other iterables can differ from 2.x and from sampling an array of the same values.
+ * When `n` is 0, no values are read.
  * @param collection The collection to draw from.
  * @param n Number of values to draw.
  * @param options `random`, the source of randomness.
@@ -293,7 +329,26 @@ export function sampleSize<C extends Collection>(
 	const source = sourceOf(options);
 	if (n === 0) return [];
 	const length = indexedLength(collection);
-	if (length !== undefined && n < length) {
+	if (length === undefined) {
+		const items: CollectionValue<C>[] = [];
+		let index = 0;
+		eachEntry(
+			collection,
+			(value) => {
+				items.push(value as CollectionValue<C>);
+			},
+			(value) => {
+				if (index < n) items.push(value as CollectionValue<C>);
+				else {
+					const slot = uniformInt(0, index, source);
+					if (slot < n) items[slot] = value as CollectionValue<C>;
+				}
+				index++;
+			},
+		);
+		return drawInPlace(items, Math.min(n, items.length), source);
+	}
+	if (n < length) {
 		const indexed = collection as ArrayLike<CollectionValue<C>>;
 		const indices = drawPresentIndices(indexed, length, n, source);
 		if (indices !== undefined) {
