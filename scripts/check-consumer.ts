@@ -130,6 +130,23 @@ const compatibilityCalls = `
 import { compose, flow } from "atomic-fns/function";
 import { mapKeys, mapValues, omitBy, pickBy } from "atomic-fns/object";
 
+// @ts-expect-error fromBase64 was removed from the root.
+import { fromBase64 as rootFromBase64 } from "atomic-fns";
+// @ts-expect-error fromHex was removed from the root.
+import { fromHex as rootFromHex } from "atomic-fns";
+// @ts-expect-error isNil was removed from the root.
+import { isNil as rootIsNil } from "atomic-fns";
+// @ts-expect-error FromBase64Options was removed from the root.
+import type { FromBase64Options as RootFromBase64Options } from "atomic-fns";
+// @ts-expect-error fromBase64 was removed from the encoding entry point.
+import { fromBase64 } from "atomic-fns/encoding";
+// @ts-expect-error fromHex was removed from the encoding entry point.
+import { fromHex } from "atomic-fns/encoding";
+// @ts-expect-error FromBase64Options was removed from the encoding entry point.
+import type { FromBase64Options } from "atomic-fns/encoding";
+// @ts-expect-error isNil was removed from the is entry point.
+import { isNil } from "atomic-fns/is";
+
 type Stage = (value: unknown) => unknown;
 type Stages = (Stage | readonly Stage[])[];
 const flowArgs: Parameters<typeof flow> = [];

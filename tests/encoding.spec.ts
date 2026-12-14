@@ -1,13 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import * as loaded from "../src/encoding/index.ts";
-import { decodeBase64, encodeBase64 } from "../src/internal/codec.ts";
+import { encodeBase64 } from "../src/internal/codec.ts";
 
 type Encoding = typeof loaded;
 
 const NATIVE_METHODS = [
-	[Uint8Array, "fromBase64"],
-	[Uint8Array, "fromHex"],
 	[Uint8Array.prototype, "toBase64"],
 	[Uint8Array.prototype, "toHex"],
 ] as const;
@@ -58,44 +56,6 @@ const RFC_4648_VECTORS: [text: string, base64: string, base16: string][] = [
 	["foobar", "Zm9vYmFy", "666f6f626172"],
 ];
 
-/** Text that `Uint8Array.fromBase64` decodes, along with the bytes it returns. */
-const BASE64_DECODES: [
-	text: string,
-	alphabet: "base64" | "base64url",
-	bytes: number[],
-][] = [
-	["", "base64", []],
-	["ab", "base64", [0x69]],
-	["abc", "base64", [0x69, 0xb7]],
-	["abcd", "base64", [0x69, 0xb7, 0x1d]],
-	["ab==", "base64", [0x69]],
-	["abc=", "base64", [0x69, 0xb7]],
-	["ab= =", "base64", [0x69]],
-	[" a b ", "base64", [0x69]],
-	["a\tb", "base64", [0x69]],
-	["+/", "base64", [0xfb]],
-	["-_", "base64url", [0xfb]],
-];
-
-/** Text that `Uint8Array.fromBase64` rejects with `SyntaxError`. */
-const BASE64_MALFORMED: [text: string, alphabet: "base64" | "base64url"][] = [
-	["a", "base64"],
-	["ab=", "base64"],
-	["abc==", "base64"],
-	["abcd=", "base64"],
-	["abcdefg==", "base64"],
-	["a===", "base64"],
-	["ab=c", "base64"],
-	["ab==ab", "base64"],
-	["a\vb", "base64"],
-	["-_", "base64"],
-	["+/", "base64url"],
-	["abé", "base64"],
-];
-
-/** Text that `Uint8Array.fromHex` rejects with `SyntaxError`. */
-const HEX_MALFORMED = ["abc", "zz", "0x00", " 00", "00 "];
-
 describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {
 	it.each(RFC_4648_VECTORS)(
 		"encodes the RFC 4648 vector %j",
@@ -106,6 +66,12 @@ describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {
 
 	it("encodes a string as UTF-8", () => {
 		expect(toBase64("é")).toBe("w6k=");
+	});
+
+	it("round-trips UTF-8 text through TextDecoder", () => {
+		expect(
+			new TextDecoder().decode(Uint8Array.fromBase64(toBase64("😀"))),
+		).toBe("😀");
 	});
 
 	it("encodes a Uint8Array, an ArrayBuffer, another typed array and a DataView", () => {
@@ -162,71 +128,6 @@ describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {
 	});
 });
 
-describe.each(IMPLEMENTATIONS)(
-	"fromBase64 through %s",
-	(_, { fromBase64, toBase64 }) => {
-		it.each(RFC_4648_VECTORS)(
-			"decodes the RFC 4648 vector %j",
-			(text, base64) => {
-				expect(new TextDecoder().decode(fromBase64(base64))).toBe(text);
-			},
-		);
-
-		it.each(BASE64_DECODES)("decodes %j in %s", (text, alphabet, bytes) => {
-			expect([...fromBase64(text, { alphabet })]).toEqual(bytes);
-		});
-
-		it.each(BASE64_MALFORMED)(
-			"throws SyntaxError on %j in %s",
-			(text, alphabet) => {
-				expect(() => fromBase64(text, { alphabet })).toThrow(SyntaxError);
-			},
-		);
-
-		it("round-trips UTF-8 text through TextDecoder", () => {
-			expect(new TextDecoder().decode(fromBase64(toBase64("😀")))).toBe("😀");
-		});
-
-		it("throws TypeError on text that is not a primitive string", () => {
-			expect(() => fromBase64(1 as never)).toThrow(TypeError);
-			expect(() => fromBase64(new String("aGk=") as never)).toThrow(TypeError);
-		});
-
-		it("throws TypeError on an unknown alphabet", () => {
-			expect(() => fromBase64("aGk=", { alphabet: "hex" as never })).toThrow(
-				TypeError,
-			);
-		});
-
-		it("rejects invalid decoder alphabets without coercion", () => {
-			const toString = vi.fn(() => {
-				throw new RangeError("coerced");
-			});
-			expect(() =>
-				fromBase64("AA", { alphabet: { toString } } as never),
-			).toThrow(TypeError);
-			expect(toString).not.toHaveBeenCalled();
-		});
-
-		it("keeps the published decoder defaults for nullish alphabets and option bags", () => {
-			for (const options of [null, 5, "options", false, { alphabet: null }]) {
-				expect([...fromBase64("aGk=", options as never)]).toEqual([104, 105]);
-			}
-		});
-
-		it("reads a supplied alphabet once and ignores unrelated options", () => {
-			const readAlphabet = vi.fn(() => "base64url");
-			const options = Object.defineProperty(
-				{ lastChunkHandling: "strict" },
-				"alphabet",
-				{ get: readAlphabet },
-			);
-			expect([...fromBase64("-_8", options as never)]).toEqual([251, 255]);
-			expect(readAlphabet).toHaveBeenCalledOnce();
-		});
-	},
-);
-
 describe.each(IMPLEMENTATIONS)("toHex through %s", (_, { toHex }) => {
 	it.each(RFC_4648_VECTORS)(
 		"encodes the RFC 4648 vector %j in lowercase",
@@ -244,41 +145,16 @@ describe.each(IMPLEMENTATIONS)("toHex through %s", (_, { toHex }) => {
 	});
 });
 
-describe.each(IMPLEMENTATIONS)("fromHex through %s", (_, { fromHex }) => {
-	it.each(RFC_4648_VECTORS)(
-		"decodes the RFC 4648 vector %j",
-		(text, _base64, base16) => {
-			expect(new TextDecoder().decode(fromHex(base16))).toBe(text);
-		},
-	);
-
-	it("reads digits in either case", () => {
-		expect([...fromHex("000fFF")]).toEqual([0, 15, 255]);
-	});
-
-	it.each(HEX_MALFORMED)("throws SyntaxError on %j", (text) => {
-		expect(() => fromHex(text)).toThrow(SyntaxError);
-	});
-
-	it("throws TypeError on text that is not a primitive string", () => {
-		expect(() => fromHex(1 as never)).toThrow(TypeError);
-		expect(() => fromHex(new String("00") as never)).toThrow(TypeError);
-	});
-});
-
 describe.runIf(hasNativeMethods)(
-	"the portable base64 codec, against the native methods",
+	"the portable base64 encoder, against the native methods",
 	() => {
-		it("encodes and decodes every length, alphabet and padding choice the same", () => {
+		it("encodes every length, alphabet and padding choice the same", () => {
 			for (let length = 0; length < 40; length++) {
 				const bytes = bytesOfLength(length);
 				for (const alphabet of ["base64", "base64url"] as const) {
 					for (const omitPadding of [false, true]) {
 						const text = bytes.toBase64({ alphabet, omitPadding });
 						expect(encodeBase64(bytes, alphabet, omitPadding)).toBe(text);
-						expect([...decodeBase64(text, alphabet)]).toStrictEqual([
-							...Uint8Array.fromBase64(text, { alphabet }),
-						]);
 					}
 				}
 			}

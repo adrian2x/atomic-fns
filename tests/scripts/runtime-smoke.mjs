@@ -1,8 +1,10 @@
-import {
+import * as encoding from "../../dist/encoding/index.js";
+import * as root from "../../dist/index.js";
+import * as predicates from "../../dist/is/index.js";
+
+const {
 	cloneDeep,
 	digest,
-	fromBase64,
-	fromHex,
 	hash,
 	isError,
 	SortedMap,
@@ -10,15 +12,27 @@ import {
 	toHex,
 	truncate,
 	uuidv7,
-} from "../../dist/index.js";
+} = root;
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
 		throw new Error(`Expected ${expected}, received ${actual}`);
 }
 
-equal(toHex(fromBase64(toBase64("hi"))), "6869");
-equal(toHex(fromHex("A0ff")), "a0ff");
+for (const [entry, exports, removed] of [
+	["atomic-fns", root, ["fromBase64", "fromHex", "isNil"]],
+	["atomic-fns/encoding", encoding, ["fromBase64", "fromHex"]],
+	["atomic-fns/is", predicates, ["isNil"]],
+]) {
+	for (const name of removed) {
+		if (Object.hasOwn(exports, name)) {
+			throw new Error(`${entry} still exports ${name}`);
+		}
+	}
+}
+
+equal(toHex(Uint8Array.fromBase64(toBase64("hi"))), "6869");
+equal(toHex(Uint8Array.fromHex("A0ff")), "a0ff");
 const bytes = Uint8Array.of(0, 255);
 equal(bytes.toHex(), "00ff");
 equal(bytes.toBase64(), "AP8=");

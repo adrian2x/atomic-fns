@@ -241,6 +241,9 @@ For jobs one native call already handles:
 | `times`                    | `Array.from({ length: n }, (_, i) => fn(i))`      |
 | `unzip`                    | `zip(...rows)`                                    |
 | Numeric `sort` or `sorted` | `xs.toSorted((a, b) => a - b)`                    |
+| `fromHex`                  | `Uint8Array.fromHex("00ff")`                      |
+| `fromBase64`               | `Uint8Array.fromBase64("aGk=")`                   |
+| `isNil`                    | `value == null`                                   |
 
 Without a comparator, `toSorted` orders by string.
 
@@ -318,12 +321,11 @@ cryptographic digest, use `digest`.
 available from `atomic-fns/object`.
 
 ```ts
-import { isArrayLike, isError, isNil, isPlainObject } from "atomic-fns/is";
+import { isArrayLike, isError, isPlainObject } from "atomic-fns/is";
 
 isPlainObject(Object.create(null)); // true
 isArrayLike("invoice"); // true
 isError(new TypeError("Invalid invoice")); // true, including errors from another realm
-isNil(undefined); // true
 ```
 
 `isError` uses `Error.isError` when available. Its object-tag fallback can accept a spoofed error
@@ -672,22 +674,20 @@ insecure contexts. The UUID helpers throw `TypeError` when the required Web Cryp
 
 ### Encode bytes and UTF-8 strings
 
-`atomic-fns/encoding` provides base64, base64url and hex conversions. The encoders accept
-buffers, views and UTF-8 strings. The decoders return bytes and throw a SyntaxError for malformed
-text. Each helper uses the native Uint8Array codec where available and a portable fallback
-elsewhere.
+`atomic-fns/encoding` provides base64, base64url and hex encoders. They accept buffers, views and
+UTF-8 strings. Each helper uses the native Uint8Array codec where available and a portable fallback
+elsewhere. For native decoding, let TypeScript infer the options to `Uint8Array.fromBase64` or derive
+their type with `Parameters<typeof Uint8Array.fromBase64>[1]`.
 
 ```ts
-import { fromBase64, fromHex, toBase64, toHex } from "atomic-fns/encoding";
+import { toBase64, toHex } from "atomic-fns/encoding";
 
 toBase64("hi"); // "aGk="
 toBase64(new Uint8Array([251, 255]), {
 	alphabet: "base64url",
 	omitPadding: true,
 }); // "-_8"
-fromBase64("aGk="); // new Uint8Array([104, 105])
 toHex(new Uint8Array([0, 255])); // "00ff"
-fromHex("00ff"); // new Uint8Array([0, 255])
 ```
 
 ## Decimal

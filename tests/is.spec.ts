@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { isArrayLike, isError, isNil, isPlainObject } from "../src/is/index.ts";
+import { isArrayLike, isError, isPlainObject } from "../src/is/index.ts";
 
 const argumentsOf = function (..._args: unknown[]) {
 	// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
@@ -110,15 +110,6 @@ describe("isError", () => {
 			if (native !== undefined) Object.defineProperty(Error, "isError", native);
 			vi.resetModules();
 		}
-	});
-});
-
-describe("isNil", () => {
-	it("is true only for null and undefined", () => {
-		expect(isNil(null)).toBe(true);
-		expect(isNil(undefined)).toBe(true);
-		for (const value of [0, "", false, NaN, {}, []])
-			expect(isNil(value)).toBe(false);
 	});
 });
 
