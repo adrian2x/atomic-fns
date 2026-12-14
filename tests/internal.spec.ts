@@ -271,8 +271,8 @@ describe("sparse arrays", () => {
 		expect(scans).toBe(1);
 		scans = 0;
 		expect(cloneDeep(proxy)[300_000]).toBe(1000);
-		// cloneDeep also enumerates string and symbol properties to copy non-index keys.
-		expect(scans).toBe(3);
+		// cloneDeep takes a separate snapshot of string and symbol extras.
+		expect(scans).toBe(2);
 		scans = 0;
 		expect(isMatch(proxy, [1000])).toBe(true);
 		expect(scans).toBe(1);

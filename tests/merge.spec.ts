@@ -8,6 +8,71 @@ import {
 } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
+describe.each([
+	{ name: "merge", combine: merge },
+	{ name: "defaults", combine: defaults },
+	{ name: "defaultsDeep", combine: defaultsDeep },
+])("$name source key snapshot", ({ name, combine }) => {
+	it("filters each own key once before reading live values in string then symbol order", () => {
+		const firstSymbol = Symbol("first");
+		const lastSymbol = Symbol("last");
+		const added = Symbol("added");
+		const events: string[] = [];
+		const source = {
+			get first() {
+				Reflect.deleteProperty(source, "deleted");
+				Object.assign(source, { added: 5, [added]: 6, [lastSymbol]: 7 });
+				return 1;
+			},
+			deleted: 2,
+			blocked: 3,
+			[firstSymbol]: 4,
+			[lastSymbol]: 5,
+		};
+		Object.setPrototypeOf(source, { deleted: 8 });
+		Object.defineProperty(source, "hidden", { value: 9 });
+		const order = [
+			firstSymbol,
+			"first",
+			"deleted",
+			lastSymbol,
+			"hidden",
+			"blocked",
+		];
+		const proxy = new Proxy(source, {
+			ownKeys() {
+				events.push("ownKeys");
+				return order;
+			},
+			getOwnPropertyDescriptor(target, key) {
+				events.push(`descriptor ${String(key)}`);
+				return Reflect.getOwnPropertyDescriptor(target, key);
+			},
+			get(target, key, receiver) {
+				events.push(`get ${String(key)}`);
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		const result = combine({ blocked: 0 }, proxy);
+		expect(events).toEqual([
+			"ownKeys",
+			...order.map((key) => `descriptor ${String(key)}`),
+			"get first",
+			"get deleted",
+			...(name === "merge" ? ["get blocked"] : []),
+			"get Symbol(first)",
+			"get Symbol(last)",
+		]);
+		expect(result).toEqual({
+			first: 1,
+			deleted: 8,
+			blocked: name === "merge" ? 3 : 0,
+			[firstSymbol]: 4,
+			[lastSymbol]: 7,
+		});
+	});
+});
+
 it("merge links a source root back to the existing target", () => {
 	const source: { self?: object } = {};
 	source.self = source;

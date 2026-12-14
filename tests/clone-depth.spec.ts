@@ -69,7 +69,7 @@ test("cloneDeep reaches the leaf at the depth limit even on a small engine stack
 	]);
 });
 
-test("cloneDeep reads two array lengths and finishes each child before enumerating later keys", () => {
+test("cloneDeep finishes the indexed walk before snapshotting array extras", () => {
 	const reads: string[] = [];
 	const added = Symbol("added");
 	const source = [undefined, "old", "outside the walk"];
@@ -111,12 +111,12 @@ test("cloneDeep reads two array lengths and finishes each child before enumerati
 	});
 	const copy = cloneDeep(proxy);
 	expect(lengthReads).toBe(2);
-	expect(reads).toEqual(["index", "inner", "extra", "symbol"]);
+	expect(reads).toEqual(["index", "inner", "extra"]);
 	expect(copy).toHaveLength(4);
 	expect(copy[0]).toEqual({ inner: 1 });
 	expect(copy[1]).toBe("new");
 	expect(Object.hasOwn(copy, 2)).toBe(false);
-	expect(Reflect.get(copy, added)).toBe(2);
+	expect(Object.hasOwn(copy, added)).toBe(false);
 });
 
 test("cloneDeep reuses a view first copied through its backing metadata", () => {

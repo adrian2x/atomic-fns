@@ -15,7 +15,7 @@ import {
 	viewBuffer,
 	viewByteOffset,
 } from "../internal/intrinsics.ts";
-import { isEnumerable } from "../internal/keys.ts";
+import { isEnumerable, snapshotEnumerableKeys } from "../internal/keys.ts";
 import { kindOf, readBytes, unbox } from "../internal/kind.ts";
 import {
 	ArrayIndexCursor,
@@ -101,6 +101,10 @@ function isObject(value: unknown): value is object {
 	return value !== null && typeof value === "object";
 }
 
+function isArrayExtra(key: string | symbol): boolean {
+	return typeof key === "symbol" || !isCanonicalArrayIndex(key);
+}
+
 // Each suspension keeps the current read or iterator open until its child is copied.
 function* copyContents(
 	src: object,
@@ -153,17 +157,19 @@ function* copyContents(
 	}
 
 	const record = src as Record<PropertyKey, unknown>;
-	if (mode !== "symbols") {
-		for (const key of Object.keys(src)) {
-			if (mode === "array" && isCanonicalArrayIndex(key)) continue;
-			const value = record[key];
-			defineValue(out, key, isObject(value) ? yield value : value);
-		}
-	}
-	for (const sym of Object.getOwnPropertySymbols(src)) {
-		if (!isEnumerable(src, sym)) continue;
-		const value = record[sym];
-		defineValue(out, sym, isObject(value) ? yield value : value);
+	const keys =
+		mode === "symbols"
+			? Object.getOwnPropertySymbols(src).filter((key) =>
+					isEnumerable(src, key),
+				)
+			: snapshotEnumerableKeys(
+					src,
+					mode === "array" ? isArrayExtra : undefined,
+				);
+	for (const key of keys) {
+		if (!isEnumerable(src, key)) continue;
+		const value = record[key];
+		defineValue(out, key, isObject(value) ? yield value : value);
 	}
 }
 
@@ -291,7 +297,13 @@ function openView(
 		if (ctor === undefined) throw new TypeError(`cannot copy a ${name}`);
 		out = new ctor(buffer, offset, Math.floor(length / ctor.BYTES_PER_ELEMENT));
 	}
-	return registerFrame(src, withPrototype(out, src), copies, parent, "symbols");
+	return registerFrame(
+		src,
+		withPrototype(out, src),
+		copies,
+		parent,
+		name === undefined ? "all" : "symbols",
+	);
 }
 
 function openFrame(
@@ -434,8 +446,11 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * Returns a deep copy of `value`. Plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed
  * arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`, and boxed primitives are copied with
  * their prototype (so subclasses stay subclasses) and their own enumerable symbol keys. All of
- * these except typed arrays, `DataView`, and `String` wrappers also keep their own enumerable
- * string keys. Arrays copy own enumerable indices and keep other positions as holes. `Map` keys
+ * these except typed arrays and `String` wrappers also keep their own enumerable string keys,
+ * including numeric keys on `DataView`. Arrays copy own enumerable indices separately and keep
+ * other positions as holes. For extra properties, eligible keys are snapshotted before reading
+ * their values. Strings are read before symbols, and keys that cease to be own enumerable
+ * properties before their turn are skipped. `Map` keys
  * keep their identity, while values are copied. Subclass copies receive only the prototype: the
  * constructor does not run, so the copy has none of its private fields. A resizable or growable
  * buffer remains so. Views are fixed-length snapshots of their offsets and lengths at entry,

@@ -244,6 +244,29 @@ const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 
 /** Slack added to twice the visited index count in the huge-sparse test. */
 const HUGE_SPARSE_SLACK = 1024;
+const HUGE_SPARSE_ERROR = "sparse array too large";
+
+export function assertSourceArraySize(
+	length: unknown,
+	keys: readonly (string | symbol)[],
+): asserts length is number {
+	if (typeof length !== "number")
+		throw new TypeError("array length must be a number");
+	if (length >>> 0 !== length) throw new RangeError("invalid array length");
+	if (length <= HUGE_SPARSE_ABOVE_LENGTH) return;
+	const denseCount = (length - HUGE_SPARSE_SLACK) / 2;
+	let indices = 0;
+	for (const key of keys) {
+		if (
+			typeof key === "string" &&
+			isCanonicalArrayIndex(key) &&
+			Number(key) < length &&
+			++indices >= denseCount
+		)
+			return;
+	}
+	throw new RangeError(HUGE_SPARSE_ERROR);
+}
 
 /**
  * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds twice the
@@ -266,7 +289,7 @@ function isHugeSparse(arr: readonly unknown[]): boolean {
 /** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
 export function assertNotHugeSparse(arr: readonly unknown[]): void {
 	if (isHugeSparse(arr)) {
-		throw new RangeError("sparse array too large");
+		throw new RangeError(HUGE_SPARSE_ERROR);
 	}
 }
 

@@ -1,7 +1,7 @@
 import { isPlainObject } from "../is/isPlainObject.ts";
-import { enumerableKeys } from "../internal/keys.ts";
+import { snapshotEnumerableKeys } from "../internal/keys.ts";
 import { isObjectPrototype } from "../internal/objectPrototype.ts";
-import { assertNotHugeSparse, growArray } from "../internal/sparse.ts";
+import { assertSourceArraySize, growArray } from "../internal/sparse.ts";
 import {
 	enterDepth,
 	exitDepth,
@@ -98,7 +98,7 @@ function enterFrame(
 	// A later target getter can return a copy already filled by defaultsDeep.
 	if ((copy === undefined || state.preserveExisting) && markWalked(t, s, state))
 		return;
-	const keys = enumerableKeys(s);
+	const keys = snapshotEnumerableKeys(s);
 	state.budget.note(s, keys.length);
 	enterDepth();
 	const previousCopy = state.copies.get(s);
@@ -116,11 +116,12 @@ function enterFrame(
 	};
 	try {
 		if (Array.isArray(s)) {
-			assertNotHugeSparse(s);
+			const length: unknown = s.length;
+			assertSourceArraySize(length, keys);
 			if (Array.isArray(t)) {
-				if (copy !== undefined) growArray(t, s.length, keys.length);
+				if (copy !== undefined) growArray(t, length, keys.length);
 				// Existing targets can be proxies with a length assignment trap.
-				else if (t.length < s.length) t.length = s.length;
+				else if (t.length < length) t.length = length;
 			}
 		}
 		return frame;
@@ -247,14 +248,16 @@ function mergeKey(
  * Replacing an own `constructor` function with an object is refused. Cycles point back to the
  * corresponding target container. When multiple keys share a source object outside a cycle, each
  * key gets its own copy if a new container is needed.
+ * Each source visit snapshots its own enumerable keys before reading values. String keys precede
+ * symbol keys, preserving the order within each group. Values are read when their key is visited.
  * @param target The object to modify.
  * @param sources Objects to merge in, left to right; sources that are not objects are skipped.
  * @returns `target`.
- * @throws {TypeError} when `target` is not an object, or when a target key is read-only or has only
- * a getter.
+ * @throws {TypeError} when `target` is not an object, a target key is read-only or has only a getter,
+ * or a source array length is not a number.
  * @throws {RangeError} if nesting exceeds 1000 levels, an array index or `length` would grow an
- * array past its end, a source is a huge sparse array, or copying shared objects would exceed
- * 500000 units of work.
+ * array past its end, a numeric source array length is not an unsigned 32-bit integer, a source
+ * array is huge and sparse, or copying shared objects would exceed 500000 units of work.
  * @example
  * ```ts
  * merge({ a: [{ b: 2 }], d: 1 }, { a: [{ c: 3 }] }); // { a: [{ b: 2, c: 3 }], d: 1 }
@@ -328,8 +331,10 @@ function skipsProto(target: object, key: PropertyKey): boolean {
  * has it, and returns `target`, like lodash's `defaults`. A string key inherited only from
  * `Object.prototype` (such as `toString`) also counts as missing, whereas one inherited from a
  * class does not. Getter-only target keys are skipped without reading either value. Only the own
- * enumerable string and symbol keys of each source are considered. Own symbol keys use assignment,
- * so setters run. New symbol keys are defined as own data properties.
+ * enumerable string and symbol keys of each source are considered. Each visit snapshots these
+ * keys before reading values, with strings before symbols and order preserved within each group.
+ * Values are read only as needed. Own symbol keys use assignment, so setters run. New symbol
+ * keys are defined as own data properties.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
@@ -350,7 +355,7 @@ export function defaults<T extends object>(
 	for (const source of sources) {
 		if (source === null || typeof source !== "object") continue;
 		const record = source as Record<PropertyKey, unknown>;
-		for (const key of enumerableKeys(record)) {
+		for (const key of snapshotEnumerableKeys(record)) {
 			if (skipsProto(target, key)) continue;
 			if (isGetterOnly(findProperty(target, key)?.descriptor)) continue;
 			const current = (target as Record<PropertyKey, unknown>)[key];
@@ -430,16 +435,18 @@ function fillKey(
  * property. Filling `__proto__` requires a null-prototype target.
  * `constructor` and `prototype` are filled as own data properties, and inherited values are never
  * descended into. For an own getter-only key eligible for descent, the source value is read first.
- * The target getter runs only when that source value is a plain object or array. Only own
- * enumerable string and symbol keys of each source are considered.
+ * The target getter runs only when that source value is a plain object or array. Each source
+ * visit snapshots its own enumerable keys before reading values, with strings before symbols
+ * and order preserved within each group. Values are read only as needed.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
  * @returns `target`.
- * @throws {TypeError} when `target` is not an object or a fill requires writing a nonwritable
- * property.
- * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array, a
- * source is a huge sparse array, or copying shared objects would exceed 500000 units of work.
+ * @throws {TypeError} when `target` is not an object, a fill requires writing a nonwritable
+ * property, or a source array length is not a number.
+ * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array,
+ * a numeric source array length is not an unsigned 32-bit integer, a source array is huge and
+ * sparse, or copying shared objects would exceed 500000 units of work.
  * @example
  * ```ts
  * defaultsDeep({ a: { b: 2 } }, { a: { b: 1, c: 3 } }); // { a: { b: 2, c: 3 } }

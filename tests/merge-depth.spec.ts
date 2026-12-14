@@ -211,12 +211,21 @@ describe.each([
 
 	it("visits a shared existing pair once per source argument", () => {
 		let reads = 0;
-		const child = {
-			get leaf() {
-				reads++;
-				return undefined;
+		let enumerations = 0;
+		const child = new Proxy(
+			{
+				get leaf() {
+					reads++;
+					return undefined;
+				},
 			},
-		};
+			{
+				ownKeys(target) {
+					enumerations++;
+					return Reflect.ownKeys(target);
+				},
+			},
+		);
 		const source = { a: child, b: child };
 		const existing = {};
 		const target = { a: existing, b: existing };
@@ -224,5 +233,131 @@ describe.each([
 		expect(target.a).toBe(existing);
 		expect(target.b).toBe(existing);
 		expect(reads).toBe(2);
+		expect(enumerations).toBe(2);
+	});
+
+	it("snapshots a shared source again for a different destination", () => {
+		let enumerations = 0;
+		const source = new Proxy(
+			{
+				get first() {
+					Object.assign(this, { later: 2 });
+					return 1;
+				},
+			},
+			{
+				ownKeys(target) {
+					enumerations++;
+					return Reflect.ownKeys(target);
+				},
+			},
+		);
+		const target = { a: {}, b: {} };
+		combine(target, { a: source, b: source });
+		expect(enumerations).toBe(2);
+		expect(target).toEqual({ a: { first: 1 }, b: { first: 1, later: 2 } });
+	});
+
+	it("checks huge sparse sources without a second enumeration", () => {
+		let enumerations = 0;
+		const source = new Proxy(new Array<unknown>(2 ** 25), {
+			ownKeys(target) {
+				enumerations++;
+				return Reflect.ownKeys(target);
+			},
+		});
+		expect(() => combine([], source)).toThrow("sparse array too large");
+		expect(enumerations).toBe(1);
+	});
+
+	it.each([
+		{ kind: "existing", existing: true },
+		{ kind: "fresh", existing: false },
+	])(
+		"uses one source length for an array with a $kind target",
+		({ existing }) => {
+			let reads = 0;
+			let enumerations = 0;
+			const source = new Proxy([], {
+				get(array, key, receiver) {
+					if (key === "length") return ++reads === 1 ? 0 : 2 ** 25;
+					return Reflect.get(array, key, receiver);
+				},
+				ownKeys(array) {
+					enumerations++;
+					return Reflect.ownKeys(array);
+				},
+			});
+			const array: unknown[] = [];
+			const target: { items?: unknown[] } = existing ? { items: array } : {};
+			combine(target, { items: source });
+			expect(target.items?.length).toBe(0);
+			expect(reads).toBe(1);
+			expect(enumerations).toBe(1);
+			if (existing) expect(target.items).toBe(array);
+		},
+	);
+
+	it.each([
+		{ length: -1, error: RangeError },
+		{ length: 0.5, error: RangeError },
+		{ length: Number.NaN, error: RangeError },
+		{ length: Number.POSITIVE_INFINITY, error: RangeError },
+		{ length: 2 ** 32, error: RangeError },
+		{ length: "0", error: TypeError },
+	])("rejects malformed source array length $length", ({ length, error }) => {
+		const source = new Proxy([7], {
+			get(array, key, receiver) {
+				return key === "length" ? length : Reflect.get(array, key, receiver);
+			},
+		});
+		const array: unknown[] = [];
+		const target = {};
+		expect(() => combine(array, source)).toThrow(error);
+		expect(array).toEqual([]);
+		expect(() => combine(target, { items: source })).toThrow(error);
+		expect(target).toEqual({});
+	});
+
+	it("rejects an object source array length without coercing it", () => {
+		let coercions = 0;
+		const length = {
+			valueOf() {
+				coercions++;
+				return 0;
+			},
+		};
+		const source = new Proxy([], {
+			get(array, key, receiver) {
+				return key === "length" ? length : Reflect.get(array, key, receiver);
+			},
+		});
+		expect(() => combine([], source)).toThrow(TypeError);
+		expect(coercions).toBe(0);
+	});
+
+	it("extends an existing sparse target before writing indices", () => {
+		const events: PropertyKey[] = [];
+		const target = new Proxy<unknown[]>([], {
+			set(array, key, value) {
+				events.push(key);
+				return Reflect.set(array, key, value);
+			},
+			defineProperty(array, key, descriptor) {
+				events.push(key);
+				return Reflect.defineProperty(array, key, descriptor);
+			},
+			deleteProperty(array, key) {
+				events.push(key);
+				return Reflect.deleteProperty(array, key);
+			},
+		});
+		const length = 2048;
+		const source = new Array<unknown>(length);
+		source[0] = 1;
+		combine(target, source);
+		expect(events).toEqual(["length", "0"]);
+		expect(target).toHaveLength(length);
+		expect(Object.keys(target)).toEqual(["0"]);
 	});
 });

@@ -40,7 +40,7 @@ const SUBCLASSED: ReadonlyArray<{
 	{
 		name: "DataView",
 		make: () => new MyView(new ArrayBuffer(2)),
-		copiesStringKeys: false,
+		copiesStringKeys: true,
 	},
 	{
 		name: "Number",
@@ -81,6 +81,51 @@ describe("cloneDeep", () => {
 		expect(copy[sym]).toEqual({ v: 1 });
 		expect(copy[sym]).not.toBe(src[sym]);
 		expect(hidden in copy).toBe(false);
+	});
+
+	it("snapshots extras in one pass and rechecks ownership and enumerability", () => {
+		const live = Symbol("live");
+		const hiddenLater = Symbol("hidden later");
+		const shownLater = Symbol("shown later");
+		const added = Symbol("added");
+		const events: string[] = [];
+		const source = {
+			get first() {
+				Reflect.deleteProperty(source, "gone");
+				Object.setPrototypeOf(source, {
+					get gone() {
+						events.push("inherited gone");
+						return 99;
+					},
+				});
+				Object.defineProperty(source, hiddenLater, { enumerable: false });
+				Object.defineProperty(source, shownLater, { enumerable: true });
+				Object.assign(source, { added: 5, [added]: 6, [live]: 7 });
+				return 1;
+			},
+			gone: 2,
+			last: 3,
+			[live]: 4,
+			[hiddenLater]: 8,
+		};
+		Object.defineProperty(source, shownLater, {
+			value: 9,
+			configurable: true,
+		});
+		const proxy = new Proxy(source, {
+			ownKeys() {
+				events.push("ownKeys");
+				return [live, "first", "gone", hiddenLater, "last", shownLater];
+			},
+			get(target, key, receiver) {
+				if (key !== Symbol.toStringTag) events.push(String(key));
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		const copy = cloneDeep(proxy);
+		expect(events).toEqual(["ownKeys", "first", "last", "Symbol(live)"]);
+		expect(Reflect.ownKeys(copy)).toEqual(["first", "last", live]);
+		expect(copy).toEqual({ first: 1, last: 3, [live]: 7 });
 	});
 
 	it("copies Map values and keeps Map keys by identity", () => {
@@ -129,6 +174,41 @@ describe("cloneDeep", () => {
 		const floats = cloneDeep(new Float64Array([0.5]));
 		expect(floats).toBeInstanceOf(Float64Array);
 		expect(floats[0]).toBe(0.5);
+	});
+
+	it("copies DataView extra keys as data and preserves shared values and cycles", () => {
+		const view = new DataView(new ArrayBuffer(4));
+		const metadata = { view };
+		const source = Object.assign(view, { 0: metadata, [tag]: metadata });
+		Object.defineProperty(source, "self", {
+			enumerable: true,
+			get: () => source,
+		});
+		Object.defineProperty(source, "hidden", { value: metadata });
+		const copy = cloneDeep({ source, metadata });
+		expect(copy.source[0]).toBe(copy.metadata);
+		expect(copy.source[tag]).toBe(copy.metadata);
+		expect(copy.metadata).not.toBe(metadata);
+		expect(copy.metadata.view).toBe(copy.source);
+		expect(Object.getOwnPropertyDescriptor(copy.source, "self")).toEqual({
+			value: copy.source,
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		});
+		expect(Object.hasOwn(copy.source, "hidden")).toBe(false);
+	});
+
+	it("propagates a DataView string getter failure", () => {
+		const view = new DataView(new ArrayBuffer(4));
+		const failure = new Error("DataView getter");
+		Object.defineProperty(view, "extra", {
+			enumerable: true,
+			get() {
+				throw failure;
+			},
+		});
+		expect(() => cloneDeep(view)).toThrow(failure);
 	});
 
 	it.each(SUBCLASSED)(
