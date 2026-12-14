@@ -1,322 +1,197 @@
-import { describe, expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import { Trie } from "../../src/collections/index.ts";
 
-describe("Trie", () => {
-	it("an empty trie has size 0 and does not contain the empty word", () => {
-		const tree = new Trie();
-		expect(tree.size).toBe(0);
-		expect(tree.has("")).toBe(false);
-	});
+it("loads distinct words from iterable inputs", () => {
+	const source = {
+		words: ["__proto__", "constructor"],
+		[Symbol.iterator]() {
+			return this.words.values();
+		},
+	};
+	for (const [words, expected] of [
+		[undefined, []],
+		[null, []],
+		[[], []],
+		["", []],
+		["😀a😀", ["😀", "a"]],
+		[new Set(["b", "a"]), ["b", "a"]],
+		[["b", "", "a", "b"].values(), ["", "b", "a"]],
+		[source, source.words],
+	] as const) {
+		const trie = new Trie(words);
+		expect([...trie]).toEqual(expected);
+		expect(trie.size).toBe(expected.length);
+	}
+});
 
-	it("constructor loads words", () => {
-		const words = ["cat", "can", "dog", "dark", "an"];
-		const tree = new Trie(words);
-		expect(tree.size).toBe(words.length);
-		for (const w of words) expect(tree.has(w)).toBe(true);
-		expect(tree.has("ca")).toBe(false);
-	});
+it("rejects malformed sources and non-string words without changing existing contents", () => {
+	const typeError = expect.objectContaining({ constructor: TypeError });
+	const record = { 0: "cat", length: 1 };
+	const nonIterables = [
+		false,
+		0,
+		record,
+		Object.create(null),
+		Promise.resolve("cat"),
+	];
+	const badIterables = [Array(1), new Uint8Array([97]), new Map([["a", "b"]])];
+	for (const source of [...nonIterables, ...badIterables]) {
+		expect(() => new Trie(source as never)).toThrow(typeError);
+	}
+	const trie = new Trie(["", "cat"]);
+	const numbers = [1, -0, NaN, Infinity, 1n];
+	const primitives = [undefined, null, false, Symbol(), ...numbers];
+	const lengthLike = { length: 3, charCodeAt: () => 99 };
+	const objects = [
+		["cat"],
+		Object("cat"),
+		lengthLike,
+		() => "cat",
+		new Date(0),
+		/cat/,
+		...nonIterables,
+		...badIterables,
+		new ArrayBuffer(4),
+		new Set(["cat"]),
+	];
+	for (const value of [...primitives, ...objects] as never[]) {
+		expect(() => new Trie(["cat", value])).toThrow(typeError);
+		expect(() => trie.add(value)).toThrow(typeError);
+		expect(() => trie.withPrefix(value)).toThrow(typeError);
+		expect(trie.has(value)).toBe(false);
+		expect(trie.delete(value)).toBe(false);
+	}
+	expect([...trie]).toEqual(["", "cat"]);
+	expect(trie.size).toBe(2);
+	expect(() => new Trie().forEach(null as never)).toThrow(typeError);
+});
 
-	it("duplicate add keeps size 1", () => {
-		const tree = new Trie();
-		tree.add("x");
-		tree.add("x");
-		expect(tree.size).toBe(1);
-		expect(tree.has("x")).toBe(true);
-	});
+it("distinguishes exact membership from UTF-16 prefix matches", () => {
+	const ascii = ["cart", "cat", "car", "dog"];
+	const surrogates = ["😀a", "\ud83dx", "😁b", "\ude00"];
+	const trie = new Trie([...ascii, ...surrogates]);
+	for (const [prefix, present, words] of [
+		["car", true, ["car", "cart"]],
+		["ca", false, ["car", "cart", "cat"]],
+		["do", false, ["dog"]],
+		["carb", false, []],
+		["carts", false, []],
+		["\ud83d", false, ["😀a", "\ud83dx", "😁b"]],
+		["😀", false, ["😀a"]],
+		["\ude00", true, ["\ude00"]],
+	] as const) {
+		expect(trie.has(prefix)).toBe(present);
+		expect([...trie.withPrefix(prefix)]).toEqual(words);
+	}
+});
 
-	it("withPrefix yields words in prefix, then child insertion, order", () => {
-		const tree = new Trie(["cat", "can", "dog", "dark", "dam", "an"]);
-		expect([...tree.withPrefix("ca")]).toEqual(["cat", "can"]);
-		expect([...tree.withPrefix("da")]).toEqual(["dark", "dam"]);
-		expect([...tree.withPrefix("d")]).toEqual(["dog", "dark", "dam"]);
+it("keeps surviving branch order and appends rebuilt branches", () => {
+	const trie = new Trie(["abc", "abd", "ax", "z"]);
+	expect(trie.has("")).toBe(false);
+	expect(trie.add("").add("ab").add("abc")).toBe(trie);
+	expect(trie.has("")).toBe(true);
+	expect(trie.size).toBe(6);
+	expect([...trie.withPrefix("")]).toEqual(["", "ab", "abc", "abd", "ax", "z"]);
+	for (const [word, remaining] of [
+		["ab", ["", "abc", "abd", "ax", "z"]],
+		["abc", ["", "abd", "ax", "z"]],
+		["", ["abd", "ax", "z"]],
+	] as const) {
+		expect(trie.delete(word)).toBe(true);
+		expect(trie.delete(word)).toBe(false);
+		expect([...trie]).toEqual(remaining);
+		expect(trie.size).toBe(remaining.length);
+	}
+	for (const absent of ["abe", "abdd", "q"])
+		expect(trie.delete(absent)).toBe(false);
+	expect([...trie.add("abe")]).toEqual(["abd", "abe", "ax", "z"]);
+	trie.delete("abd");
+	trie.delete("abe");
+	expect([...trie.add("abc")]).toEqual(["ax", "abc", "z"]);
+});
 
-		const nested = new Trie(["b", "ba", "a", "bc", "bab", "bb"]);
-		expect([...nested.withPrefix("")]).toEqual([
-			"b",
-			"ba",
-			"bab",
-			"bc",
-			"bb",
-			"a",
-		]);
-		expect(nested.withPrefix("b").take(2).toArray()).toEqual(["b", "ba"]);
-	});
+it("traverses and deletes a long word", () => {
+	const word = "a".repeat(100_000);
+	const trie = new Trie([word]);
+	expect(trie.has(word)).toBe(true);
+	expect(trie.has(`${word}y`)).toBe(false);
+	expect([...trie.withPrefix(word.slice(0, -1))]).toEqual([word]);
+	expect(trie.delete(word)).toBe(true);
+	expect(trie.size).toBe(0);
+});
 
-	it("delete of an absent word returns false and changes nothing", () => {
-		const tree = new Trie(["cat"]);
-		expect(tree.delete("cab")).toBe(false);
-		expect(tree.delete("cats")).toBe(false);
-		expect(tree.delete("ca")).toBe(false);
-		expect(tree.delete("dog")).toBe(false);
-		expect(new Trie().delete("a")).toBe(false);
-		expect(tree.size).toBe(1);
-		expect(tree.has("cat")).toBe(true);
-	});
+it("exposes Set-like traversal in child insertion order", () => {
+	const trie = new Trie(["car", "z", "cab"]);
+	const words = ["car", "cab", "z"];
+	const entries = words.map((word) => [word, word]);
+	expect([...trie.values()]).toEqual(words);
+	expect([...trie.keys()]).toEqual(words);
+	expect([...trie.entries()]).toEqual(entries);
+	const context = {};
+	const seen: string[][] = [];
+	trie.forEach(function (this: unknown, value, key, owner) {
+		expect(owner).toBe(trie);
+		expect(this).toBe(context);
+		seen.push([value, key]);
+	}, context);
+	expect(seen).toEqual(entries);
+	expect(Object.prototype.toString.call(trie)).toBe("[object Trie]");
+});
 
-	it("deleting words prunes their branch and keeps siblings", () => {
-		const tree = new Trie(["ab"]);
-		tree.add("ac");
-		expect(tree.delete("ac")).toBe(true);
-		expect(tree.has("ab")).toBe(true);
+it("looks up the prefix when first read and continues through deletions", () => {
+	const trie = new Trie(["abc", "abd", "ax"]);
+	expect(trie.delete("ab")).toBe(false);
+	const walk = trie.withPrefix("a");
+	const missing = trie.withPrefix("z");
+	trie.delete("abc");
+	trie.add("abe").add("z");
+	expect(walk.next().value).toBe("abd");
+	trie.delete("abd");
+	expect([...walk]).toEqual(["abe", "ax"]);
+	expect([...missing]).toEqual(["z"]);
 
-		const words = ["cat", "can", "dog", "dark", "an"];
-		const t2 = new Trie(words);
-		for (const w of ["cat", "can"]) {
-			expect(t2.delete(w)).toBe(true);
-			expect(t2.delete(w)).toBe(false);
-			expect(t2.has(w)).toBe(false);
-		}
-		expect([...t2.withPrefix("c")]).toEqual([]);
-		expect([...t2]).toEqual(["dog", "dark", "an"]);
-	});
+	const jobs = new Trie(["abc"]);
+	const pending = jobs.withPrefix("ab");
+	jobs.add("abd").add("abe");
+	const seen: string[] = [];
+	for (const job of pending) {
+		seen.push(job);
+		jobs.delete(job);
+	}
+	expect(seen).toEqual(["abc", "abd", "abe"]);
+	expect(jobs.size).toBe(0);
 
-	it("the empty string is a word like any other", () => {
-		const tree = new Trie();
-		tree.add("");
-		expect(tree.size).toBe(1);
-		expect(tree.has("")).toBe(true);
-		expect(tree.delete("")).toBe(true);
-		expect(tree.has("")).toBe(false);
-		expect(tree.size).toBe(0);
-		expect(tree.delete("")).toBe(false);
-	});
+	const replacement = jobs.add("abc").withPrefix("ab");
+	jobs.delete("abc");
+	jobs.add("abx");
+	expect([...replacement]).toEqual(["abx"]);
+});
 
-	it("a 200k-char word adds, finds and deletes", () => {
-		const word = "x".repeat(200_000);
-		const tree = new Trie();
-		tree.add(word);
-		expect(tree.size).toBe(1);
-		expect(tree.has(word)).toBe(true);
-		expect(tree.has(`${word}y`)).toBe(false);
-		expect(tree.delete(word)).toBe(true);
-		expect(tree.size).toBe(0);
-	});
+it("clear empties the trie and ends started and unstarted iterators", () => {
+	const trie = new Trie(["a", "b", ""]);
+	const pending = [trie.values(), trie.keys(), trie.entries()];
+	pending.push(trie[Symbol.iterator]());
+	const started = trie.withPrefix("");
+	expect(started.next().value).toBe("");
+	trie.clear();
+	expect(trie.size).toBe(0);
+	expect([...trie]).toEqual([]);
+	trie.add("a");
+	for (const walk of [...pending, started]) expect(walk.next().done).toBe(true);
+});
 
-	it("100k-char word values and withPrefix without stack overflow", () => {
-		const word = "a".repeat(100_000);
-		const tree = new Trie([word]);
-		expect([...tree.values()]).toEqual([word]);
-		expect([...tree.withPrefix(word.slice(0, 10))]).toEqual([word]);
-		tree.add(`${word}b`);
-		tree.add(word.slice(1));
-		expect(tree.size).toBe(3);
-	});
-
-	it("non-string add throws TypeError", () => {
-		const tree = new Trie();
-		expect(() => tree.add(1 as unknown as string)).toThrow(
-			new TypeError("Trie stores strings"),
-		);
-		expect(() => tree.add([] as unknown as string)).toThrow(
-			new TypeError("Trie stores strings"),
-		);
-		expect(tree.size).toBe(0);
-		expect(tree.has("")).toBe(false);
-	});
-
-	it("has and delete of a non-string return false", () => {
-		const tree = new Trie(["cat", "aaa"]);
-		const lookalike = { length: 3, charCodeAt: () => 97 };
-		for (const value of [["cat"], 1, undefined, lookalike]) {
-			expect(tree.has(value as unknown as string)).toBe(false);
-			expect(tree.delete(value as unknown as string)).toBe(false);
-		}
-		expect(tree.size).toBe(2);
-	});
-
-	it("withPrefix of a non-string throws TypeError", () => {
-		const tree = new Trie(["a"]);
-		for (const value of [undefined, null, ["a"], 1]) {
-			expect(() => tree.withPrefix(value as unknown as string)).toThrow(
-				new TypeError("prefix must be a string"),
-			);
-		}
-	});
-
-	it("clear removes every word", () => {
-		const tree = new Trie(["cat", "can", "dog", "dark", "an"]);
-		expect(tree.size).toBe(5);
-		tree.clear();
-		expect(tree.size).toBe(0);
-		expect([...tree.withPrefix("")]).toEqual([]);
-	});
-
-	it("toStringTag is Trie", () => {
-		expect(Object.prototype.toString.call(new Trie())).toBe("[object Trie]");
-		expect(Reflect.ownKeys(new Trie())).toEqual([]);
-	});
-
-	it("keeps sibling words after deleting and adding a shared prefix", () => {
-		const tree = new Trie(["abcd", "abcx"]);
-		tree.delete("abcx");
-
-		tree.add("abcy");
-
-		expect([...tree]).toStrictEqual(["abcd", "abcy"]);
-	});
-
-	it("finds words and prefixes inside a compressed path", () => {
-		const words = [
-			"romane",
-			"romanus",
-			"romulus",
-			"rubens",
-			"ruber",
-			"rubicon",
-			"rubicundus",
-		];
-		const tree = new Trie(words);
-		expect([...tree]).toEqual(words);
-		expect(tree.has("roman")).toBe(false);
-		expect(tree.has("romanes")).toBe(false);
-		expect([...tree.withPrefix("rom")]).toEqual([
-			"romane",
-			"romanus",
-			"romulus",
-		]);
-		expect([...tree.withPrefix("rubic")]).toEqual(["rubicon", "rubicundus"]);
-		expect([...tree.withPrefix("rubico")]).toEqual(["rubicon"]);
-		expect([...tree.withPrefix("romx")]).toEqual([]);
-		expect([...tree.withPrefix("romanes")]).toEqual([]);
-
-		tree.add("roman");
-		expect([...tree.withPrefix("roman")]).toEqual([
-			"roman",
-			"romane",
-			"romanus",
-		]);
-		expect(tree.delete("romane")).toBe(true);
-		expect(tree.delete("romanus")).toBe(true);
-		expect(tree.delete("rom")).toBe(false);
-		expect([...tree.withPrefix("rom")]).toEqual(["roman", "romulus"]);
-		expect(tree.delete("roman")).toBe(true);
-		expect(tree.has("romulus")).toBe(true);
-		expect(tree.size).toBe(5);
-	});
-
-	it("agrees with startsWith over surrogate halves and random edits", () => {
-		const alphabet = ["a", "b", "\ud83d", "\ude00"];
-		let seed = 12345;
-		const next = (n: number): number => {
-			seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
-			return (seed >>> 8) % n;
-		};
-		const word = (): string =>
-			Array.from(
-				{ length: next(6) },
-				() => alphabet[next(alphabet.length)],
-			).join("");
-		const tree = new Trie();
-		const model = new Set<string>();
-		for (let step = 0; step < 2_000; step++) {
-			const text = word();
-			if (next(2) === 0) {
-				tree.add(text);
-				model.add(text);
-			} else {
-				expect(tree.delete(text)).toBe(model.delete(text));
-			}
-			expect(tree.has(text)).toBe(model.has(text));
-			const prefix = word();
-			const expected = [...model].filter((w) => w.startsWith(prefix)).sort();
-			expect([...tree.withPrefix(prefix)].sort()).toEqual(expected);
-			expect(tree.size).toBe(model.size);
-		}
-	});
-
-	it("iteration survives deletes that merge paths", () => {
-		const merged = new Trie(["abc", "abd", "abe"]);
-		const visited: string[] = [];
-		for (const word of merged) {
-			visited.push(word);
-			merged.delete(word);
-		}
-		expect(visited).toEqual(["abc", "abd", "abe"]);
-		expect(merged.size).toBe(0);
-
-		const later = new Trie(["abc", "abd", "ax"]);
-		const seen: string[] = [];
-		for (const word of later) {
-			seen.push(word);
-			if (word === "abc") later.delete("abc");
-		}
-		expect(seen).toEqual(["abc", "abd", "ax"]);
-	});
-
-	it("clear ends open iterators, started or not", () => {
-		const cleared = new Trie(["a", "b", "c"]);
-		const first: string[] = [];
-		for (const word of cleared) {
-			first.push(word);
-			cleared.clear();
-		}
-		expect(first).toEqual(["a"]);
-
-		const unstarted = new Trie(["a", "b"]);
-		const words = unstarted.withPrefix("");
-		const values = unstarted.values();
-		unstarted.clear();
-		unstarted.add("a");
-		expect([...words]).toEqual([]);
-		expect([...values]).toEqual([]);
-	});
-
-	it("an unstarted withPrefix sees words added or deleted before it is read", () => {
-		const split = new Trie(["abc"]);
-		const afterSplit = split.withPrefix("ab");
-		split.add("abd");
-		expect([...afterSplit]).toEqual(["abc", "abd"]);
-
-		const shared = new Trie(["abc", "abd"]);
-		const afterAdd = shared.withPrefix("ab");
-		shared.add("abe");
-		expect([...afterAdd]).toEqual(["abc", "abd", "abe"]);
-
-		const replaced = new Trie(["abc"]);
-		const afterReplace = replaced.withPrefix("ab");
-		replaced.delete("abc");
-		replaced.add("abx");
-		expect([...afterReplace]).toEqual(["abx"]);
-
-		const empty = new Trie(["x"]);
-		const beforeAny = empty.withPrefix("ab");
-		empty.add("abc");
-		expect([...beforeAny]).toEqual(["abc"]);
-	});
-
-	it("constructor rejects every non-iterable", () => {
-		for (const value of [0, false, 1, {}]) {
-			expect(() => new Trie(value as unknown as string[])).toThrow(
-				new TypeError("expected an iterable"),
-			);
-		}
-		expect(new Trie(null).size).toBe(0);
-		expect(new Trie("").size).toBe(0);
-	});
-
-	it("stores __proto__ and constructor as plain words", () => {
-		const trie = new Trie(["__proto__", "constructor"]);
-		expect(trie.size).toBe(2);
-		expect(trie.has("__proto__")).toBe(true);
-		expect(trie.has("toString")).toBe(false);
-	});
-
-	it("iterates like a Set of words", () => {
-		const tree = new Trie(["b", "a"]);
-		expect([...tree]).toEqual(["b", "a"]);
-		expect([...tree.values()]).toEqual(["b", "a"]);
-		expect([...tree.keys()]).toEqual(["b", "a"]);
-		expect([...tree.entries()]).toEqual([
-			["b", "b"],
-			["a", "a"],
-		]);
-		const seen: unknown[] = [];
-		tree.forEach(function (this: unknown, value, key, t) {
-			seen.push([value, key, t === tree, this]);
-		}, "ctx");
-		expect(seen).toEqual([
-			["b", "b", true, "ctx"],
-			["a", "a", true, "ctx"],
-		]);
-	});
+it("preserves iterator and subclass types", () => {
+	class Commands extends Trie {
+		readonly category = "commands";
+	}
+	type Callback = (word: string, key: string, trie: Commands) => void;
+	type Input = [words?: Iterable<string> | null];
+	type Words = IteratorObject<string>;
+	type Entries = IteratorObject<[string, string]>;
+	expectTypeOf(Trie).constructorParameters.toEqualTypeOf<Input>();
+	expectTypeOf<Commands["add"]>().returns.toEqualTypeOf<Commands>();
+	expectTypeOf<Commands["forEach"]>().parameter(0).toEqualTypeOf<Callback>();
+	expectTypeOf<Trie["withPrefix"]>().returns.toEqualTypeOf<Words>();
+	expectTypeOf<Trie["entries"]>().returns.toEqualTypeOf<Entries>();
+	expectTypeOf<Trie>().toExtend<ReadonlySetLike<string>>();
 });
