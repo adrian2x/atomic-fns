@@ -192,6 +192,7 @@ const removedFunction = [
 const removedAsync = ["sleep", "timeout", "SleepOptions", "TimeoutOptions"];
 const removedString = ["words", "capitalize", "truncate", "TruncateOptions"];
 const removedNumber = ["clamp", "inRange", "sum", "round", "ceil", "floor"];
+const removedRandom = ["random", "randomInt", "RandomNumberOptions"];
 const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
@@ -214,6 +215,7 @@ const removedExportProbes = [
 		...removedAsync,
 		...removedString,
 		...removedNumber,
+		...removedRandom,
 	].map(
 		(name) =>
 			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
@@ -253,6 +255,10 @@ const removedExportProbes = [
 	...removedNumber.map(
 		(name) =>
 			`export type { ${name} as Number_${name} } from '${specifier("./number")}'`,
+	),
+	...removedRandom.map(
+		(name) =>
+			`export type { ${name} as Random_${name} } from '${specifier("./random")}'`,
 	),
 	...removedSubpaths.map(
 		(subpath) => `export type * from '${specifier(subpath)}'`,

@@ -94,9 +94,9 @@ slugs with the `lower` option in `SlugifyOptions`. Each helper treats `null` and
 
 ### `atomic-fns/random`
 
-`random(min?, max?, { float })`, `randomInt(min, max)`, `sample`, `sampleSize` and `shuffle`. These helpers use `Math.random` unless given `{ random }`.
+`sample` draws a value, `sampleSize` draws values from distinct positions, and `shuffle` returns a new permutation of the collection's values. Each takes `RandomOptions` and uses `Math.random` unless given a `random` source returning numbers in `[0, 1)`.
 
-The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampling over an inclusive range of safe integers. After 64 rejected draws it returns the upper bound, introducing bias toward that bound even with a uniform source.
+Index draws use rejection sampling. With independent, uniform source draws and at least 32 bits of precision, each accepted index has the same probability. After 64 rejected candidates a draw returns its last eligible index, introducing bias toward that index.
 
 ### `atomic-fns/id`
 

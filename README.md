@@ -647,32 +647,46 @@ from -10000 to 10000. Clamp more extreme safe integers to that range for finite 
 The native `Math` methods coerce numeric strings. When the sign of zero matters, normalize
 `-0` with `result || 0` for results already known to be finite.
 
-### Random values and samples
+### Random samples
 
-`random` and `randomInt` in `atomic-fns/random` draw numbers. `randomInt` samples an inclusive range
-of safe integers by rejection sampling. Accepted draws are uniform when the source provides
-independent, uniform draws in `[0, 1)` with at least 32 bits of precision. After 64 rejections
-it returns the upper bound, which introduces bias toward that bound. `sample`,
-`sampleSize` and `shuffle` draw from every collection shape. `sampleSize` chooses distinct
-positions; `shuffle` returns a new array.
+`sample`, `sampleSize` and `shuffle` in `atomic-fns/random` draw from every collection shape.
+`sampleSize` chooses distinct positions and `shuffle` returns a new array.
 
 ```ts
-import { randomInt, sample, sampleSize, shuffle } from "atomic-fns/random";
+import { sample, sampleSize, shuffle } from "atomic-fns/random";
 
-randomInt(1, 6); // an integer from 1 to 6
 sample({ primary: "email", backup: "sms" }); // 'email' or 'sms'
 sampleSize(["Alex", "Sam", "Jo"], 2); // two names, such as ['Jo', 'Alex']
 shuffle(new Set(["email", "sms", "push"])); // a new array in random order
-randomInt(1, 6, { random: () => 0 }); // 1
+sample(["email", "sms"], { random: () => 0 }); // "email"
 ```
 
-Each helper takes `{ random }` to replace `Math.random`. The source must return numbers in `[0, 1)`.
+Each helper takes `RandomOptions`, with `{ random }` to replace `Math.random`. The source must
+return numbers in `[0, 1)`.
 For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or `crypto.getRandomValues`.
 
 For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only the selected
 positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
 or when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
 differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
+
+#### Native replacements for random numbers
+
+Replace the floating form of `random` with `Math.random()` for a fraction in `[0, 1)`.
+For finite bounds, draw `r` and interpolate with `lo * (1 - r) + hi * r`. If you need the
+old exclusive upper bound after rounding, return `lo` when the result falls outside `[lo, hi)`.
+Call your own source in place of `Math.random()` for seeded or custom draws.
+
+On Node, replace `randomInt(lo, hi)` and the integer form of `random` with `randomInt(lo, hi + 1)`
+from `node:crypto`. Its upper bound is exclusive, so a die roll uses `randomInt(1, 7)`.
+For the old `random()` coin flip use `randomInt(0, 2)`. For `random(hi)` with a safe integer
+upper bound use `randomInt(0, hi + 1)`. For a fractional upper bound interpolate from zero.
+Both `lo` and `hi + 1` must be safe integers and the span `hi + 1 - lo` must be less than `2 ** 48`.
+For larger bounds (including `hi === Number.MAX_SAFE_INTEGER`), a seeded source or a runtime
+without that API, use rejection sampling over bits from your source or `crypto.getRandomValues()`.
+For spans above `Number.MAX_SAFE_INTEGER`, compute the span, offset and final sum with bigint
+and convert only the result to number. Replace `RandomNumberOptions` by choosing an integer
+or floating-point draw explicitly and passing any custom source directly to your code.
 
 ## IDs
 

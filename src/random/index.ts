@@ -1,8 +1,8 @@
 /**
- * Random numbers and draws: `random`, `randomInt`, `sample`, `sampleSize` and `shuffle`. Every
- * function uses `Math.random` unless passed `{ random }`, a function that returns numbers in
- * `[0, 1)`. `Math.random` is not cryptographically secure, so do not use it for tokens, keys or
- * anything secret; use `atomic-fns/id` or `crypto.getRandomValues` instead.
+ * Sampling and permutation: `sample`, `sampleSize` and `shuffle`. Every function uses
+ * `Math.random` unless passed `{ random }`, a function that returns numbers in `[0, 1)`.
+ * `Math.random` is not cryptographically secure, so do not use it for tokens, keys or anything
+ * secret; use `crypto.getRandomValues` instead.
  * @module random
  */
 import {
@@ -18,25 +18,12 @@ import { typedArrayLength } from "../internal/kind.ts";
  * @example
  * ```ts
  * const options: RandomOptions = { random: () => 0 };
- * randomInt(1, 6, options); // 1
+ * sample([1, 2, 3], options); // 1
  * ```
  */
 export interface RandomOptions {
 	/** Returns numbers in `[0, 1)`, like `Math.random` (the default). */
 	random?: () => number;
-}
-
-/**
- * Options for {@link random}.
- * @example
- * ```ts
- * const options: RandomNumberOptions = { float: true };
- * random(1, 6, options);
- * ```
- */
-export interface RandomNumberOptions extends RandomOptions {
-	/** Return a float in `[min, max)` even when both bounds are integers. */
-	float?: boolean;
 }
 
 const TWO_32 = 2 ** 32;
@@ -47,10 +34,6 @@ const MAX_CANDIDATES = 64;
 
 /** Below this count, sampling a longer array reads only the selected positions. */
 const MIN_COPY_SAMPLE = 5;
-
-function isOptionsArgument(x: unknown): x is RandomNumberOptions {
-	return typeof x === "object" && x !== null;
-}
 
 /** The source specified in `options`, checked on every draw against the `[0, 1)` contract. */
 function sourceOf(options: RandomOptions | undefined): () => number {
@@ -78,18 +61,15 @@ function draw53(source: () => number): number {
 	return high21 * TWO_32 + draw32(source);
 }
 
-function uniformInt(min: number, max: number, source: () => number): number {
-	// A span of up to 2^32 values uses one 32-bit draw; a wider span uses a 53-bit draw, and a span
-	// wider than 2^53 adds a coin flip for the top bit.
-	const narrow = max - min < TWO_32;
-	const wide = max - min >= TWO_53;
+function uniformIndex(min: number, max: number, source: () => number): number {
+	const span = max - min + 1;
+	// Typed arrays can have more than 2^32 elements.
+	const narrow = span <= TWO_32;
 	const drawSize = narrow ? TWO_32 : TWO_53;
-	const span = wide ? TWO_53 : max - min + 1;
 	const bucket = (drawSize - (drawSize % span)) / span;
 	for (let attempt = 0; attempt < MAX_CANDIDATES; attempt++) {
 		const draw = narrow ? draw32(source) : draw53(source);
-		const top = wide && source() >= 0.5 ? TWO_53 : 0;
-		const value = min + top + (draw - (draw % bucket)) / bucket;
+		const value = min + (draw - (draw % bucket)) / bucket;
 		if (value <= max) return value;
 	}
 	return max;
@@ -98,7 +78,7 @@ function uniformInt(min: number, max: number, source: () => number): number {
 /** Moves `size` uniformly drawn items to the front of `items` using Fisher-Yates and keeps them. */
 function drawInPlace<T>(items: T[], size: number, source: () => number): T[] {
 	for (let i = 0; i < size && i < items.length - 1; i++) {
-		const j = uniformInt(i, items.length - 1, source);
+		const j = uniformIndex(i, items.length - 1, source);
 		[items[i], items[j]] = [items[j], items[i]];
 	}
 	items.length = size;
@@ -121,7 +101,7 @@ function drawPresentIndices(
 	const indices: number[] = [];
 	const displaced = new Map<number, number>();
 	for (let i = 0; i < size; i++) {
-		const j = i < length - 1 ? uniformInt(i, length - 1, source) : i;
+		const j = i < length - 1 ? uniformIndex(i, length - 1, source) : i;
 		const index = displaced.get(j) ?? j;
 		if (Array.isArray(collection) && !isEnumerable(collection, index)) {
 			return undefined;
@@ -130,104 +110,6 @@ function drawPresentIndices(
 		indices.push(index);
 	}
 	return indices;
-}
-
-/**
- * Draws a random integer from `min` to `max` (inclusive), across any span of safe integers.
- * With an independent, uniform source of draws in [0, 1) with at least 32 bits of precision,
- * rejection sampling gives every accepted integer the same probability. Each candidate uses
- * one to three source draws, depending on the span. After 64 rejected candidates it returns
- * `max`, which biases the distribution toward that bound.
- * @param min The lower bound (inclusive).
- * @param max The upper bound (inclusive).
- * @param options `random`, the source of randomness.
- * @returns The integer.
- * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
- *   non-number.
- * @throws {RangeError} when a bound is not a safe integer, `max < min`, or `random` returns a
- *   number outside `[0, 1)`.
- * @example
- * ```ts
- * randomInt(1, 6); // a die roll
- * ```
- */
-export function randomInt(
-	min: number,
-	max: number,
-	options?: RandomOptions,
-): number {
-	if (typeof min !== "number" || typeof max !== "number") {
-		throw new TypeError("min and max must be numbers");
-	}
-	if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max)) {
-		throw new RangeError("min and max must be safe integers");
-	}
-	if (max < min) throw new RangeError("max must be >= min");
-	return uniformInt(min, max, sourceOf(options));
-}
-
-/**
- * Returns a random number from `min` (default 0) to `max` (default 1), as in lodash: an integer
- * with both bounds inclusive, or a float in `[min, max)` when `float` is set or either bound is not
- * a safe integer. When only one number is given, it is used as `max`.
- * @param min The lower bound, or `max` when it is the only number.
- * @param max The upper bound.
- * @param options `float` and `random`.
- * @returns The random number.
- * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
- *   non-number.
- * @throws {RangeError} when a bound is not finite, `max < min`, or `random` returns a number
- *   outside `[0, 1)`.
- * @example
- * ```ts
- * random(5); // an integer from 0 to 5
- * random(1.5, 2.5); // a float in [1.5, 2.5)
- * random(0, 1, { float: true }); // a float in [0, 1)
- * ```
- */
-export function random(options?: RandomNumberOptions): number;
-/** A random number from 0 to `max`. */
-export function random(max: number, options?: RandomNumberOptions): number;
-/** A random number from `min` to `max`. */
-export function random(
-	min: number,
-	max: number,
-	options?: RandomNumberOptions,
-): number;
-/**
- * @param first `min`, `max`, or the options.
- * @param second `max`, or the options.
- * @param third The options.
- */
-export function random(
-	first?: number | RandomNumberOptions,
-	second?: number | RandomNumberOptions,
-	third?: RandomNumberOptions,
-): number {
-	const options = [first, second, third].find(isOptionsArgument);
-	const bounds: number[] = [];
-	for (const bound of [first, second]) {
-		if (bound === undefined || isOptionsArgument(bound)) continue;
-		if (typeof bound !== "number")
-			throw new TypeError("min and max must be numbers");
-		bounds.push(bound);
-	}
-	const [min, max] = bounds.length === 2 ? bounds : [0, bounds[0] ?? 1];
-	if (!Number.isFinite(min) || !Number.isFinite(max)) {
-		throw new RangeError("min and max must be finite");
-	}
-	if (max < min) throw new RangeError("max must be >= min");
-	const source = sourceOf(options);
-	if (
-		!options?.float &&
-		Number.isSafeInteger(min) &&
-		Number.isSafeInteger(max)
-	) {
-		return uniformInt(min, max, source);
-	}
-	const r = source();
-	const value = min * (1 - r) + max * r;
-	return value >= min && value < max ? value : min;
 }
 
 /**
@@ -256,14 +138,14 @@ export function sample<C extends Collection>(
 	const length = indexedLength(collection);
 	if (length !== undefined) {
 		if (length === 0) return undefined;
-		const index = uniformInt(0, length - 1, source);
+		const index = uniformIndex(0, length - 1, source);
 		if (!Array.isArray(collection) || isEnumerable(collection, index)) {
 			return (collection as ArrayLike<CollectionValue<C>>)[index];
 		}
 	}
 	const items = collectValues(collection);
 	if (items.length === 0) return undefined;
-	return items[uniformInt(0, items.length - 1, source)];
+	return items[uniformIndex(0, items.length - 1, source)];
 }
 
 /**

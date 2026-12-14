@@ -1,12 +1,5 @@
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import {
-	random,
-	randomInt,
-	sample,
-	sampleSize,
-	shuffle,
-} from "../src/random/index.ts";
+import { sample, sampleSize, shuffle } from "../src/random/index.ts";
 import { sparse } from "./sparse.ts";
 
 /** Seeded 32-bit generator (mulberry32), so distribution checks are replayable. */
@@ -26,12 +19,6 @@ function seeded53(seed: number): () => number {
 	return () => ((next32() >>> 5) * 2 ** 26 + (next32() >>> 6)) / 2 ** 53;
 }
 
-/** Seeded source with 52 bits of precision, like older V8 builds of `Math.random`. */
-function seeded52(seed: number): () => number {
-	const next32 = seededUint32(seed);
-	return () => ((next32() >>> 6) * 2 ** 26 + (next32() >>> 6)) / 2 ** 52;
-}
-
 /** Seeded source with 32 bits of precision, the usual shape of a seeded generator. */
 function seeded32(seed: number): () => number {
 	const next32 = seededUint32(seed);
@@ -45,120 +32,22 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("randomInt", () => {
-	it("reaches both ends of the inclusive range", () => {
-		expect(randomInt(1, 6, { random: fixed(0) })).toBe(1);
-		expect(randomInt(1, 6, { random: fixed(0.5) })).toBe(4);
-		expect(randomInt(1, 6, { random: fixed(LAST_DRAW) })).toBe(6);
-		expect(randomInt(3, 3)).toBe(3);
-	});
-
-	it("stays in the inclusive range", () => {
-		const random = seeded53(1);
-		for (let i = 0; i < 1000; i++) {
-			const x = randomInt(-2, 2, { random });
-			expect(Number.isInteger(x) && x >= -2 && x <= 2).toBe(true);
-		}
-	});
-
-	it("gives every value the same chance, across spans wider than one draw", () => {
-		const share = (
-			min: number,
-			max: number,
-			modulus: number,
-			random: () => number,
-		): number[] => {
-			const counts = new Array<number>(modulus).fill(0);
-			for (let i = 0; i < 30_000; i++) {
-				const x = randomInt(min, max, { random });
-				counts[((x % modulus) + modulus) % modulus]++;
-			}
-			return counts.map((count) => count / 30_000);
-		};
-		for (const source of [seeded53, seeded52, seeded32]) {
-			for (const [min, max, modulus] of [
-				[0, 2, 3],
-				[0, 2 ** 40 - 1, 2],
-				[Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 2],
-				[0, 3 * 2 ** 51 - 1, 3],
-			]) {
-				for (const fraction of share(min, max, modulus, source(7))) {
-					expect(Math.abs(fraction - 1 / modulus)).toBeLessThan(0.02);
-				}
-			}
-		}
-	});
-
-	it("falls back to max after 64 rejected candidates in a narrow range", () => {
-		const random = vi.fn(fixed(LAST_DRAW));
-		expect(randomInt(0, 2, { random })).toBe(2);
-		expect(random).toHaveBeenCalledTimes(64);
-	});
-
-	it("uses three source draws per rejected candidate in a wide range", () => {
-		const random = vi.fn(fixed(LAST_DRAW));
-		const max = Number.MAX_SAFE_INTEGER - 1;
-		expect(randomInt(Number.MIN_SAFE_INTEGER, max, { random })).toBe(max);
-		expect(random).toHaveBeenCalledTimes(64 * 3);
-	});
-
-	it("documents the fallback limit in candidates", () => {
-		const source = readFileSync(
-			new URL("../src/random/index.ts", import.meta.url),
-			"utf8",
-		);
-		expect(source).toMatch(/After 64 rejected\s+(?:\*\s*)?candidates/);
-	});
-
-	it("uses Math.random by default", () => {
-		vi.spyOn(Math, "random").mockReturnValue(0.5);
-		expect(randomInt(1, 6)).toBe(4);
-	});
-
-	it("refuses bounds that are not ordered safe integers", () => {
-		for (const [min, max] of [
-			[1.5, 3],
-			[0, Number.NaN],
-			[0, 2 ** 53],
-			[0, Number.POSITIVE_INFINITY],
-		]) {
-			expect(() => randomInt(min, max)).toThrow(
-				new RangeError("min and max must be safe integers"),
-			);
-		}
-		expect(() => randomInt(5, 4)).toThrow(new RangeError("max must be >= min"));
-	});
-
-	it("refuses bounds that are not numbers", () => {
-		expect(() => randomInt("1" as never, 6)).toThrow(
-			new TypeError("min and max must be numbers"),
-		);
-		expect(() => randomInt(1, null as never)).toThrow(
-			new TypeError("min and max must be numbers"),
-		);
-	});
-});
-
 describe("the random source", () => {
 	it("rejects a source that is not a function, before any draw", () => {
 		const error = new TypeError("random must be a function");
 		const notAFunction = 1 as never;
-		expect(() => randomInt(0, 1, { random: notAFunction })).toThrow(error);
-		expect(() => random(0, 1, { random: notAFunction })).toThrow(error);
 		expect(() => sample([], { random: notAFunction })).toThrow(error);
 		expect(() => sampleSize([1], 1, { random: notAFunction })).toThrow(error);
 		expect(() => shuffle([1], { random: notAFunction })).toThrow(error);
 	});
 
-	it("rejects a draw outside [0, 1)", () => {
-		const error = new RangeError("random must return a number in [0, 1)");
-		expect(() => randomInt(1, 6, { random: fixed(6) })).toThrow(error);
-		expect(() => randomInt(1, 6, { random: fixed(-0.1) })).toThrow(error);
-		expect(() => sample([1, 2], { random: fixed(1) })).toThrow(error);
-		expect(() =>
-			random(0, 10, { float: true, random: fixed(Number.NaN) }),
-		).toThrow(error);
-	});
+	it.each([-0.1, 1, Number.NaN])(
+		"rejects an out-of-range draw of %s",
+		(draw) => {
+			const error = new RangeError("random must return a number in [0, 1)");
+			expect(() => sample([1, 2], { random: fixed(draw) })).toThrow(error);
+		},
+	);
 
 	it("rejects a draw that is not a number", () => {
 		expect(() => shuffle([1, 2], { random: fixed("0.5" as never) })).toThrow(
@@ -167,84 +56,63 @@ describe("the random source", () => {
 	});
 });
 
-describe("random", () => {
-	it("returns integers with both bounds included, as lodash does", () => {
-		expect(random({ random: fixed(LAST_DRAW) })).toBe(1);
-		expect(random({ random: fixed(0) })).toBe(0);
-		expect(random(5, { random: fixed(LAST_DRAW) })).toBe(5);
-		expect(random(2, 4, { random: fixed(0.5) })).toBe(3);
-	});
-
-	it("returns a float in [min, max) for float bounds or the float option", () => {
-		expect(random(1.5, 2.5, { random: fixed(0.5) })).toBe(2);
-		expect(random(0, 1, { float: true, random: fixed(0.25) })).toBe(0.25);
-		expect(random(4, { float: true, random: fixed(0.5) })).toBe(2);
-		expect(
-			random(1, 2, { float: true, random: fixed(LAST_DRAW) }),
-		).toBeLessThan(2);
-		expect(random(0.1, 0.3, { random: fixed(LAST_DRAW) })).toBeLessThan(0.3);
-		expect(random(3, 3, { float: true })).toBe(3);
-	});
-
-	it("never falls below min for equal fractional bounds", () => {
-		const source = seeded53(13);
-		const draws = new Set(
-			Array.from({ length: 20_000 }, () =>
-				random(0.1000004, 0.1000004, { float: true, random: source }),
-			),
-		);
-		expect(draws).toStrictEqual(new Set([0.1000004]));
-	});
-
-	it("stays finite across the widest float span", () => {
-		const value = random(-Number.MAX_VALUE, Number.MAX_VALUE, {
-			random: fixed(LAST_DRAW),
-		});
-		expect(value).toBeLessThan(Number.MAX_VALUE);
-		expect(value).toBeGreaterThan(-Number.MAX_VALUE);
-	});
-
-	it("refuses bounds that are not finite or are reversed", () => {
-		expect(() => random(5, 1)).toThrow(new RangeError("max must be >= min"));
-		expect(() => random(-5)).toThrow(RangeError);
-		expect(() => random(Number.NaN)).toThrow(
-			new RangeError("min and max must be finite"),
-		);
-	});
-
-	it("refuses bounds that are not numbers", () => {
-		const error = new TypeError("min and max must be numbers");
-		expect(() => random(5, "10" as never)).toThrow(error);
-		expect(() => random(null as never, 5)).toThrow(error);
-	});
-});
-
 describe("sample, sampleSize and shuffle shapes", () => {
-	it("read every collection shape by its values", () => {
-		const sorted = (xs: unknown[]) => xs.toSorted();
-		expect(sorted(shuffle({ a: 1, b: 2 }))).toEqual([1, 2]);
-		expect(sorted(shuffle(sparse(4, { 0: 1, 3: 4 })))).toEqual([1, 4]);
-		expect(sorted(shuffle(new Uint8Array([3, 1, 2])))).toEqual([1, 2, 3]);
-		expect(sorted(shuffle("a😀b"))).toEqual(["a", "b", "😀"]);
-		expect(sorted(shuffle(new Map([["k", 1]])))).toEqual([1]);
-		expect(sorted(shuffle(new Set([1, 2])))).toEqual([1, 2]);
-		expect(
-			sorted(
-				shuffle(
-					(function* () {
-						yield 5;
-						yield 6;
-					})(),
-				),
-			),
-		).toEqual([5, 6]);
-		expect(shuffle(null)).toEqual([]);
-		expect(shuffle(undefined)).toEqual([]);
-		class Point {
-			x = 1;
-			y = 2;
+	class Point {
+		x = 2;
+		y = 1;
+	}
+
+	it.each([
+		["dense array", [2, 1], [2, 1]],
+		["sparse array", sparse(4, { 0: 2, 3: 1 }), [2, 1]],
+		["empty array", [], []],
+		["typed array", new Uint8Array([3, 1, 2]), [3, 1, 2]],
+		["buffer", new ArrayBuffer(2), []],
+		["string", "😀ab", ["😀", "a", "b"]],
+		["empty string", "", []],
+		[
+			"map",
+			new Map([
+				["k", 2],
+				["j", 1],
+			]),
+			[2, 1],
+		],
+		["set", new Set([2, 1]), [2, 1]],
+		["record", { a: 2, b: 1 }, [2, 1]],
+		[
+			"null-prototype record",
+			Object.assign(Object.create(null), { a: 2 }) as object,
+			[2],
+		],
+		["empty record", {}, []],
+		["class instance", new Point(), [2, 1]],
+		["date", new Date(0), []],
+		["regular expression", /a/, []],
+		["function", Object.assign(() => 0, { a: 2 }), [2]],
+		["promise", Promise.resolve(2), []],
+		["null", null, []],
+		["undefined", undefined, []],
+	] as const)("reads a %s by its values", (_shape, collection, values) => {
+		const options = { random: fixed(0) };
+		expect(sample(collection, options)).toBe(values.at(0));
+		expect(sampleSize(collection, 2, options)).toStrictEqual(
+			values.slice(0, 2),
+		);
+		expect(shuffle(collection, options)).toStrictEqual(values);
+	});
+
+	it("reads iterable values and consumes a one-shot iterator", () => {
+		function* items() {
+			yield 2;
+			yield 1;
 		}
-		expect(sorted(shuffle(new Point()))).toEqual([1, 2]);
+		const options = { random: fixed(0.5) };
+		expect(sample({ [Symbol.iterator]: items }, options)).toBe(1);
+		expect(sampleSize(items(), 2, options)).toStrictEqual([1, 2]);
+		const iterator = items();
+		expect(shuffle(iterator, options)).toStrictEqual([1, 2]);
+		expect(shuffle(iterator, options)).toStrictEqual([]);
 	});
 
 	it("type the values they return by the collection shape", () => {
@@ -267,7 +135,7 @@ describe("sample, sampleSize and shuffle shapes", () => {
 	});
 
 	it("read primitives as empty, as the collection helpers do", () => {
-		for (const value of [5, true, 1n, Symbol("x")]) {
+		for (const value of [5, -0, Number.NaN, Infinity, true, 1n, Symbol("x")]) {
 			expect(shuffle(value as never)).toEqual([]);
 			expect(sample(value as never)).toBeUndefined();
 			expect(sampleSize(value as never, 1)).toEqual([]);
@@ -294,12 +162,17 @@ describe("sample", () => {
 		expect(reads).toStrictEqual([0, 0, 0, 1]);
 	});
 
-	it("draws one value, or undefined when there are none", () => {
-		expect(sample([1, 2, 3], { random: fixed(0) })).toBe(1);
+	it("uses Math.random by default", () => {
+		vi.spyOn(Math, "random").mockReturnValue(0.5);
+		expect(sample([1, 2, 3])).toBe(2);
+	});
+
+	it("retries rejected candidates and uses the last position on exhaustion", () => {
+		const draws = [LAST_DRAW, 0].values();
+		expect(
+			sample([1, 2, 3], { random: () => draws.next().value ?? LAST_DRAW }),
+		).toBe(1);
 		expect(sample([1, 2, 3], { random: fixed(LAST_DRAW) })).toBe(3);
-		expect(sample("ab", { random: fixed(0.5) })).toBe("b");
-		expect(sample([])).toBeUndefined();
-		expect(sample({})).toBeUndefined();
 	});
 
 	it("gives every position the same chance", () => {
@@ -327,7 +200,6 @@ describe("sampleSize", () => {
 		expect(sampleSize([1, 2, 3], 5, { random: fixed(0.5) })).toStrictEqual([
 			2, 3, 1,
 		]);
-		expect(sampleSize(null, 2)).toEqual([]);
 	});
 
 	it.each(["array", "object", "iterable"] as const)(
@@ -397,16 +269,16 @@ describe("sampleSize", () => {
 	});
 
 	it("keeps seeded draws from dense arrays unchanged", () => {
-		const random = seeded32(17);
+		const rng = seeded32(17);
 		const source = [10, 20, 30, 40, 50];
 
 		expect([
-			sample([9], { random }),
-			sampleSize([9], 1, { random }),
-			sample(source, { random }),
-			sampleSize(source, 3, { random }),
-			sampleSize(source, 5, { random }),
-			random(),
+			sample([9], { random: rng }),
+			sampleSize([9], 1, { random: rng }),
+			sample(source, { random: rng }),
+			sampleSize(source, 3, { random: rng }),
+			sampleSize(source, 5, { random: rng }),
+			rng(),
 		]).toStrictEqual([
 			9,
 			[9],

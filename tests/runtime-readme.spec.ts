@@ -20,9 +20,3 @@ it("documents that retry jitter can round to the unscaled delay", () => {
 		/from 0\.5 up to 1\.\s+Floating-point rounding can yield the unscaled delay\./,
 	);
 });
-
-it("documents the bounded randomInt sampler fallback", () => {
-	expect(readme).toMatch(
-		/After 64 rejections\s+it returns the upper bound, which introduces bias toward that bound\./,
-	);
-});
