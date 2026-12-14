@@ -1,6 +1,6 @@
 {
 	"name": "atomic-fns",
-	"version": "2.0.0",
+	"version": "2.1.0",
 	"description": "Like Lodash, but for today's platform: collections, object paths, deep equality, decimals, sorted containers, ids, hashing and encoding, with no dependencies.",
 	"type": "module",
 	"sideEffects": false,
