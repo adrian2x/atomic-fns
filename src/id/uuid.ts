@@ -16,7 +16,7 @@ function format(bytes: Uint8Array): string {
  * ```
  */
 export function uuid(): string {
-	const crypto = globalThis.crypto as Crypto | undefined;
+	const crypto = globalThis.crypto;
 	if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
 	const bytes = randomBytes(16);
 	bytes[6] = (bytes[6] & 0x0f) | 0x40;

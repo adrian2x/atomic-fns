@@ -2,18 +2,18 @@
  * The built-in kinds a deep walk handles, including values from other realms.
  */
 
+import {
+	isArrayBuffer,
+	isMap,
+	isSet,
+	isSharedArrayBuffer,
+	typedArrayName,
+	viewBytes,
+} from "./intrinsics.ts";
 import { isError } from "../is/isError.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 
-/** A native `Map`, from any realm. */
-export function isMap(x: unknown): x is Map<unknown, unknown> {
-	return Object.prototype.toString.call(x) === "[object Map]";
-}
-
-/** A native `Set`, from any realm. */
-export function isSet(x: unknown): x is Set<unknown> {
-	return Object.prototype.toString.call(x) === "[object Set]";
-}
+export { isMap, isSet } from "./intrinsics.ts";
 
 /** An `arguments` object, from any realm. */
 export function isArguments(x: unknown): x is IArguments {
@@ -72,21 +72,25 @@ export type Kind =
 
 export function kindOf(value: object): Kind {
 	if (Array.isArray(value)) return "array";
-	if (isPlainObject(value)) return "plain";
 	if (ArrayBuffer.isView(value)) return "view";
-	const tag = Object.prototype.toString.call(value);
+	// Slot checks come before reading a custom tag, but ordinary records and Dates skip them.
+	const tagged = Symbol.toStringTag in value;
+	if (!tagged && isPlainObject(value)) return "plain";
+	const untaggedKind = tagged
+		? undefined
+		: Object.prototype.toString.call(value);
+	if (untaggedKind === "[object Date]") return "date";
+	if (isMap(value)) return "map";
+	if (isSet(value)) return "set";
+	if (isArrayBuffer(value) || isSharedArrayBuffer(value)) return "buffer";
+	const tag = untaggedKind ?? Object.prototype.toString.call(value);
+	if (tag === "[object Object]" && tagged && isPlainObject(value))
+		return "plain";
 	switch (tag) {
 		case "[object Date]":
 			return "date";
 		case "[object RegExp]":
 			return "regexp";
-		case "[object Map]":
-			return "map";
-		case "[object Set]":
-			return "set";
-		case "[object ArrayBuffer]":
-		case "[object SharedArrayBuffer]":
-			return "buffer";
 	}
 	if (UNBOXERS.has(tag)) return "boxed";
 	return "other";
@@ -105,11 +109,6 @@ export function contentKindOf(value: object): ContentKind {
 	return isArguments(value) ? "arguments" : "other";
 }
 
-/** The bytes a view covers, without copying. Throws for a detached or out-of-bounds view. */
-export function viewBytes(view: ArrayBufferView): Uint8Array {
-	return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-}
-
 /** The bytes of a buffer or view; a detached or out-of-bounds buffer or view has none. */
 export function bytesOf(
 	value: ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
@@ -121,33 +120,7 @@ export function bytesOf(
 	}
 }
 
-function getterOf(
-	prototype: object,
-	key: PropertyKey,
-): (this: unknown) => unknown {
-	const get = Object.getOwnPropertyDescriptor(prototype, key)?.get;
-	if (get === undefined) throw new TypeError(`no getter for ${String(key)}`);
-	return get;
-}
-
-/** `%TypedArray%.prototype`, which holds the getters every typed array shares. */
-const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
-	Uint8Array.prototype,
-) as object;
-
-/**
- * `%TypedArray%.prototype[Symbol.toStringTag]`: a typed array's type name, or `undefined`
- * otherwise.
- */
-const TYPED_ARRAY_NAME = getterOf(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag);
-
-/**
- * A typed array's type name (such as `'Float64Array'`) from any realm, or `undefined` for anything
- * else, including a `DataView`. Never throws.
- */
-export function typedArrayName(x: object): string | undefined {
-	return Reflect.apply(TYPED_ARRAY_NAME, x, []) as string | undefined;
-}
+export { typedArrayName } from "./intrinsics.ts";
 
 const FLOAT_ARRAY_NAMES: ReadonlySet<unknown> = new Set([
 	"Float16Array",
@@ -162,11 +135,7 @@ export function isFloatView(
 	return FLOAT_ARRAY_NAMES.has(typedArrayName(view));
 }
 
-/** A typed array's element count (0 when detached), or `undefined` for other objects. */
-export function typedArrayLength(x: object): number | undefined {
-	if (typedArrayName(x) === undefined) return undefined;
-	return (x as Uint8Array).length;
-}
+export { typedArrayLength } from "./intrinsics.ts";
 
 function classNameOf(prototype: object): string | undefined {
 	const name = (prototype as { constructor?: { name?: unknown } }).constructor

@@ -22,7 +22,7 @@ export async function digest(
 	algorithm: DigestAlgorithm,
 	data: string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
 ): Promise<string> {
-	const subtle = (globalThis.crypto as Crypto | undefined)?.subtle;
+	const subtle = globalThis.crypto?.subtle;
 	if (subtle === undefined)
 		throw new TypeError("crypto.subtle is not available");
 	const view = toBytes(data);
