@@ -214,6 +214,21 @@ describe("retry", () => {
 		expect(attempts).toEqual([1, 2, 3, 4]);
 	});
 
+	it("reads maxDelay once before starting the first attempt", async () => {
+		const readMaxDelay = vi
+			.fn<() => number>(() => {
+				throw new Error("maxDelay read twice");
+			})
+			.mockReturnValueOnce(100);
+		const result = retry(() => "ok", {
+			get maxDelay() {
+				return readMaxDelay();
+			},
+		});
+		await expect(result).resolves.toBe("ok");
+		expect(readMaxDelay).toHaveBeenCalledTimes(1);
+	});
+
 	it("caps the delay at maxDelay", async () => {
 		const { attempts, fn } = flaky(3);
 		const result = retry(fn, {

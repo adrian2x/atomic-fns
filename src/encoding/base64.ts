@@ -39,7 +39,7 @@ const nativeFromBase64 = Uint8Array.fromBase64;
 function alphabetOf(options: FromBase64Options | undefined): Base64Alphabet {
 	const alphabet = options?.alphabet ?? "base64";
 	if (alphabet === "base64" || alphabet === "base64url") return alphabet;
-	throw new TypeError(`unknown base64 alphabet: ${String(alphabet)}`);
+	throw new TypeError("unknown base64 alphabet");
 }
 
 /**
@@ -61,9 +61,7 @@ export function toBase64(
 	data: string | ArrayBuffer | ArrayBufferView,
 	options?: ToBase64Options,
 ): string {
-	const alphabet = options?.alphabet ?? "base64";
-	if (alphabet !== "base64" && alphabet !== "base64url")
-		throw new TypeError("unknown base64 alphabet");
+	const alphabet = alphabetOf(options);
 	const bytes = toBytes(data);
 	const omitPadding = options?.omitPadding === true;
 	if (nativeToBase64 !== undefined) {

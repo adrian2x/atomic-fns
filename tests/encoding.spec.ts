@@ -198,6 +198,16 @@ describe.each(IMPLEMENTATIONS)(
 			);
 		});
 
+		it("rejects invalid decoder alphabets without coercion", () => {
+			const toString = vi.fn(() => {
+				throw new RangeError("coerced");
+			});
+			expect(() =>
+				fromBase64("AA", { alphabet: { toString } } as never),
+			).toThrow(TypeError);
+			expect(toString).not.toHaveBeenCalled();
+		});
+
 		it("keeps the published decoder defaults for nullish alphabets and option bags", () => {
 			for (const options of [null, 5, "options", false, { alphabet: null }]) {
 				expect([...fromBase64("aGk=", options as never)]).toEqual([104, 105]);

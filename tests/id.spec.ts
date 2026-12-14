@@ -175,8 +175,10 @@ describe("uuidv7", () => {
 		const first = fresh();
 		expect(timeOf(first)).toBe(max - 1);
 		vi.setSystemTime(max + 1);
+		vi.stubGlobal("crypto", constantCrypto(0xff));
 		expect(fresh).toThrow(RangeError);
 		vi.setSystemTime(max - 2);
+		vi.stubGlobal("crypto", constantCrypto(0));
 		expect(fresh()).toBe("ffffffff-fffe-7001-8000-000000000000");
 	});
 

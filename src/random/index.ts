@@ -39,8 +39,8 @@ export interface RandomNumberOptions extends RandomOptions {
 const TWO_32 = 2 ** 32;
 const TWO_53 = 2 ** 53;
 
-/** Maximum number of draws before the sampler falls back to the upper bound. */
-const MAX_DRAWS = 64;
+/** Maximum number of candidates before the sampler falls back to the upper bound. */
+const MAX_CANDIDATES = 64;
 
 /** Below this count, sampling a longer array reads only the selected positions. */
 const MIN_COPY_SAMPLE = 5;
@@ -83,7 +83,7 @@ function uniformInt(min: number, max: number, source: () => number): number {
 	const drawSize = narrow ? TWO_32 : TWO_53;
 	const span = wide ? TWO_53 : max - min + 1;
 	const bucket = (drawSize - (drawSize % span)) / span;
-	for (let draws = 0; draws < MAX_DRAWS; draws++) {
+	for (let attempt = 0; attempt < MAX_CANDIDATES; attempt++) {
 		const draw = narrow ? draw32(source) : draw53(source);
 		const top = wide && source() >= 0.5 ? TWO_53 : 0;
 		const value = min + top + (draw - (draw % bucket)) / bucket;
@@ -132,8 +132,9 @@ function drawPresentIndices(
 /**
  * Draws a random integer from `min` to `max` (inclusive), across any span of safe integers.
  * With an independent, uniform source of draws in [0, 1) with at least 32 bits of precision,
- * rejection sampling gives every accepted integer the same probability. After 64 rejected
- * draws it returns `max`, which biases the distribution toward that bound.
+ * rejection sampling gives every accepted integer the same probability. Each candidate uses
+ * one to three source draws, depending on the span. After 64 rejected candidates it returns
+ * `max`, which biases the distribution toward that bound.
  * @param min The lower bound (inclusive).
  * @param max The upper bound (inclusive).
  * @param options `random`, the source of randomness.

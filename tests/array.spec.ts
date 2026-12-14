@@ -47,6 +47,27 @@ describe("chunk", () => {
 		expect(chunk([], 3)).toEqual([]);
 	});
 
+	it.each([
+		{ get: () => 9, configurable: true },
+		{ value: 9, configurable: true },
+	])("creates own chunk elements over an inherited index: %o", (descriptor) => {
+		const xs = [1, 2];
+		let chunks: number[][];
+		Object.defineProperty(Array.prototype, "1", descriptor);
+		try {
+			chunks = chunk(xs, 2);
+		} finally {
+			Reflect.deleteProperty(Array.prototype, "1");
+		}
+		expect(chunks).toStrictEqual([[1, 2]]);
+		expect(Object.getOwnPropertyDescriptor(chunks[0], "1")).toEqual({
+			value: 2,
+			configurable: true,
+			enumerable: true,
+			writable: true,
+		});
+	});
+
 	it("refuses a size that is not a positive integer", () => {
 		for (const size of [0, -1, 1.5, NaN, Infinity]) {
 			expect(() => chunk([1], size)).toThrow(RangeError);
@@ -456,6 +477,22 @@ it("remove writes moved elements as own properties without invoking inherited se
 	expect(xs).toHaveLength(1);
 });
 
+it("remove retains elements when Object.prototype has a get property", () => {
+	const xs = [1, 2, 3];
+	let removed: number[];
+	Object.defineProperty(Object.prototype, "get", {
+		value() {},
+		configurable: true,
+	});
+	try {
+		removed = remove(xs, (n) => n === 1);
+	} finally {
+		Reflect.deleteProperty(Object.prototype, "get");
+	}
+	expect(removed).toEqual([1]);
+	expect(xs).toEqual([2, 3]);
+});
+
 it("keeps ordinary list predicates on own enumerable indices", () => {
 	class Numbers extends Array<number> {}
 	const xs = new Numbers(3);
@@ -473,3 +510,29 @@ it("keeps ordinary list predicates on own enumerable indices", () => {
 	expect(remove(xs, predicate)).toStrictEqual([30]);
 	expect(seen).toStrictEqual([30, 30, 30]);
 });
+
+it("remove visits and removes an index added by its sparse predicate", () => {
+	const xs = sparse(303, { 300: 1 });
+	const removed = remove(xs, (_value, index, array) => {
+		if (index === 300) array[302] = 2;
+		return true;
+	});
+	expect(removed).toEqual([1, 2]);
+	expect(xs).toStrictEqual(sparse(301, {}));
+});
+
+it.each([
+	["takeWhile", takeWhile, sparse(302, { 300: 1 })],
+	["dropWhile", dropWhile, [2]],
+] as const)(
+	"%s visits an index added by its sparse predicate",
+	(_name, slice, expected) => {
+		const xs = sparse(303, { 300: 1 });
+		expect(
+			slice(xs, (_value, index) => {
+				if (index === 300) xs[302] = 2;
+				return index < 302;
+			}),
+		).toStrictEqual(expected);
+	},
+);

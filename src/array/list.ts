@@ -7,6 +7,17 @@ import {
 
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
+function defineArrayElement(array: unknown[], index: number, value: unknown) {
+	const descriptor = {
+		__proto__: null,
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	};
+	Object.defineProperty(array, index, descriptor);
+}
+
 /**
  * `array` split into consecutive chunks of `size` elements; the last chunk contains the remaining
  * elements.
@@ -32,7 +43,7 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
 		const part = new Array<T>(end - i);
 		// Copy like slice without consulting the input's species constructor.
 		for (let index = i; index < end; index++) {
-			if (index in array) part[index - i] = array[index];
+			if (index in array) defineArrayElement(part, index - i, array[index]);
 		}
 		out.push(part);
 	}
@@ -170,12 +181,16 @@ export function remove<T>(
 	assertFunction(predicate, "predicate");
 	const removed: T[] = [];
 	const kept: [index: number, value: T][] = [];
-	walkArray(array, (event) => {
-		if (event.kind !== "value") return;
-		const value = event.value as T;
-		if (predicate(value, event.index, array)) removed.push(value);
-		else kept.push([event.index - removed.length, value]);
-	});
+	walkArray(
+		array,
+		(event) => {
+			if (event.kind !== "value") return;
+			const value = event.value as T;
+			if (predicate(value, event.index, array)) removed.push(value);
+			else kept.push([event.index - removed.length, value]);
+		},
+		{ snapshot: false },
+	);
 	if (removed.length === 0) return [];
 	const length = array.length - removed.length;
 	// Truncation can delete higher indices before failing at a non-configurable index.
@@ -192,12 +207,7 @@ export function remove<T>(
 	}
 	array.length = 0;
 	for (const [index, value] of kept) {
-		Object.defineProperty(array, index, {
-			value,
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
+		defineArrayElement(array, index, value);
 	}
 	array.length = length;
 	return removed;
@@ -213,20 +223,24 @@ function sliceWhile<T>(
 	const length = array.length;
 	let boundary = length;
 	let matching = true;
-	walkArray(array, (event) => {
-		if (event.kind !== "value") return;
-		const value = event.value as T;
-		if (matching) {
-			if (predicate(value, event.index, array)) {
-				if (part === "taken") out[event.index] = value;
-				return;
+	walkArray(
+		array,
+		(event) => {
+			if (event.kind !== "value") return;
+			const value = event.value as T;
+			if (matching) {
+				if (predicate(value, event.index, array)) {
+					if (part === "taken") out[event.index] = value;
+					return;
+				}
+				matching = false;
+				boundary = event.index;
 			}
-			matching = false;
-			boundary = event.index;
-		}
-		if (part === "taken") return false;
-		out[event.index - boundary] = value;
-	});
+			if (part === "taken") return false;
+			out[event.index - boundary] = value;
+		},
+		{ snapshot: false },
+	);
 	out.length = part === "taken" ? boundary : length - boundary;
 	return out;
 }
