@@ -128,6 +128,9 @@ export let insertIfAbsent: <K, V>(
  * numbers, bigints or strings: `NaN` throws `RangeError`, while `null`, `undefined` and other
  * values throw `TypeError`. Pass a comparator to order them.
  *
+ * Point queries take O(log n). On a map that stays unchanged, `entriesBetween` takes O(log n + k)
+ * for k entries. Mutating ranges take O(k log n) for k visited entries in a nonempty range.
+ *
  * The comparator must be pure, return a finite number for every pair, and return 0 when comparing
  * a key with itself. Only the last two rules are checked: a non-finite result or a nonzero
  * self-comparison throws `TypeError` and leaves the map unchanged. Subtracting numbers fails for
@@ -163,14 +166,15 @@ export class SortedMap<K = unknown, V = unknown> {
 			values?: Iterable<T> | null,
 			compareFn?: Comparator<T> | null,
 		) => {
-			const keys =
-				values == null
-					? undefined
-					: arrayFromIterableMap<T>(values, (key) => positiveZero(key as T));
 			const map = new SortedMap<T, true>(undefined, compareFn);
 			map.#keyOnly = true;
 			map.#root = emptyLeaf(map.#token, map.#keyOnly);
-			if (keys !== undefined) map.#bulkLoad(keys, undefined);
+			if (values != null) {
+				const keys = arrayFromIterableMap<T>(values, (key) =>
+					positiveZero(key as T),
+				);
+				map.#bulkLoad(keys, undefined);
+			}
 			return map;
 		};
 		insertIfAbsent = (map, key, value) => map.#set(key, value, "keep");
@@ -218,6 +222,7 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/** The value for `key`, or `undefined` when it is absent. O(log n). */
 	get(key: K): V | undefined {
+		this.#validateEmptyProbe(key);
 		const { leaf, pos, found } = this.#locate(key);
 		return found ? valueAt(leaf, pos) : undefined;
 	}
@@ -235,8 +240,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	#set(key: K, value: V, onExisting: "replace" | "keep"): boolean {
 		key = positiveZero(key);
 		const { path, leaf, pos, found } = this.#locate(key);
-		if (!found) this.#assertReflexive(key);
 		if (found && onExisting === "keep") return false;
+		this.#assertReflexive(key);
 		const ownedLeaf = this.#ownPath(path, leaf);
 		if (found) {
 			ownedLeaf.keys[pos] = key;
@@ -256,6 +261,7 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/** Whether `key` is present. O(log n). */
 	has(key: K): boolean {
+		this.#validateEmptyProbe(key);
 		return this.#locate(key).found;
 	}
 
@@ -264,6 +270,7 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @returns Whether it was present.
 	 */
 	delete(key: K): boolean {
+		this.#validateEmptyProbe(key);
 		const { path, leaf, pos, found } = this.#locate(key);
 		if (!found) return false;
 		const ownedLeaf = this.#ownPath(path, leaf);
@@ -353,6 +360,7 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @throws {TypeError} when the comparator cannot order `key`.
 	 */
 	rank(key: K): number {
+		this.#validateEmptyProbe(key);
 		let before = 0;
 		let node = this.#root;
 		while (node.kind === "branch") {
@@ -421,7 +429,10 @@ export class SortedMap<K = unknown, V = unknown> {
 	): [K, V][] {
 		assertOptions(options);
 		const limit = resolveLimit(options?.limit);
-		if (limit === 0) return [];
+		if (limit === 0) {
+			if (this.#compareFn === defaultCompare) defaultCompare(from, to);
+			return [];
+		}
 		const out: [K, V][] = [];
 		for (const entry of this.#range(from, to, options?.inclusiveEnd === true)) {
 			out.push(entry);
@@ -539,6 +550,15 @@ export class SortedMap<K = unknown, V = unknown> {
 		copy.#keyOnly = this.#keyOnly;
 		this.#token = {};
 		return copy;
+	}
+
+	/** Validate default-order and set probes even when the tree has no key to compare. */
+	#validateEmptyProbe(key: K): void {
+		if (
+			this.#size === 0 &&
+			(this.#keyOnly || this.#compareFn === defaultCompare)
+		)
+			this.#assertReflexive(key);
 	}
 
 	#cmp(a: K, b: K): number {
@@ -807,17 +827,19 @@ export class SortedMap<K = unknown, V = unknown> {
 		};
 	}
 
-	/** The key position after `cursor` in `direction`, or `undefined` if past the end. */
+	/** Advance the cursor using its own branch stack, or return `undefined` past the end. */
 	#step(cursor: Cursor<K, V>, direction: Direction): Cursor<K, V> | undefined {
 		const index = cursor.index + direction;
-		if (index >= 0 && index < cursor.leaf.keys.length)
-			return { ...cursor, index };
-		const branches = cursor.branches.slice();
+		if (index >= 0 && index < cursor.leaf.keys.length) {
+			cursor.index = index;
+			return cursor;
+		}
+		const branches = cursor.branches;
 		while (branches.length > 0) {
 			const top = branches[branches.length - 1];
 			const next = top.index + direction;
 			if (next >= 0 && next < top.node.children.length) {
-				branches[branches.length - 1] = { node: top.node, index: next };
+				top.index = next;
 				return this.#edge(top.node.children[next], branches, direction);
 			}
 			branches.pop();
@@ -834,7 +856,10 @@ export class SortedMap<K = unknown, V = unknown> {
 		direction: Direction,
 		start: SeekStart<K> | undefined,
 	): Cursor<K, V> | undefined {
-		if (this.#size === 0) return undefined;
+		if (this.#size === 0) {
+			if (start !== undefined) this.#validateEmptyProbe(start.key);
+			return undefined;
+		}
 		const branches: PathFrame<K, V>[] = [];
 		if (start === undefined) return this.#edge(this.#root, branches, direction);
 		const { key, exclusive } = start;

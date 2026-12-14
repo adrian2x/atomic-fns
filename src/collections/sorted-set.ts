@@ -5,16 +5,16 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * core method names (`has`, `add`, `delete`, `keys`, ...), so it can be passed to `Set`'s ES2025
  * set algebra (`union`, `intersection`, ...), though it has none of those methods itself. It
  * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
- * and range queries in O(log n). Values that the comparator treats as equal are considered the
- * same value: calling `add` with an equal value keeps the one already in the set. `-0` is stored
- * as `+0`, as in `Set`. With the default comparator, values are numbers, bigints or strings: `NaN`
- * throws `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a
- * comparator to order them.
+ * in O(log n), and range queries in O(log n + k) for k values. Calling `add` with a value that the
+ * comparator treats as equal keeps the value already in the set. As in `Set`, `-0` is stored as
+ * `+0`. With the default comparator, values are numbers, bigints or strings: `NaN` throws
+ * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
+ * order them.
  *
- * Every lookup runs the comparator, so calling `has` with a value it cannot order throws instead
- * of returning `false`. The same applies to `Set` methods that call `has` on a `SortedSet`
- * argument: with the default comparator, `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws
- * `TypeError`.
+ * The comparator must return finite numbers and return 0 when a value is compared with itself.
+ * On an empty set, point lookups validate the probe by comparing it with itself. Ordered lookups
+ * also apply when native `Set` methods call this set's `has` method. For example,
+ * `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws `TypeError`.
  *
  * @example
  * ```ts

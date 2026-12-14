@@ -2,6 +2,43 @@ import { describe, expect, it } from "vitest";
 import { Deque } from "../../src/collections/index.ts";
 
 describe("Deque", () => {
+	it("preserves a grown deque if clear allocation fails", () => {
+		let fail = false;
+		class Storage extends Array<number> {
+			constructor(length: number) {
+				super(length);
+				if (fail) throw new Error("allocation failed");
+			}
+		}
+		const items = Array.from({ length: 10 }, (_, i) => i);
+		const deque = new Deque(items, { arrType: Storage });
+		expect(deque.shift()).toBe(0);
+		deque.push(10);
+		fail = true;
+		expect(() => deque.clear()).toThrow("allocation failed");
+		expect(deque.size).toBe(10);
+		expect([...deque]).toEqual([...items.slice(1), 10]);
+		expect(deque.pop()).toBe(10);
+		fail = false;
+		deque.clear();
+		expect([...deque]).toEqual([]);
+	});
+
+	it("uses the first iterator getter result with the original receiver", () => {
+		let lookups = 0;
+		const items = [7];
+		Object.defineProperty(items, Symbol.iterator, {
+			get() {
+				if (++lookups > 1) throw new Error("reread iterator");
+				return function* (this: number[]) {
+					yield this[0];
+				};
+			},
+		});
+		expect([...new Deque(items)]).toEqual([7]);
+		expect(lookups).toBe(1);
+	});
+
 	it("empty starts at size 0", () => {
 		expect(new Deque().size).toBe(0);
 		expect([...new Deque()]).toEqual([]);

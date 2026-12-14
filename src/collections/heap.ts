@@ -18,13 +18,13 @@ function siftUp<T>(
 ): number {
 	let pos = start;
 	while (pos > 0) {
-		const parent = (pos - 1) >> 1;
+		const parent = Math.floor((pos - 1) / 2);
 		if (compareFn(heap[parent], item) <= 0) break;
 		pos = parent;
 	}
 	let hole = start;
 	while (hole > pos) {
-		const parent = (hole - 1) >> 1;
+		const parent = Math.floor((hole - 1) / 2);
 		heap[hole] = heap[parent];
 		hole = parent;
 	}
@@ -38,7 +38,7 @@ function siftUp<T>(
  */
 function undoSiftUp<T>(heap: T[], start: number, pos: number): void {
 	const path: number[] = [];
-	for (let index = start; index > pos; index = (index - 1) >> 1)
+	for (let index = start; index > pos; index = Math.floor((index - 1) / 2))
 		path.push(index);
 	path.push(pos);
 	for (let k = path.length - 1; k > 0; --k) heap[path[k]] = heap[path[k - 1]];
@@ -55,9 +55,9 @@ function siftDown<T>(
 ): void {
 	const path: number[] = [];
 	let pos = start;
-	const half = end >> 1;
+	const half = Math.floor(end / 2);
 	while (pos < half) {
-		let child = (pos << 1) | 1;
+		let child = pos * 2 + 1;
 		const right = child + 1;
 		if (right < end && compareFn(heap[child], heap[right]) > 0) child = right;
 		if (compareFn(heap[child], item) >= 0) break;
@@ -76,9 +76,10 @@ function siftDown<T>(
  * A binary min-heap: `peek` and `pop` return the smallest item according to the comparator, so a
  * reversed comparator creates a max-heap. Iteration follows heap order, not sorted order. `has`
  * and `delete` use SameValueZero, like `Set`. If the comparator throws, the heap is left
- * unchanged: a `push` of several items then adds none of them. With the default comparator, items
- * are numbers, bigints or strings, checked as they enter: `NaN` throws `RangeError`, while `null`,
- * `undefined` and other values throw `TypeError`; pass a comparator to order them.
+ * unchanged: a `push` of several items then adds none of them. Mutating the same heap from its
+ * comparator throws `TypeError`. With the default comparator, items are numbers, bigints or
+ * strings, checked as they enter: `NaN` throws `RangeError`, while `null`, `undefined` and other
+ * values throw `TypeError`; pass a comparator to order them.
  *
  * @example
  * ```ts
@@ -92,6 +93,7 @@ export class Heap<T> {
 	readonly #heap: T[];
 	readonly #compare: Comparator<T>;
 	readonly #checksItems: boolean;
+	#comparing = false;
 
 	/**
 	 * Build a heap from `items` in linear time.
@@ -110,11 +112,21 @@ export class Heap<T> {
 		if (compareFn != null && typeof compareFn !== "function") {
 			throw new TypeError("comparator must be a function");
 		}
-		this.#compare = compareFn ?? defaultCompare;
+		this.#compare =
+			compareFn == null
+				? defaultCompare
+				: (a, b) => {
+						this.#comparing = true;
+						try {
+							return compareFn(a, b);
+						} finally {
+							this.#comparing = false;
+						}
+					};
 		this.#checksItems = compareFn == null;
 		const heap = arrayFromIterable<T>(items ?? []);
 		if (this.#checksItems) for (const item of heap) defaultCompare(item, item);
-		for (let parent = (heap.length - 1) >> 1; parent >= 0; --parent) {
+		for (let parent = Math.floor(heap.length / 2) - 1; parent >= 0; --parent) {
 			siftDown(heap, parent, heap.length, heap[parent], this.#compare);
 		}
 		this.#heap = heap;
@@ -137,6 +149,7 @@ export class Heap<T> {
 	 * @throws {RangeError} when an item is `NaN` under the default comparator.
 	 */
 	push(...items: T[]): number {
+		this.#assertNotComparing();
 		const heap = this.#heap;
 		const firstStart = heap.length;
 		const landed: number[] = [];
@@ -155,6 +168,7 @@ export class Heap<T> {
 
 	/** Remove and return the smallest item, or `undefined` when empty. */
 	pop(): T | undefined {
+		this.#assertNotComparing();
 		const heap = this.#heap;
 		if (heap.length === 0) return undefined;
 		const top = heap[0];
@@ -178,6 +192,7 @@ export class Heap<T> {
 	 * @returns Whether it was present.
 	 */
 	delete(item: T): boolean {
+		this.#assertNotComparing();
 		const heap = this.#heap;
 		const index = heap.findIndex((x) => sameValueZero(x, item));
 		if (index < 0) return false;
@@ -188,7 +203,7 @@ export class Heap<T> {
 		const end = heap.length - 1;
 		if (index < end) {
 			const last = heap[end];
-			const parent = (index - 1) >> 1;
+			const parent = Math.floor((index - 1) / 2);
 			if (this.#compare(heap[parent], last) > 0)
 				siftUp(heap, index, last, this.#compare);
 			else siftDown(heap, index, end, last, this.#compare);
@@ -199,7 +214,13 @@ export class Heap<T> {
 
 	/** Remove every item. */
 	clear(): void {
+		this.#assertNotComparing();
 		this.#heap.length = 0;
+	}
+
+	#assertNotComparing(): void {
+		if (this.#comparing)
+			throw new TypeError("comparator cannot mutate the same Heap");
 	}
 
 	/** The items, in heap order. */

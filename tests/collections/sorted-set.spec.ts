@@ -8,6 +8,65 @@ import { undefinedLast } from "../undefinedLast.ts";
 import { checkSortedMap } from "./sorted-map-invariants.ts";
 
 describe("SortedSet", () => {
+	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
+		const s = new SortedSet([-0], (a, b) =>
+			a === 0 && b === 0
+				? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
+				: a - b,
+		);
+		expect(s.first()).toBe(0);
+		expect(s.has(-0)).toBe(false);
+		expect(s.valuesBetween(0, -0, { inclusiveEnd: true })).toEqual([]);
+		expect(s.rank(-0)).toBe(0);
+		expect(s.delete(-0)).toBe(false);
+		expect(s.delete(0)).toBe(true);
+	});
+
+	it("validates default-order range bounds with a zero limit", () => {
+		const s = new SortedSet<unknown>([1]);
+		expect(() => s.valuesBetween(NaN, 1, { limit: 0 })).toThrow(RangeError);
+		expect(() => s.valuesBetween(1, null, { limit: 0 })).toThrow(TypeError);
+		expect(s.valuesBetween(1, 2, { limit: 0 })).toEqual([]);
+	});
+
+	it("validates empty default-order probes", () => {
+		const s = new SortedSet<unknown>();
+		expect(() => s.has(NaN)).toThrow(RangeError);
+		expect(() => s.rank(NaN)).toThrow(RangeError);
+		expect(() => s.has(null)).toThrow(TypeError);
+	});
+
+	it("validates empty custom-order probes", () => {
+		const rejected = new Error("comparator only orders numbers");
+		const custom = new SortedSet<number | object>([], (a, b) => {
+			if (typeof a !== "number" || typeof b !== "number") throw rejected;
+			return a - b;
+		});
+		for (const method of [
+			"has",
+			"delete",
+			"rank",
+			"lower",
+			"higher",
+			"floor",
+			"ceiling",
+		] as const) {
+			expect(() => custom[method]({})).toThrow(rejected);
+		}
+		expect(custom.has(1)).toBe(false);
+		expect(custom.rank(1)).toBe(0);
+		expect(custom.size).toBe(0);
+	});
+
+	it("validates the comparator before reading constructor values", () => {
+		const values = {
+			get [Symbol.iterator](): never {
+				throw new Error("read iterator");
+			},
+		};
+		expect(() => new SortedSet(values, 0 as never)).toThrow(TypeError);
+	});
+
 	it("an empty set has size 0, iterates nothing and has no first or last", () => {
 		const s = new SortedSet<number>();
 		expect(s.size).toBe(0);
