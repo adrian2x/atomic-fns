@@ -1,4 +1,4 @@
-import { isPlainObject } from "../is/isPlainObject.ts";
+import { isPlainObject } from "./isPlainObject.ts";
 import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
 import {
 	assertNotHugeSparse,

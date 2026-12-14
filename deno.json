@@ -13,7 +13,6 @@
 		"./random": "./src/random/index.ts",
 		"./id": "./src/id/index.ts",
 		"./hash": "./src/hash/index.ts",
-		"./is": "./src/is/index.ts",
 		"./decimal": "./src/decimal/index.ts"
 	},
 	"publish": {

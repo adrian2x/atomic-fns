@@ -8,7 +8,7 @@ Every export is available from both the root (`import { Decimal, keys, Heap } fr
 |---|---|
 | `atomic-fns/collections` | iteration over every collection shape, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect |
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
-| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs, hashing and type checks |
+| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash` | object paths, plain object recognition, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs and hashing |
 
 Supported runtimes are Node 26.15.0 or later, Deno 2.9.9 or later, Bun 1.4.5 or later, and browser pages and workers with December 2026 Baseline Newly Available features. Published types require TypeScript 7 or later.
 
@@ -90,19 +90,13 @@ The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampli
 
 ### `atomic-fns/id`
 
-`uniqueId()`, `uuid()` (v4, using `crypto.randomUUID` when available or `crypto.getRandomValues` in insecure contexts), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
-
-`uuidv7` preserves creation order within one module instance, including through clock rollback. Sequence exhaustion advances the timestamp by a millisecond. A timestamp above the unsigned 48-bit limit throws `RangeError` before updating the ordering state.
+`nanoid(size?, alphabet?)` draws an unbiased random ID using `crypto.getRandomValues`. The default is 21 URL-safe characters. A custom alphabet contains 2 to 256 distinct Unicode code points.
 
 ### `atomic-fns/hash`
 
 `hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`) and `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does).
 
 Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
-
-### `atomic-fns/is`
-
-`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). `isError` uses `Error.isError` where available. Its object-tag fallback can accept a spoofed error tag and misses `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
 
 ## Native bytes and cryptographic digests
 

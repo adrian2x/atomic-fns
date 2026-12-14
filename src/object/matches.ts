@@ -1,4 +1,4 @@
-import { isPlainObject } from "../is/isPlainObject.ts";
+import { isPlainObject } from "./isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
 import { walkArray } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";

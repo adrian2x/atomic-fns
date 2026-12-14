@@ -212,6 +212,8 @@ pickBy(ranked, onlyNumber);
 omitBy(ranked, onlyNumber);
 `;
 
+const removedIds = ["uniqueId", "uuid", "uuidv7"];
+const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
 		"fromHex",
@@ -222,12 +224,25 @@ const removedExportProbes = [
 		"ToBase64Options",
 		"digest",
 		"DigestAlgorithm",
-	].map((name) => `export type { ${name} } from '${specifier(".")}'`),
+		"isArrayLike",
+		"isError",
+		"isNil",
+		...removedIds,
+	].map(
+		(name) =>
+			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
+	),
 	...["digest", "DigestAlgorithm"].map(
 		(name) =>
 			`export type { ${name} as Hash_${name} } from '${specifier("./hash")}'`,
 	),
-	`export type * from '${specifier("./encoding")}'`,
+	...removedIds.map(
+		(name) =>
+			`export type { ${name} as Id_${name} } from '${specifier("./id")}'`,
+	),
+	...removedSubpaths.map(
+		(subpath) => `export type * from '${specifier(subpath)}'`,
+	),
 ].map((probe) => `// @ts-expect-error Removed package API\n${probe}`);
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
@@ -262,8 +277,10 @@ try {
 	if (pkg.name === "atomic-fns") {
 		const manifest = join(app, "node_modules", pkg.name, "package.json");
 		const installed = JSON.parse(readFileSync(manifest, "utf8"));
-		if (Object.hasOwn(installed.exports, "./encoding"))
-			throw new Error("The packed package still exports ./encoding");
+		for (const subpath of removedSubpaths) {
+			if (Object.hasOwn(installed.exports, subpath))
+				throw new Error(`The packed package still exports ${subpath}`);
+		}
 	}
 	const subpaths = Object.keys(pkg.exports);
 	const names = subpaths.map(specifier);

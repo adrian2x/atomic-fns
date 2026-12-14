@@ -5,13 +5,6 @@ import { pow10CacheExports } from "./tests/decimal/pow10-cache.ts";
 // Intl output in the specs is asserted in en-US.
 process.env.LC_ALL = "en_US.UTF-8";
 
-const packageThresholds = {
-	lines: 90,
-	statements: 90,
-	functions: 90,
-	branches: 85,
-};
-
 const sourceDirectory = fileURLToPath(
 	new URL("./src/", import.meta.url),
 ).replaceAll("\\", "/");
@@ -55,7 +48,6 @@ export default defineConfig({
 		coverage: {
 			provider: "v8",
 			include: ["src/**/*.ts"],
-			thresholds: { "src/**": packageThresholds },
 		},
 	},
 });

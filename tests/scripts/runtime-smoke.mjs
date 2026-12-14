@@ -1,7 +1,10 @@
 import * as hashExports from "../../dist/hash/index.js";
+import * as idExports from "../../dist/id/index.js";
 import * as root from "../../dist/index.js";
+import { isPlainObject } from "../../dist/object/index.js";
 
-const { cloneDeep, hash, isError, SortedMap, truncate, uuidv7 } = root;
+const { cloneDeep, hash, SortedMap, truncate } = root;
+const removedIds = ["uniqueId", "uuid", "uuidv7"];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -12,9 +15,20 @@ for (const [entry, exports, removed] of [
 	[
 		"atomic-fns",
 		root,
-		["fromBase64", "fromHex", "toBase64", "toHex", "digest"],
+		[
+			"fromBase64",
+			"fromHex",
+			"toBase64",
+			"toHex",
+			"digest",
+			"isArrayLike",
+			"isError",
+			"isNil",
+			...removedIds,
+		],
 	],
 	["atomic-fns/hash", hashExports, ["digest"]],
+	["atomic-fns/id", idExports, removedIds],
 ]) {
 	for (const name of removed) {
 		if (Object.hasOwn(exports, name))
@@ -22,11 +36,6 @@ for (const [entry, exports, removed] of [
 	}
 }
 
-const bytes = Uint8Array.of(0, 255);
-equal(bytes.toHex(), "00ff");
-equal(bytes.toBase64(), "AP8=");
-equal(Uint8Array.fromHex("00ff").join(","), "0,255");
-equal(Uint8Array.fromBase64("AP8=").join(","), "0,255");
 const float16 = new Float16Array([1.5]);
 const clonedFloat16 = cloneDeep(float16);
 if (clonedFloat16 === float16)
@@ -43,6 +52,9 @@ equal(truncate("a\u0301bc", { length: 2, omission: "…" }), "a\u0301…");
 const key = Symbol();
 equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);
-equal(isError(new TypeError()), true);
-equal(uuidv7() < uuidv7(), true);
+equal(root.nanoid, idExports.nanoid);
+equal(/^[A-Za-z0-9_-]{21}$/.test(idExports.nanoid()), true);
+equal(root.isPlainObject, isPlainObject);
+equal(isPlainObject(Object.create(null)), true);
+equal(isPlainObject([]), false);
 console.log("Runtime smoke passed");

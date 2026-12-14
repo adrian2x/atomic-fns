@@ -1,4 +1,4 @@
-import { isPlainObject } from "../is/isPlainObject.ts";
+import { isPlainObject } from "./isPlainObject.ts";
 import { isCanonicalArrayIndex } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";

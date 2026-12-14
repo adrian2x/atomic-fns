@@ -4,8 +4,9 @@
 
 import { nativeTag, typedArrayName, viewBytes } from "./intrinsics.ts";
 import { isObjectPrototype } from "./objectPrototype.ts";
-import { isError } from "../is/isError.ts";
-import { isPlainObject } from "../is/isPlainObject.ts";
+import { isPlainObject } from "../object/isPlainObject.ts";
+
+const nativeIsError = Error.isError;
 
 export { unbox } from "./intrinsics.ts";
 
@@ -25,7 +26,7 @@ export function isArguments(x: unknown): x is IArguments {
  * The kinds that a deep walk copies, compares or hashes by content. `other` covers class instances,
  * functions, errors, `arguments`, promises, weak collections and every other object, which walks
  * keep by reference. `isEqual` and `hash` also read errors and `arguments` by content; see
- * {@link isError} and {@link isArguments}.
+ * {@link isArguments}.
  */
 export type Kind =
 	| "plain"
@@ -83,7 +84,11 @@ export function contentKindOf(
 		case "[object Arguments]":
 			return "arguments";
 	}
-	if (isError(value)) return "error";
+	if (
+		nativeIsError?.(value) ??
+		Object.prototype.toString.call(value) === "[object Error]"
+	)
+		return "error";
 	if (isPlainObject(value)) return "plain";
 	return isArguments(value) ? "arguments" : "other";
 }

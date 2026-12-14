@@ -1,5 +1,5 @@
 import { isCanonicalArrayIndex } from "../internal/sparse.ts";
-import { isPlainObject } from "../is/isPlainObject.ts";
+import { isPlainObject } from "./isPlainObject.ts";
 import {
 	assertArrayInRange,
 	DANGEROUS_KEYS,

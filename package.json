@@ -49,10 +49,6 @@
 			"types": "./dist/hash/index.d.ts",
 			"default": "./dist/hash/index.js"
 		},
-		"./is": {
-			"types": "./dist/is/index.d.ts",
-			"default": "./dist/is/index.js"
-		},
 		"./decimal": {
 			"types": "./dist/decimal/index.d.ts",
 			"default": "./dist/decimal/index.js"

@@ -313,20 +313,21 @@ cryptographic digest, use `crypto.subtle.digest`.
 
 ### Type checks
 
-`atomic-fns/is` has the checks that take more than one native call. `isPlainObject` is also
-available from `atomic-fns/object`.
+`isPlainObject` from `atomic-fns/object` recognizes object literals and null-prototype records,
+including records from another realm.
 
 ```ts
-import { isArrayLike, isError, isNil, isPlainObject } from "atomic-fns/is";
+import { isPlainObject } from "atomic-fns/object";
 
 isPlainObject(Object.create(null)); // true
-isArrayLike("invoice"); // true
-isError(new TypeError("Invalid invoice")); // true, including errors from another realm
-isNil(undefined); // true
 ```
 
-`isError` uses `Error.isError` when available. Its object-tag fallback can accept a spoofed error
-tag and misses `DOMException`.
+When upgrading from 2.x, move `isPlainObject` imports from `atomic-fns/is` to
+`atomic-fns/object` or the root. Replace `isNil(value)` with `value == null` and `isError(value)`
+with `Error.isError(value)` where available. Replace `isArrayLike(value)` with
+`Array.isArray(value)` if you need arrays. For the old length check, accept strings and reject
+null, undefined and other non-objects, including functions. For objects with a `length` property,
+read it once and check that it is a non-negative safe integer.
 
 ## Sorted collections and other data structures
 
@@ -645,27 +646,34 @@ differ from sampling their collected values. `sampleSize(xs, 0)` reads no values
 
 ## IDs
 
-`uniqueId` in `atomic-fns/id` returns the next decimal string from a realm-wide counter, starting at
-`'1'`. It takes no prefix and ignores arguments passed at runtime, like `crypto.randomUUID`. Add a
-prefix with a template string.
+`nanoid` in `atomic-fns/id` draws a random ID from a URL-safe alphabet by default. You can
+choose the length and alphabet.
 
 ```ts
-import { nanoid, uniqueId, uuid, uuidv7 } from "atomic-fns/id";
+import { nanoid } from "atomic-fns/id";
 
-const userId = `user_${uniqueId()}`;
-uuid(); // a random v4 UUID
 nanoid(); // 21 URL-safe characters
-const first = uuidv7();
-const second = uuidv7();
-first < second; // true
+nanoid(8, "0123456789"); // 8 digits
 ```
 
-`uuidv7` preserves creation order within one module instance, even when the clock moves backward.
-It advances the timestamp by one millisecond when the sequence fills. A timestamp above the
-48-bit limit of `2 ** 48 - 1` milliseconds throws `RangeError` before updating the ordering state.
+When upgrading from 2.x, replace `uniqueId()` with a counter in the scope that owns the IDs.
 
-`uuid` uses `crypto.randomUUID` when available and falls back to `crypto.getRandomValues` in
-insecure contexts. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
+```ts
+let nextUserId = 0n;
+const userId = `user_${++nextUserId}`;
+```
+
+Replace `uuid()` with `crypto.randomUUID()`, which requires a secure browser context. If you
+need a v4 UUID in an insecure context, use an implementation backed by `crypto.getRandomValues()`.
+
+Replace `uuidv7()` with `randomUUIDv7()` from `node:crypto` on Node. Keep a separate sequence
+if you need strict creation order within a millisecond or across clock rollback.
+
+```ts
+import { randomUUIDv7 } from "node:crypto";
+
+const eventId = randomUUIDv7();
+```
 
 ## Decimal
 
@@ -814,8 +822,8 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-`check` runs Biome, type checking, coverage tests (90% lines, statements and functions; 85%
-branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
+`check` runs Biome, type checking, tests with a coverage report, the build, dist export checks,
+packed consumer runtime and type checks, `publint`, Are
 the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage and a JSR dry run.
 
 Develop on Node 26.15.0. CI runs the full check and smoke fixture on Node 26.15.0 and the latest

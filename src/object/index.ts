@@ -25,4 +25,4 @@ export {
 	mapKeys,
 	mapValues,
 } from "./reshape.ts";
-export { isPlainObject } from "../is/isPlainObject.ts";
+export { isPlainObject } from "./isPlainObject.ts";

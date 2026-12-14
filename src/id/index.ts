@@ -1,7 +1,5 @@
 /**
- * Unique ids: a process counter, random and time-ordered UUIDs, and nanoids.
+ * Random ids: nanoids over a caller-specified alphabet and length.
  * @module id
  */
 export { nanoid } from "./nanoid.ts";
-export { uniqueId } from "./uniqueId.ts";
-export { uuid, uuidv7 } from "./uuid.ts";

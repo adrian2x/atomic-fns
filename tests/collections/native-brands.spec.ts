@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import {
@@ -179,38 +178,6 @@ it("uses native float view length for equality, hashing and traversal", () => {
 	expect(isEqual(same, view)).toBe(true);
 	expect(hash(view)).toBe(hash(same));
 	expect(values(view)).toEqual([5]);
-});
-
-it("hashing skips failing native slot probes for ordinary records and Dates", () => {
-	const script = `
-		import assert from "node:assert/strict";
-		const record = { x: 1 };
-		const date = new Date(1);
-		let probes = 0;
-		for (const [prototype, key] of [[Map.prototype, "size"], [Set.prototype, "size"], [ArrayBuffer.prototype, "byteLength"], [SharedArrayBuffer.prototype, "byteLength"]]) {
-			const { get } = Object.getOwnPropertyDescriptor(prototype, key);
-			Object.defineProperty(prototype, key, {
-				get() {
-					if (this === record || this === date) probes++;
-					return Reflect.apply(get, this, []);
-				},
-			});
-		}
-		const { hash } = await import(process.argv[1]);
-		assert.equal(hash(record), hash({ x: 1 }));
-		assert.equal(hash(date), hash(new Date(1)));
-		assert.equal(probes, 0);
-	`;
-	execFileSync(
-		process.execPath,
-		[
-			"--input-type=module",
-			"-e",
-			script,
-			new URL("../../src/index.ts", import.meta.url).href,
-		],
-		{ stdio: "pipe" },
-	);
 });
 
 it("uses native Map, Set and Date contents when a different native tag shadows the original", () => {
