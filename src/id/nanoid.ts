@@ -6,7 +6,7 @@ const URL_SYMBOLS = [...URL_ALPHABET];
 
 /** Maximum id length {@link nanoid} produces, so an input size cannot allocate without bound. */
 const MAX_SIZE = 1024;
-/** Random bytes drawn per needed symbol, with margin for bytes rejected by the mask. */
+/** Batch sizing factor for alphabets that can reject bytes. */
 const BATCH_OVERDRAW = 1.6;
 
 /**
@@ -41,9 +41,11 @@ function symbolsOf(alphabet: string): string[] {
 }
 
 /**
- * A random id of `size` characters from `alphabet`, matching the `nanoid` package: each character
- * is drawn without bias via `crypto.getRandomValues`. The default is 21 URL-safe characters, about
- * as collision-resistant as a v4 UUID.
+ * A random id of `size` characters from `alphabet`, drawn without bias via `crypto.getRandomValues`.
+ * Power-of-two alphabet lengths use one byte per character. Other lengths use the byte modulo
+ * the alphabet length after rejecting bytes at or above the largest multiple of that length
+ * at or below 256. The default is 21 URL-safe characters, about as
+ * collision-resistant as a v4 UUID.
  * @param size Characters in the id, an integer from 1 to 1024 (default 21); otherwise throws
  * `TypeError` for a non-number and `RangeError` for any other value.
  * @param alphabet Characters to draw from: a well-formed string of 2 to 256 distinct code points
@@ -64,18 +66,24 @@ export function nanoid(size = 21, alphabet: string = URL_ALPHABET): string {
 		);
 	}
 	const symbols = symbolsOf(alphabet);
-	const mask = bitMaskCovering(symbols.length - 1);
-	const batch = Math.ceil((BATCH_OVERDRAW * mask * size) / symbols.length);
+	const symbolCount = symbols.length;
+	const mask = symbolCount - 1;
 	let id = "";
+	if ((symbolCount & mask) === 0) {
+		for (const byte of randomBytes(size)) id += symbols[byte & mask];
+		return id;
+	}
+
+	const limit = MAX_SYMBOLS - (MAX_SYMBOLS % symbolCount);
+	const batch = Math.ceil(
+		(BATCH_OVERDRAW * bitMaskCovering(mask) * size) / symbolCount,
+	);
 	let length = 0;
-	while (length < size) {
+	while (true) {
 		for (const byte of randomBytes(batch)) {
-			const index = byte & mask;
-			if (index < symbols.length) {
-				id += symbols[index];
-				if (++length === size) return id;
-			}
+			if (byte >= limit) continue;
+			id += symbols[byte % symbolCount];
+			if (++length === size) return id;
 		}
 	}
-	return id;
 }

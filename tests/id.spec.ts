@@ -206,10 +206,29 @@ describe("without Web Crypto", () => {
 });
 
 describe("nanoid", () => {
+	function mockDraws(bytes: number[]) {
+		let offset = 0;
+		const getRandomValues = vi.fn((array: Uint8Array<ArrayBuffer>) => {
+			for (let i = 0; i < array.length; i++) array[i] = bytes[offset++] ?? 0;
+			return array;
+		});
+		vi.stubGlobal("crypto", { getRandomValues });
+		return () => getRandomValues.mock.calls.map(([array]) => array.length);
+	}
+
 	it("draws 21 URL-safe characters by default", () => {
 		const id = nanoid();
 		expect(id).toMatch(/^[A-Za-z0-9_-]{21}$/);
 		expect(nanoid()).not.toBe(id);
+	});
+
+	it("masks exactly 21 bytes in forward order for the default alphabet", () => {
+		const draws = mockDraws([
+			255,
+			...Array.from({ length: 20 }, (_, i) => 64 + i),
+		]);
+		expect(nanoid()).toBe("tuseandom-26T198340PX");
+		expect(draws()).toEqual([21]);
 	});
 
 	it("takes a size and an alphabet, code points included", () => {
@@ -220,28 +239,60 @@ describe("nanoid", () => {
 		expect(nanoid(1)).toHaveLength(1);
 	});
 
-	it("takes an alphabet of 256 code points", () => {
-		const alphabet = String.fromCodePoint(
-			...Array.from({ length: 256 }, (_, i) => 0x1f300 + i),
-		);
-		const id = [...nanoid(4, alphabet)];
-		expect(id).toHaveLength(4);
-		for (const c of id) expect(alphabet).toContain(c);
+	it.each([2, 4, 8, 16, 32, 64, 128, 256])(
+		"masks every byte for %i code points without overdraw",
+		(symbolCount) => {
+			const alphabet = String.fromCodePoint(
+				...Array.from({ length: symbolCount }, (_, i) => 0x1f300 + i),
+			);
+			const draws = mockDraws(Array.from({ length: 256 }, (_, i) => i));
+			expect(nanoid(256, alphabet)).toBe(alphabet.repeat(256 / symbolCount));
+			expect(draws()).toEqual([256]);
+		},
+	);
+
+	it("draws exactly the minimum and maximum output sizes", () => {
+		const draws = mockDraws([255]);
+		expect(nanoid(1, "ab")).toBe("b");
+		expect(nanoid(1024, "ab")).toBe("a".repeat(1024));
+		expect(draws()).toEqual([1, 1024]);
 	});
 
-	it("draws every alphabet index and rejects out-of-range indices", () => {
-		const bytes = [0, 3, 1, 255, 2, 4, 7, 5, 6];
-		let offset = 0;
-		vi.stubGlobal("crypto", {
-			getRandomValues: (array: Uint8Array<ArrayBuffer>) => {
-				for (let i = 0; i < array.length; i++)
-					array[i] = bytes[offset++ % bytes.length];
-				return array;
-			},
-		});
-		expect(nanoid(6, "abc")).toBe("abcabc");
-		vi.stubGlobal("crypto", constantCrypto(0));
-		expect(nanoid(1024, "ab")).toBe("a".repeat(1024));
+	it("maps all 255 accepted byte outcomes equally across three symbols", () => {
+		const draws = mockDraws(Array.from({ length: 255 }, (_, i) => i));
+		expect(nanoid(255, "abc")).toBe("abc".repeat(85));
+		expect(draws()).toEqual([409]);
+	});
+
+	it("retries when every byte is 255 and maps emoji in forward order", () => {
+		const draws = mockDraws([255, 255, 255, 255, 255, 254, 252, 253]);
+		expect(nanoid(3, "😀😃😄")).toBe("😄😀😃");
+		expect(draws()).toEqual([5, 5]);
+	});
+
+	it("accepts 249 and rejects 250 for ten symbols", () => {
+		const draws = mockDraws([250, 249, 10, 255, 1, 128, 19]);
+		expect(nanoid(5, "0123456789")).toBe("90189");
+		expect(draws()).toEqual([12]);
+	});
+
+	it("accepts 128 and rejects 129 for 129 symbols across batches", () => {
+		const symbols = Array.from({ length: 129 }, (_, i) =>
+			String.fromCodePoint(0x100 + i),
+		);
+		const draws = mockDraws([
+			...Array<number>(12).fill(129),
+			128,
+			254,
+			255,
+			0,
+			127,
+			1,
+		]);
+		expect(nanoid(4, symbols.join(""))).toBe(
+			symbols[128] + symbols[0] + symbols[127] + symbols[1],
+		);
+		expect(draws()).toEqual([13, 13]);
 	});
 
 	it("refuses sizes and alphabets out of range", () => {
