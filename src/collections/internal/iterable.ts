@@ -1,32 +1,54 @@
 import {
 	assertNotHugeSparse,
-	walkArray,
 	hasArrayIndex,
+	walkArray,
 } from "../../internal/sparse.ts";
 
-function isIterable(x: unknown): x is Iterable<unknown> {
-	if (x == null) return false;
-	return typeof (x as Iterable<unknown>)[Symbol.iterator] === "function";
+export function requireIteratorMethod<T>(
+	value: unknown,
+): Iterable<T>[typeof Symbol.iterator] {
+	const method =
+		value == null ? undefined : (value as Iterable<T>)[Symbol.iterator];
+	if (typeof method !== "function") throw new TypeError("expected an iterable");
+	return method;
 }
 
-/**
- * Return `value` typed as an iterable, or throw `TypeError` before allocating if it is not
- * iterable.
- */
+const arrayValues = Array.prototype.values;
+const arrayValuesSource = Function.prototype.toString.call(arrayValues);
+const arrayIteratorNext = arrayValues.call([]).next;
+
+/** Whether the resolved method is the native array values iterator, including across realms. */
+export function isArrayIterator(
+	method: Iterable<unknown>[typeof Symbol.iterator],
+): boolean {
+	if (method === arrayValues) return true;
+	if (Function.prototype.toString.call(method) !== arrayValuesSource)
+		return false;
+	// Other natives can share the same source text. Check the iterator brand on an empty array.
+	try {
+		arrayIteratorNext.call(Reflect.apply(method, [], []));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Iterate with the resolved method and the original receiver. */
+export function withIterator<T>(
+	value: unknown,
+	method: Iterable<T>[typeof Symbol.iterator],
+): Iterable<T> {
+	return {
+		[Symbol.iterator]: () => Reflect.apply(method, value, []),
+	};
+}
+
+/** Retain the iterator after validation and guard native iteration on huge sparse arrays. */
 export function requireIterable<T>(value: unknown): Iterable<T> {
-	if (!isIterable(value)) throw new TypeError("expected an iterable");
-	return value as Iterable<T>;
-}
-
-/**
- * True when `value` is an array using the built-in array iterator, so iterating over it visits
- * every index up to `length`, including holes. An array with its own or a subclass's
- * `[Symbol.iterator]` iterates as that method defines and is treated like any other iterable.
- */
-export function iteratesAsArray(value: unknown): value is unknown[] {
-	return (
-		Array.isArray(value) && value[Symbol.iterator] === Array.prototype.values
-	);
+	const method = requireIteratorMethod<T>(value);
+	if (Array.isArray(value) && isArrayIterator(method))
+		assertNotHugeSparse(value, hasArrayIndex);
+	return withIterator(value, method);
 }
 
 /**
@@ -36,11 +58,7 @@ export function iteratesAsArray(value: unknown): value is unknown[] {
  * huge sparse arrays, both before allocating.
  */
 export function arrayFromIterable<T>(value: unknown): T[] {
-	const it = requireIterable<T>(value);
-	if (iteratesAsArray(it)) assertNotHugeSparse(it, hasArrayIndex);
-	const out: T[] = [];
-	for (const x of it) out.push(x);
-	return out;
+	return Array.from(requireIterable<T>(value));
 }
 
 /**
@@ -51,15 +69,7 @@ export function arrayFromIterableMap<U>(
 	value: unknown,
 	mapFn: (item: unknown, index: number) => U,
 ): U[] {
-	const it = requireIterable(value);
-	if (iteratesAsArray(it)) assertNotHugeSparse(it, hasArrayIndex);
-	const out: U[] = [];
-	let i = 0;
-	for (const x of it) {
-		out.push(mapFn(x, i));
-		i++;
-	}
-	return out;
+	return Array.from(requireIterable(value), mapFn);
 }
 
 /**

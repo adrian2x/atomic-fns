@@ -1,5 +1,4 @@
 import { type Comparator, defaultCompare } from "../internal/compare.ts";
-import { registerSortedMapCheck } from "./internal/invariants.ts";
 import { arrayFromIterableMap } from "./internal/iterable.ts";
 
 const NODE_CAPACITY = 64;
@@ -160,9 +159,6 @@ export class SortedMap<K = unknown, V = unknown> {
 	#keyOnly = false;
 
 	static {
-		registerSortedMapCheck((map) =>
-			(map as SortedMap<unknown, unknown>).#checkInvariants(),
-		);
 		createSetMap = <T>(
 			values?: Iterable<T> | null,
 			compareFn?: Comparator<T> | null,
@@ -543,54 +539,6 @@ export class SortedMap<K = unknown, V = unknown> {
 		copy.#keyOnly = this.#keyOnly;
 		this.#token = {};
 		return copy;
-	}
-
-	#checkInvariants(): void {
-		const fail = (name: string): never => {
-			throw new Error(`SortedMap invariant violated: ${name}`);
-		};
-		const depths = new Set<number>();
-		const walk = (
-			node: TreeNode<K, V>,
-			depth: number,
-			isRoot: boolean,
-		): number => {
-			const count = itemCount(node);
-			if (count > NODE_CAPACITY || (!isRoot && count < MIN_FILL)) fail("fill");
-			if (node.kind === "leaf") {
-				const leafArraysMismatch = this.#keyOnly
-					? node.values !== undefined
-					: node.keys.length !== node.values?.length;
-				if (leafArraysMismatch) fail("leaf-arrays");
-				depths.add(depth);
-				for (let i = 1; i < node.keys.length; i++) {
-					if (!(this.#cmp(node.keys[i - 1], node.keys[i]) < 0)) fail("order");
-				}
-				return node.keys.length;
-			}
-			if (isRoot && count < 2) fail("fill");
-			if (node.maxKeys.length !== node.children.length) fail("separators");
-			let sum = 0;
-			for (let i = 0; i < node.children.length; i++) {
-				const child = node.children[i];
-				sum += walk(child, depth + 1, false);
-				if (!Object.is(node.maxKeys[i], lastKeyOf(child))) fail("separators");
-			}
-			if (node.total !== sum) fail("totals");
-			return sum;
-		};
-		const rootCount = walk(this.#root, 0, true);
-		if (rootCount !== this.#size) fail("totals");
-		if (depths.size > 1) fail("depth");
-		let height = 0;
-		for (let n = this.#root; n.kind === "branch"; n = n.children[0]) height++;
-		if (height !== (depths.values().next().value ?? 0)) fail("depth");
-		if (
-			(this.#size === 0) !==
-			(this.#root.kind === "leaf" && this.#root.keys.length === 0)
-		) {
-			fail("empty");
-		}
 	}
 
 	#cmp(a: K, b: K): number {

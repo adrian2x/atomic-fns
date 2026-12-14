@@ -1,3 +1,4 @@
+import { withIterator } from "./internal/iterable.ts";
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import { walkArray } from "../internal/sparse.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
@@ -49,13 +50,6 @@ export type CollectionCallback<C, R> = (
 
 const mapEntries = Map.prototype.entries;
 const setValues = Set.prototype.values;
-
-function isIterable(x: object): x is Iterable<unknown> {
-	return (
-		typeof (x as { [Symbol.iterator]?: unknown })[Symbol.iterator] ===
-		"function"
-	);
-}
 
 /** Ordinary records can skip the Map and Set slot probes, which throw on a non-match. */
 export function mayBeMapOrSet(value: unknown): boolean {
@@ -130,7 +124,8 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	if (isIterable(collection)) {
+	const iterator = (collection as Partial<Iterable<unknown>>)[Symbol.iterator];
+	if (typeof iterator === "function") {
 		let i = 0;
 		for (const value of collection) if (visit(value, i++) === true) return true;
 		return false;

@@ -1,9 +1,20 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import {
+	Deque,
+	FrozenSet,
+	Heap,
+	SortedMap,
+	SortedSet,
+	SplayTree,
+	Trie,
+	values,
+} from "../../src/collections/index.ts";
 import {
 	arrayFromIterable,
 	arrayFromIterableMap,
 	forEachArrayElement,
-	iteratesAsArray,
+	isArrayIterator,
 	requireIterable,
 } from "../../src/collections/internal/iterable.ts";
 
@@ -21,30 +32,28 @@ function withIterator<T>(arr: T[], values: T[]): T[] {
 	return arr;
 }
 
-describe("iteratesAsArray", () => {
-	it("is true only for arrays that use the built-in array iterator", () => {
+describe("isArrayIterator", () => {
+	it("recognizes the built-in array iterator but not custom methods", () => {
 		class Sub extends Array<number> {}
 		class OwnIterator extends Array<number> {
 			override *[Symbol.iterator](): ArrayIterator<number> {
 				yield 1;
 			}
 		}
-		expect(iteratesAsArray([1])).toBe(true);
-		expect(iteratesAsArray(Sub.from([1]))).toBe(true);
-		expect(iteratesAsArray(new OwnIterator())).toBe(false);
-		expect(iteratesAsArray(withIterator([1], [2]))).toBe(false);
-		expect(
-			iteratesAsArray({ length: 0, [Symbol.iterator]: Array.prototype.values }),
-		).toBe(false);
-		expect(iteratesAsArray(new Set([1]))).toBe(false);
+		expect(isArrayIterator([1][Symbol.iterator])).toBe(true);
+		expect(isArrayIterator(Sub.from([1])[Symbol.iterator])).toBe(true);
+		expect(isArrayIterator(new OwnIterator()[Symbol.iterator])).toBe(false);
+		expect(isArrayIterator(withIterator([1], [2])[Symbol.iterator])).toBe(
+			false,
+		);
+		expect(isArrayIterator(Set.prototype.values)).toBe(false);
 	});
 });
 
 describe("requireIterable", () => {
-	it("returns iterables as they are and rejects everything else", () => {
-		const set = new Set([1]);
-		expect(requireIterable(set)).toBe(set);
-		expect(requireIterable("ab")).toBe("ab");
+	it("iterates with the original receiver and rejects non-iterables", () => {
+		expect([...requireIterable(new Set([1]))]).toEqual([1]);
+		expect([...requireIterable("ab")]).toEqual(["a", "b"]);
 		for (const value of notIterables) {
 			expect(() => requireIterable(value)).toThrow(
 				new TypeError("expected an iterable"),
@@ -132,6 +141,116 @@ describe("arrayFromIterableMap", () => {
 			arrayFromIterableMap(withIterator(hugeSparse(), [5]), (item) => item),
 		).toEqual([5]);
 	});
+});
+
+describe.each([
+	["arrayFromIterable", arrayFromIterable],
+	[
+		"arrayFromIterableMap",
+		(value: unknown) => arrayFromIterableMap(value, (item) => item),
+	],
+])("%s with a stateful iterator", (_name, materialize) => {
+	it("uses the resolved method with its receiver without reading array-like length", () => {
+		let lookups = 0;
+		const source = {
+			value: 7,
+			get length(): never {
+				throw new Error("unexpected array-like length read");
+			},
+			get [Symbol.iterator]() {
+				if (++lookups > 1) return undefined;
+				return function* (this: { value: number }) {
+					yield this.value;
+				};
+			},
+		};
+		expect(materialize(source)).toEqual([7]);
+		expect(lookups).toBe(1);
+	});
+
+	it("guards a huge sparse array using the resolved built-in iterator", () => {
+		let lookups = 0;
+		const source = hugeSparse();
+		Object.defineProperty(source, Symbol.iterator, {
+			get() {
+				return ++lookups === 1
+					? Array.prototype.values
+					: function* () {
+							yield 1;
+						};
+			},
+		});
+		expect(() => materialize(source)).toThrow(tooLarge);
+		expect(lookups).toBe(1);
+	});
+});
+
+it("constructs Deque, Trie and SplayTree with one iterator lookup", () => {
+	function once<T>(value: T): Iterable<T> {
+		let reads = 0;
+		const source = {
+			value,
+			get [Symbol.iterator]() {
+				return ++reads === 1
+					? function* (this: { value: T }) {
+							yield this.value;
+						}
+					: undefined;
+			},
+		};
+		return source as Iterable<T>;
+	}
+	expect([...new Deque(once(7))]).toEqual([7]);
+	expect(new Trie(once("word")).has("word")).toBe(true);
+	expect(new SplayTree(once([1, "one"] as const)).get(1)).toBe("one");
+	expect(values(once(7))).toEqual([7]);
+});
+
+it("rejects native iteration on a huge foreign array before reading indices", () => {
+	const sparse = runInNewContext(
+		"Object.defineProperty(Array(2 ** 25), 0, { get() { throw new Error('read index'); } })",
+	) as [number, number][];
+	for (const construct of [
+		() => new Heap(sparse),
+		() => new SortedMap(sparse),
+		() => new SortedSet(sparse),
+		() => new Deque(sparse),
+	])
+		expect(construct).toThrow(tooLarge);
+	expect([
+		...new FrozenSet(runInNewContext("Array(2 ** 25)") as number[]),
+	]).toEqual([undefined]);
+});
+
+it("guards or consumes the same resolved iterator in Deque and FrozenSet", () => {
+	function source(methods: readonly (() => Iterator<number>)[]) {
+		let reads = 0;
+		const sparse = hugeSparse();
+		Object.defineProperty(sparse, "0", {
+			get() {
+				throw new Error("read index");
+			},
+		});
+		return Object.defineProperty(sparse, Symbol.iterator, {
+			get() {
+				return methods[reads++];
+			},
+		});
+	}
+	const native = Array.prototype.values;
+	function* custom() {
+		yield 7;
+	}
+	expect(() => new Deque(source([native, custom, native]))).toThrow(tooLarge);
+	expect([...new Deque(source([custom, custom, native]))]).toEqual([7]);
+	expect([...new FrozenSet(source([custom, native]))]).toEqual([7]);
+});
+
+it("does not mistake another native values method for the array iterator", () => {
+	const source = Object.defineProperty(hugeSparse(), Symbol.iterator, {
+		value: Set.prototype.values,
+	});
+	expect(() => new Heap(source)).toThrow(TypeError);
 });
 
 describe("forEachArrayElement", () => {

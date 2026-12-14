@@ -1,7 +1,6 @@
 import { sameValueZero } from "../internal/compare.ts";
-import { assertNotHugeSparse, hasArrayIndex } from "../internal/sparse.ts";
 import { MAX_ECHO } from "../internal/truncate.ts";
-import { iteratesAsArray, requireIterable } from "./internal/iterable.ts";
+import { requireIterable } from "./internal/iterable.ts";
 
 const MIN_CAPACITY = 8;
 
@@ -69,7 +68,6 @@ export class Deque<T> {
 		this.#emptySlot = this.#alloc(1)[0];
 
 		const source = requireIterable<T>(items ?? []);
-		if (iteratesAsArray(source)) assertNotHugeSparse(source, hasArrayIndex);
 		this.#cap = MIN_CAPACITY;
 		this.#buf = this.#alloc(this.#cap);
 

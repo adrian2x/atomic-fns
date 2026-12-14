@@ -11,7 +11,7 @@ import {
 	truncate,
 	words,
 } from "../src/string/index.ts";
-import { segmenterWords } from "../src/string/words.ts";
+import * as wordModule from "../src/string/words.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -136,6 +136,10 @@ describe("words", () => {
 	});
 
 	it("ASCII fast path matches segmenter path", () => {
+		const { segmenterWords } = wordModule as typeof wordModule & {
+			segmenterWords(text: string): string[];
+		};
+		const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
 		const alphabet = "aZsStThH0 _-.'!";
 		let seed = 0xc0ffee;
 		const rand = (): number => {
@@ -150,6 +154,7 @@ describe("words", () => {
 			}
 			expect(words(s)).toEqual(segmenterWords(s));
 		}
+		expect(segment).toHaveBeenCalledTimes(500);
 	});
 
 	it("words treats a null pattern as no pattern", () => {

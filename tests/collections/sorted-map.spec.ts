@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
-import { checkSortedMap } from "../../src/collections/internal/invariants.ts";
+import { injectSortedMapInspection } from "../../vitest.config.ts";
 import { seededRandom } from "../seededRandom.ts";
 import { undefinedLast } from "../undefinedLast.ts";
+import { checkSortedMap } from "./sorted-map-invariants.ts";
 
 const ENTRY_ERROR = "entries must be [key, value] pairs";
 const SELF_COMPARE_ERROR =
@@ -13,6 +14,21 @@ const neverEqual = (a: number, b: number) => (a < b ? -1 : 1);
 const selfLess = (a: number, b: number) => (a <= b ? -1 : 1);
 
 describe("SortedMap", () => {
+	it("injects tree inspection with CRLF and different indentation", () => {
+		const source = [
+			"export class SortedMap<K = unknown, V = unknown> {",
+			"  #keyOnly = false;",
+			"  static {",
+			"  }",
+			"}",
+		].join("\r\n");
+		const instrumented = injectSortedMapInspection(source);
+		expect(instrumented).toContain("static inspectTree(map)");
+		expect(instrumented.split("\r\n")).toHaveLength(
+			source.split("\r\n").length,
+		);
+	});
+
 	it("get and has find each key set, and size counts them", () => {
 		const tree = new SortedMap<number, number>();
 		for (let i = 100; i > 0; i--) {

@@ -1,4 +1,9 @@
-import { forEachArrayElement, iteratesAsArray } from "./internal/iterable.ts";
+import {
+	forEachArrayElement,
+	isArrayIterator,
+	requireIteratorMethod,
+	withIterator,
+} from "./internal/iterable.ts";
 
 /**
  * A `Set` whose contents cannot change after construction: `add`, `delete` and `clear` throw
@@ -26,13 +31,14 @@ export class FrozenSet<T> extends Set<T> {
 	constructor(iterable?: Iterable<T> | null) {
 		super();
 		if (iterable == null) return;
-		if (iteratesAsArray(iterable)) {
+		const method = requireIteratorMethod<T>(iterable);
+		if (Array.isArray(iterable) && isArrayIterator(method)) {
 			forEachArrayElement(iterable as T[], (x) => {
 				super.add(x);
 			});
 			return;
 		}
-		for (const x of iterable) {
+		for (const x of withIterator(iterable, method)) {
 			super.add(x);
 		}
 	}

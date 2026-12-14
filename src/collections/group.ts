@@ -1,5 +1,4 @@
-import { isNil } from "../is/isNil.ts";
-import { assertSortKey, compareKeys, type KeyKind, keyKind } from "./order.ts";
+import { compareKeys, type KeyKind, keyKind } from "./order.ts";
 import {
 	type Collection,
 	type CollectionCallback,
@@ -155,7 +154,7 @@ function sortEntries(
 	eachEntry(collection, (value, key) => {
 		const keys = keyFns.map((fn, i) => {
 			const k = (fn as Callback)(value, key, collection);
-			if (!isNil(k)) {
+			if (k != null) {
 				const kind = keyKind(k);
 				if (kinds[i] === undefined) kinds[i] = kind;
 				else if (kinds[i] !== kind)
@@ -239,8 +238,8 @@ function extremum(
 	let bestKey: unknown;
 	eachEntry(collection, (value, key) => {
 		const k = keyOf(value, key, collection);
-		if (isNil(k)) return;
-		assertSortKey(k);
+		if (k == null) return;
+		keyKind(k);
 		if (bestKey === undefined || compareKeys(k, bestKey, direction) < 0) {
 			best = value;
 			bestKey = k;

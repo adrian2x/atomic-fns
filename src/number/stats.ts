@@ -5,12 +5,6 @@ function total(
 	values: Iterable<number>,
 	name: string,
 ): { sum: number; count: number } {
-	if (values == null || typeof values[Symbol.iterator] !== "function") {
-		const received = values === null ? "null" : typeof values;
-		throw new TypeError(
-			`${name} expects an iterable of numbers, got ${received}`,
-		);
-	}
 	let sum = 0;
 	let count = 0;
 	for (const value of values) {

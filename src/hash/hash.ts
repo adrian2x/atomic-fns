@@ -58,17 +58,7 @@ function addUnordered(sum: number, hash: number): number {
 	return (sum + hash) | 0;
 }
 
-function canHoldSymbols(): boolean {
-	try {
-		new WeakMap<WeakKey, number>().set(Symbol(), 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 const ids = new WeakMap<WeakKey, number>();
-const symbolsAreWeakKeys = canHoldSymbols();
 let nextId = 1;
 
 function identityOf(value: WeakKey): number {
@@ -78,21 +68,18 @@ function identityOf(value: WeakKey): number {
 }
 
 /**
- * A registered symbol by its key; any other symbol by identity where the runtime can hold it
- * weakly, and by its description where it cannot, so hashing never keeps a symbol alive.
+ * A registered symbol by its key; any other symbol by weak identity.
  */
 function symbolHash(value: symbol): number {
 	const key = Symbol.keyFor(value);
 	if (key !== undefined) return mix(Tag.Symbol, hashString(key));
-	if (!symbolsAreWeakKeys)
-		return mix(Tag.Symbol, hashString(value.description ?? ""));
 	return mix(Tag.Symbol, identityOf(value));
 }
 
 /** By SameValueZero: `0` and `-0` share a hash, as do all NaNs. */
 function numberHash(value: number): number {
 	if (value !== value) return Tag.NaN;
-	return mix(Tag.Number, hashString(String(value === 0 ? 0 : value)));
+	return mix(Tag.Number, hashString(String(value)));
 }
 
 /** Hash of a value compared by SameValueZero: a primitive by value, an object by identity. */
