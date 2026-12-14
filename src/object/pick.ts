@@ -8,7 +8,11 @@ import {
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { type Path, parsePath, writeKey } from "./parsePath.ts";
-import { isObjectOrFunction, reachesPrototype } from "./path.ts";
+import {
+	isObjectOrFunction,
+	isUnsubclassedArray,
+	reachesPrototype,
+} from "./path.ts";
 
 /**
  * A single path, or a list where each entry is a path or a single key.
@@ -182,16 +186,6 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 		else writeKey(out, key, value);
 	}
 	return root.out as Partial<T>;
-}
-
-/** An array whose prototype is `Array.prototype` (from this realm or another), not a subclass. */
-function isUnsubclassedArray(x: unknown): x is unknown[] {
-	if (!Array.isArray(x)) return false;
-	const proto: unknown = Object.getPrototypeOf(x);
-	return (
-		proto === Array.prototype ||
-		(Array.isArray(proto) && isPlainObject(Object.getPrototypeOf(proto)))
-	);
 }
 
 /** An own `toJSON` function or accessor, which a copy would lose or keep bound to the source. */

@@ -205,3 +205,13 @@ export function unset(obj: unknown, path: Path): boolean {
 	if (isUnsafeWrite(cur, key)) return false;
 	return Reflect.deleteProperty(cur, key);
 }
+
+/** An array whose prototype is `Array.prototype` (from this realm or another), not a subclass. */
+export function isUnsubclassedArray(x: unknown): x is unknown[] {
+	if (!Array.isArray(x)) return false;
+	const proto: unknown = Object.getPrototypeOf(x);
+	return (
+		proto === Array.prototype ||
+		(Array.isArray(proto) && isPlainObject(Object.getPrototypeOf(proto)))
+	);
+}

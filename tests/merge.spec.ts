@@ -368,6 +368,16 @@ describe.each([
 		},
 	);
 
+	it("copies arrays from this realm and another realm with the same keys", () => {
+		const source =
+			"Object.assign([1], { constructor: 3, toString: 6, slice: undefined })";
+		const copiedKeys = (list: unknown) =>
+			Object.keys((combine({}, { list }) as { list: object }).list);
+		expect(copiedKeys(runInNewContext(source))).toEqual(
+			copiedKeys(new Function(`return ${source}`)()),
+		);
+	});
+
 	it("fills a target with a cycle without replacing it", () => {
 		const t: Record<string, unknown> = {};
 		t.self = t;

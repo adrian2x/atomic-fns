@@ -9,6 +9,7 @@ import {
 	RevisitBudget,
 } from "../internal/walk.ts";
 import { assertArrayInRange, DANGEROUS_KEYS, writeKey } from "./parsePath.ts";
+import { isUnsubclassedArray } from "./path.ts";
 
 const MERGE_BUDGET = 500_000;
 const BUDGET_ERROR = `input repeats shared objects past ${String(MERGE_BUDGET)} units of work`;
@@ -96,7 +97,7 @@ function copyContainer(
 	const array = Array.isArray(source);
 	const copy = array ? [] : (Object.create(proto) as object);
 	if (array && proto === null) Object.setPrototypeOf(copy, null);
-	else if (array && proto !== Array.prototype)
+	else if (array && !isUnsubclassedArray(source))
 		Object.setPrototypeOf(copy, emptyArrayPrototype);
 	walkInto(copy, source, state, "copy", writeEntry);
 	if (array && proto !== null && proto !== Array.prototype)
