@@ -18,6 +18,7 @@ export function isPlainObject(
 	value: unknown,
 ): value is Record<PropertyKey, unknown> {
 	if (value === null || typeof value !== "object") return false;
+	if (Object.hasOwn(value, Symbol.toStringTag)) return false;
 	if (Object.prototype.toString.call(value) !== "[object Object]") return false;
 	const proto = Object.getPrototypeOf(value) as object | null;
 	return proto === null || isObjectPrototype(proto);

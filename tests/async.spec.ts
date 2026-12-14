@@ -156,6 +156,18 @@ describe("timeout", () => {
 		const work = Promise.reject(new Error("late"));
 		await expect(timeout(work, Number.NaN)).rejects.toThrow(RangeError);
 	});
+
+	it("handles a later work rejection when the signal getter throws", async () => {
+		const work = Promise.withResolvers<never>();
+		const error = new Error("signal getter");
+		const result = timeout(work.promise, 100, {
+			get signal(): AbortSignal {
+				throw error;
+			},
+		});
+		await expect(result).rejects.toBe(error);
+		work.reject(new Error("late work rejection"));
+	});
 });
 
 describe("retry", () => {
@@ -270,6 +282,7 @@ describe("retry", () => {
 	it.each([
 		[0, 49],
 		[0.5, 74],
+		[1 - 2 ** -53, 99],
 	])(
 		"scales delay by 0.5 + random / 2 with random %s",
 		async (random, before) => {
@@ -385,3 +398,109 @@ describe("retry", () => {
 		);
 	});
 });
+
+describe.each([
+	{ name: "sleep", wait: (signal: AbortSignal) => sleep(100, { signal }) },
+	{
+		name: "timeout",
+		wait: (signal: AbortSignal) =>
+			timeout(new Promise(() => {}), 100, { signal }),
+	},
+])("$name abort events", ({ name, wait }) => {
+	it("observes abort even when propagation is stopped on the input signal", async () => {
+		const controller = new AbortController();
+		controller.signal.addEventListener("abort", (event) =>
+			event.stopImmediatePropagation(),
+		);
+		const result = settled(wait(controller.signal));
+		controller.abort("stop");
+		await vi.runAllTimersAsync();
+		expect((await result).error).toBe("stop");
+	});
+
+	it("ignores a dispatched event without an abort", async () => {
+		const controller = new AbortController();
+		const result = settled(wait(controller.signal));
+		controller.signal.dispatchEvent(new Event("abort"));
+		expect(vi.getTimerCount()).toBe(1);
+		await vi.runAllTimersAsync();
+		const outcome = await result;
+		if (name === "sleep") expect(outcome).toStrictEqual({ value: undefined });
+		else expect(outcome.error).toMatchObject({ name: "TimeoutError" });
+	});
+});
+
+it("retry rejects a success that settles after abort", async () => {
+	const controller = new AbortController();
+	const work = Promise.withResolvers<number>();
+	const result = retry(() => work.promise, { signal: controller.signal });
+	controller.abort("stop");
+	work.resolve(42);
+	await expect(result).rejects.toBe("stop");
+});
+
+it("retry observes cancellation through a shadowed throwIfAborted", async () => {
+	const controller = new AbortController();
+	const shadow = vi.fn();
+	Object.defineProperty(controller.signal, "throwIfAborted", { value: shadow });
+	const result = retry(
+		() => {
+			controller.abort("stop");
+			return 42;
+		},
+		{ signal: controller.signal },
+	);
+	await expect(result).rejects.toBe("stop");
+	expect(shadow).not.toHaveBeenCalled();
+});
+
+it("retry rejects a non-function shouldRetry before starting", () => {
+	const fn = vi.fn(() => 42);
+	expect(() => retry(fn, { shouldRetry: "yes" as never })).toThrow(
+		new TypeError("shouldRetry must be a function"),
+	);
+	expect(fn).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+	"retry checks abort when shouldRetry settles (rejects=%s)",
+	async (rejects) => {
+		const controller = new AbortController();
+		const result = retry(
+			() => {
+				throw new Error("attempt");
+			},
+			{
+				signal: controller.signal,
+				shouldRetry: async () => {
+					await Promise.resolve();
+					controller.abort("stop");
+					if (rejects) throw new Error("decision");
+					return false;
+				},
+			},
+		);
+		await expect(result).rejects.toBe("stop");
+		expect(vi.getTimerCount()).toBe(0);
+	},
+);
+
+it.each(["minDelay", "maxDelay"] as const)(
+	"retry rejects non-numeric %s before starting",
+	(key) => {
+		const fn = vi.fn();
+		expect(() => retry(fn, { [key]: "2" })).toThrow(TypeError);
+		expect(() => retry(fn, { [key]: null })).toThrow(TypeError);
+		expect(fn).not.toHaveBeenCalled();
+	},
+);
+
+it.each(["retries", "factor"] as const)(
+	"retry keeps legacy validation and nullish defaults for %s",
+	async (key) => {
+		const fn = vi.fn(() => 42);
+		expect(() => retry(fn, { [key]: "2" })).toThrow(RangeError);
+		expect(fn).not.toHaveBeenCalled();
+		await expect(retry(fn, { [key]: null })).resolves.toBe(42);
+	},
+);

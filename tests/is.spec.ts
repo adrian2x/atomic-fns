@@ -121,3 +121,11 @@ describe("isNil", () => {
 			expect(isNil(value)).toBe(false);
 	});
 });
+
+it("rejects an own Object tag, even if its getter would return Object", () => {
+	expect(isPlainObject({ [Symbol.toStringTag]: "Object" })).toBe(false);
+	const tag = vi.fn(() => "Object");
+	const value = Object.defineProperty({}, Symbol.toStringTag, { get: tag });
+	expect(isPlainObject(value)).toBe(false);
+	expect(tag).not.toHaveBeenCalled();
+});

@@ -10,13 +10,27 @@ import type { Collection, CollectionValue } from "../collections/shape.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { typedArrayLength } from "../internal/kind.ts";
 
-/** The random source option every function in `atomic-fns/random` takes. */
+/**
+ * The random source option every function in `atomic-fns/random` takes.
+ * @example
+ * ```ts
+ * const options: RandomOptions = { random: () => 0 };
+ * randomInt(1, 6, options); // 1
+ * ```
+ */
 export interface RandomOptions {
 	/** Returns numbers in `[0, 1)`, like `Math.random` (the default). */
 	random?: () => number;
 }
 
-/** Options for {@link random}. */
+/**
+ * Options for {@link random}.
+ * @example
+ * ```ts
+ * const options: RandomNumberOptions = { float: true };
+ * random(1, 6, options);
+ * ```
+ */
 export interface RandomNumberOptions extends RandomOptions {
 	/** Return a float in `[min, max)` even when both bounds are integers. */
 	float?: boolean;
@@ -25,7 +39,7 @@ export interface RandomNumberOptions extends RandomOptions {
 const TWO_32 = 2 ** 32;
 const TWO_53 = 2 ** 53;
 
-/** Number of redraws before concluding that a stubbed source keeps repeating a rejected draw. */
+/** Maximum number of draws before the sampler falls back to the upper bound. */
 const MAX_DRAWS = 64;
 
 /** Below this count, sampling a longer array reads only the selected positions. */
@@ -116,8 +130,10 @@ function drawPresentIndices(
 }
 
 /**
- * Returns a uniform random integer from `min` to `max` (inclusive), across any span of safe
- * integers.
+ * Draws a random integer from `min` to `max` (inclusive), across any span of safe integers.
+ * With an independent, uniform source of draws in [0, 1) with at least 32 bits of precision,
+ * rejection sampling gives every accepted integer the same probability. After 64 rejected
+ * draws it returns `max`, which biases the distribution toward that bound.
  * @param min The lower bound (inclusive).
  * @param max The upper bound (inclusive).
  * @param options `random`, the source of randomness.

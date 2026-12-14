@@ -88,7 +88,10 @@ describe("randomInt", () => {
 		}
 	});
 
-	it("returns max when the source keeps repeating a rejected draw", () => {
+	it("falls back to max after 64 rejected draws", () => {
+		const random = vi.fn(fixed(LAST_DRAW));
+		expect(randomInt(0, 2, { random })).toBe(2);
+		expect(random).toHaveBeenCalledTimes(64);
 		expect(
 			randomInt(Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, {
 				random: fixed(LAST_DRAW),

@@ -5,7 +5,14 @@ import {
 	encodeBase64,
 } from "../internal/codec.ts";
 
-/** Options for {@link toBase64}. */
+/**
+ * Options for {@link toBase64}.
+ * @example
+ * ```ts
+ * const options: ToBase64Options = { alphabet: "base64url", omitPadding: true };
+ * toBase64("hi", options); // "aGk"
+ * ```
+ */
 export interface ToBase64Options {
 	/** `'base64'` (`+` and `/`, the default) or `'base64url'` (`-` and `_`). */
 	alphabet?: "base64" | "base64url";
@@ -13,7 +20,14 @@ export interface ToBase64Options {
 	omitPadding?: boolean;
 }
 
-/** Options for {@link fromBase64}. */
+/**
+ * Options for {@link fromBase64}.
+ * @example
+ * ```ts
+ * const options: FromBase64Options = { alphabet: "base64url" };
+ * fromBase64("-_8", options); // Uint8Array [251, 255]
+ * ```
+ */
 export interface FromBase64Options {
 	/** `'base64'` (`+` and `/`, the default) or `'base64url'` (`-` and `_`). */
 	alphabet?: "base64" | "base64url";
@@ -22,9 +36,7 @@ export interface FromBase64Options {
 const nativeToBase64 = Uint8Array.prototype.toBase64;
 const nativeFromBase64 = Uint8Array.fromBase64;
 
-function alphabetOf(
-	options: ToBase64Options | FromBase64Options | undefined,
-): Base64Alphabet {
+function alphabetOf(options: FromBase64Options | undefined): Base64Alphabet {
 	const alphabet = options?.alphabet ?? "base64";
 	if (alphabet === "base64" || alphabet === "base64url") return alphabet;
 	throw new TypeError(`unknown base64 alphabet: ${String(alphabet)}`);
@@ -49,7 +61,9 @@ export function toBase64(
 	data: string | ArrayBuffer | ArrayBufferView,
 	options?: ToBase64Options,
 ): string {
-	const alphabet = alphabetOf(options);
+	const alphabet = options?.alphabet ?? "base64";
+	if (alphabet !== "base64" && alphabet !== "base64url")
+		throw new TypeError("unknown base64 alphabet");
 	const bytes = toBytes(data);
 	const omitPadding = options?.omitPadding === true;
 	if (nativeToBase64 !== undefined) {

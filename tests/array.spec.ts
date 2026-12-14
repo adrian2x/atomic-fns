@@ -21,6 +21,27 @@ import {
 import { sparse } from "./sparse.ts";
 
 describe("chunk", () => {
+	it("creates independent plain arrays and preserves holes", () => {
+		const xs = sparse(3, { 0: 1, 2: 2 });
+		let speciesReads = 0;
+		Object.defineProperty(xs, "constructor", {
+			value: {
+				get [Symbol.species]() {
+					speciesReads++;
+					return function () {
+						return xs;
+					};
+				},
+			},
+		});
+		const chunks = chunk(xs, 2);
+		expect(chunks).toStrictEqual([sparse(2, { 0: 1 }), [2]]);
+		expect(speciesReads).toBe(0);
+		expect([...xs]).toEqual([1, undefined, 2]);
+		expect(Object.keys(xs)).toEqual(["0", "2"]);
+		expect(chunks[0]).not.toBe(xs);
+	});
+
 	it("splits into pieces of size, the last holding the rest", () => {
 		expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
 		expect(chunk([], 3)).toEqual([]);
@@ -358,4 +379,97 @@ describe("the By and With forms", () => {
 			),
 		);
 	});
+});
+
+it("chunk ignores an overridden slice", () => {
+	const xs = Object.assign([1, 2], { slice: () => [9] });
+	expect(chunk(xs, 1)).toEqual([[1], [2]]);
+});
+
+it("chunk rejects non-numeric sizes with RangeError", () => {
+	expect(() => chunk([1], "2" as never)).toThrow(RangeError);
+	expect(() => chunk([1], null as never)).toThrow(RangeError);
+});
+
+it("range rejects a null step", () => {
+	expect(() => range(0, 2, null as never)).toThrow(TypeError);
+});
+
+it("range handles overflowing distances and step products", () => {
+	const max = Number.MAX_VALUE;
+	const step = max * 0.75;
+	expect(range(-max, max, max)).toEqual([-max, 0]);
+	expect(range(max, -max, -max)).toEqual([max, 0]);
+	expect(range(-max, max, step)).toEqual([
+		-max,
+		step - max,
+		(step - max / 2) * 2,
+	]);
+	expect(() => range(-max, max)).toThrow(RangeError);
+});
+
+it("remove preserves the array when an index cannot be deleted", () => {
+	const xs = Object.defineProperty([1, 2, 3], "1", { configurable: false });
+	expect(() => remove(xs, (n) => n === 1)).toThrow(TypeError);
+	expect(xs).toEqual([1, 2, 3]);
+});
+
+it("remove preserves the array when kept indices cannot be recreated", () => {
+	const xs = Object.preventExtensions([1, 2, 3]);
+	expect(() => remove(xs, (n) => n === 1)).toThrow(TypeError);
+	expect(xs).toEqual([1, 2, 3]);
+});
+
+it.each([
+	["remove", () => remove([], "key" as never)],
+	["dropWhile", () => dropWhile([], "key" as never)],
+	["takeWhile", () => takeWhile([], "key" as never)],
+	["uniqBy", () => uniqBy([], "key" as never)],
+	["uniqWith", () => uniqWith([], "key" as never)],
+] as const)("%s validates its callback on empty input", (_name, run) => {
+	expect(run).toThrow(TypeError);
+});
+
+it("range keeps the first element when the count ratio underflows", () => {
+	expect(range(0, Number.MIN_VALUE, Number.MAX_VALUE)).toEqual([0]);
+});
+
+it("range retains the candidate below a rounded exclusive bound", () => {
+	const step = 2 ** 1023;
+	const stop = step + 2 ** 971;
+	expect(range(-step, stop, step)).toEqual([-step, 0, step]);
+	expect(range(step, -stop, -step)).toEqual([step, 0, -step]);
+});
+
+it("remove writes moved elements as own properties without invoking inherited setters", () => {
+	class Numbers extends Array<number> {}
+	const xs = new Numbers(1, 2);
+	let setterCalls = 0;
+	Object.defineProperty(Numbers.prototype, "0", {
+		set() {
+			setterCalls++;
+		},
+	});
+	expect(remove(xs, (n) => n === 1)).toEqual([1]);
+	expect(Object.getOwnPropertyDescriptor(xs, "0")?.value).toBe(2);
+	expect(setterCalls).toBe(0);
+	expect(xs).toHaveLength(1);
+});
+
+it("keeps ordinary list predicates on own enumerable indices", () => {
+	class Numbers extends Array<number> {}
+	const xs = new Numbers(3);
+	Object.defineProperty(Numbers.prototype, "0", { value: 10 });
+	Object.defineProperty(xs, "1", { value: 20, configurable: true });
+	xs[2] = 30;
+
+	const seen: number[] = [];
+	const predicate = (value: number) => {
+		seen.push(value);
+		return true;
+	};
+	expect(takeWhile(xs, predicate)).toStrictEqual(sparse(3, { 2: 30 }));
+	expect(dropWhile(xs, predicate)).toStrictEqual([]);
+	expect(remove(xs, predicate)).toStrictEqual([30]);
+	expect(seen).toStrictEqual([30, 30, 30]);
 });

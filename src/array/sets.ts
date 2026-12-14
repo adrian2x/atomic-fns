@@ -1,3 +1,5 @@
+import { assertFunction } from "../function/shared.ts";
+
 type KeyOf<T> = (value: T) => unknown;
 type Equals<T> = (a: T, b: T) => unknown;
 
@@ -72,6 +74,7 @@ export function uniqBy<T>(
 	array: Iterable<T>,
 	keyOf: (value: T) => unknown,
 ): T[] {
+	assertFunction(keyOf, "keyOf");
 	return keepFirstByKey([array], keyOf, () => true);
 }
 
@@ -92,6 +95,7 @@ export function uniqWith<T>(
 	array: Iterable<T>,
 	equals: (a: T, b: T) => unknown,
 ): T[] {
+	assertFunction(equals, "equals");
 	return keepFirstByEquals([array], equals, () => true);
 }
 

@@ -1,4 +1,9 @@
-import { assertNotHugeSparse, walkArray } from "../internal/sparse.ts";
+import { assertFunction } from "../function/shared.ts";
+import {
+	assertNotHugeSparse,
+	isCanonicalArrayIndex,
+	walkArray,
+} from "../internal/sparse.ts";
 
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
@@ -22,8 +27,15 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
 	}
 	assertNotHugeSparse(array);
 	const out: T[][] = [];
-	for (let i = 0; i < array.length; i += size)
-		out.push(array.slice(i, i + size));
+	for (let i = 0; i < array.length; i += size) {
+		const end = Math.min(i + size, array.length);
+		const part = new Array<T>(end - i);
+		// Copy like slice without consulting the input's species constructor.
+		for (let index = i; index < end; index++) {
+			if (index in array) part[index - i] = array[index];
+		}
+		out.push(part);
+	}
 	return out;
 }
 
@@ -61,7 +73,8 @@ export function zip<A extends readonly (readonly unknown[])[]>(
 /**
  * The numbers from `start` up to (but not including) `stop`, stepping by `step`, with Python's
  * bounds: `range(stop)` starts at 0, and a negative `step` counts down. Each element is
- * `start + i * step`, so fractional steps do not drift. Numbers are doubles: neighbouring numbers
+ * `start + i * step` (scaled when an intermediate would overflow), so fractional steps do not
+ * drift. Numbers are doubles: neighbouring numbers
  * round to the same value past 2^53, or when `step` is smaller than the gap between doubles near
  * the bounds. The length cap is the longest array the platform allows, not a memory budget, so
  * bound `stop` yourself when it comes from untrusted input.
@@ -84,7 +97,9 @@ export function range(stop: number): number[];
 export function range(start: number, stop: number, step?: number): number[];
 export function range(first: number, last?: number, by?: number): number[] {
 	const [start, stop, step] =
-		last === undefined ? [0, first, 1] : [first, last, by ?? 1];
+		last === undefined
+			? [0, first, 1]
+			: [first, last, by === undefined ? 1 : by];
 	for (const n of [start, stop, step]) {
 		if (typeof n !== "number")
 			throw new TypeError(
@@ -94,14 +109,28 @@ export function range(first: number, last?: number, by?: number): number[] {
 			throw new RangeError("range bounds and step must be finite");
 	}
 	if (step === 0) throw new RangeError("range step must not be zero");
-	const count = Math.max(0, Math.ceil((stop - start) / step));
+	if (step > 0 ? start >= stop : start <= stop) return [];
+	const distance = stop - start;
+	const steps = Number.isFinite(distance)
+		? distance / step
+		: (stop / 2 - start / 2) / (step / 2);
+	let count = Math.max(1, Math.ceil(steps));
+	const valueAt = (i: number): number => {
+		const offset = i * step;
+		return Number.isFinite(offset)
+			? start + offset
+			: 2 * (start / 2 + i * (step / 2));
+	};
+	const reachedStop = (value: number): boolean =>
+		step > 0 ? value >= stop : value <= stop;
+	// The estimate can round down to an integer even if its next value is still in bounds.
+	if (count <= MAX_ARRAY_LENGTH && !reachedStop(valueAt(count))) count++;
 	if (count > MAX_ARRAY_LENGTH)
 		throw new RangeError(`range of ${String(count)} numbers is too long`);
 	const out: number[] = [];
 	for (let i = 0; i < count; i++) {
-		const value = start + i * step;
-		const reachedStop = step > 0 ? value >= stop : value <= stop;
-		if (reachedStop) break;
+		const value = valueAt(i);
+		if (reachedStop(value)) break;
 		out.push(value);
 	}
 	return out;
@@ -117,6 +146,7 @@ export function range(first: number, last?: number, by?: number): number[] {
  * @param array The array to modify.
  * @param predicate Tests an element.
  * @returns A new array of the removed elements, in order.
+ * @throws {TypeError} when `predicate` is not a function or the array cannot be rewritten.
  * @example
  * ```ts
  * const xs = [1, 2, 3, 4];
@@ -137,6 +167,7 @@ export function remove<T>(
 	array: T[],
 	predicate: (value: T, index: number, array: T[]) => unknown,
 ): T[] {
+	assertFunction(predicate, "predicate");
 	const removed: T[] = [];
 	const kept: [index: number, value: T][] = [];
 	walkArray(array, (event) => {
@@ -147,8 +178,27 @@ export function remove<T>(
 	});
 	if (removed.length === 0) return [];
 	const length = array.length - removed.length;
+	// Truncation can delete higher indices before failing at a non-configurable index.
+	if (!Object.getOwnPropertyDescriptor(array, "length")?.writable)
+		throw new TypeError("array length is not writable");
+	if (kept.length > 0 && !Object.isExtensible(array))
+		throw new TypeError("cannot recreate elements on a non-extensible array");
+	for (const key of Object.getOwnPropertyNames(array)) {
+		if (
+			isCanonicalArrayIndex(key) &&
+			!Object.getOwnPropertyDescriptor(array, key)?.configurable
+		)
+			throw new TypeError(`cannot delete array index ${key}`);
+	}
 	array.length = 0;
-	for (const [index, value] of kept) array[index] = value;
+	for (const [index, value] of kept) {
+		Object.defineProperty(array, index, {
+			value,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	}
 	array.length = length;
 	return removed;
 }
@@ -158,6 +208,7 @@ function sliceWhile<T>(
 	predicate: (value: T, index: number, array: readonly T[]) => unknown,
 	part: "taken" | "dropped",
 ): T[] {
+	assertFunction(predicate, "predicate");
 	const out: T[] = [];
 	const length = array.length;
 	let boundary = length;
