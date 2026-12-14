@@ -37,6 +37,46 @@ it("pick uses an array when any selected child is an index", () => {
 	expect(Array.isArray(pick(src, ["xs.extra", "xs[4]"]).xs)).toBe(false);
 });
 
+it("visits grown tuple positions, nonfinite keys and shadowed array methods", () => {
+	const tuple: [number] = [1];
+	tuple.push(2);
+	tuple[Infinity] = 3;
+	tuple[-Infinity] = 4;
+	tuple[NaN] = 5;
+	const map = () => "label";
+	const source = Object.assign(tuple, { map });
+	expect(mapValues(source, (_value, key) => key)).toEqual({
+		0: "0",
+		1: "1",
+		Infinity: "Infinity",
+		"-Infinity": "-Infinity",
+		NaN: "NaN",
+		map: "map",
+	});
+	expect(pickBy(source, (value) => typeof value === "function")).toEqual({
+		map,
+	});
+	expect(pick(source, ["map"])).toEqual({ map });
+});
+
+it("distinguishes own result entries from inherited keys", () => {
+	const key: string = String("toString");
+	expect(Object.hasOwn(invert(null), key)).toBe(false);
+	expect(
+		Object.hasOwn(
+			mapKeys({ id: 1 }, (_value, name) => name),
+			key,
+		),
+	).toBe(false);
+	expect(Object.hasOwn(invert({ id: key }), key)).toBe(true);
+	expect(
+		Object.hasOwn(
+			mapKeys({ id: 1 }, () => key),
+			key,
+		),
+	).toBe(true);
+});
+
 it("flattenObject rejects prototype-reaching accessors without reading them", () => {
 	for (const key of ["constructor", "__proto__", "prototype"]) {
 		const getter = vi.fn(() => 2);
@@ -695,27 +735,27 @@ describe("pick and omit types", () => {
 		const omitted = omit(obj, ["foo"]);
 		const keys = ["bar", sym] as const;
 
-		expectTypeOf(picked).toEqualTypeOf<Pick<typeof obj, "foo">>();
-		expectTypeOf(omitted).toEqualTypeOf<Omit<typeof obj, "foo">>();
+		expectTypeOf(picked).toEqualTypeOf<Partial<Pick<typeof obj, "foo">>>();
+		expectTypeOf(omitted).toEqualTypeOf<Partial<Omit<typeof obj, "foo">>>();
 		expectTypeOf<Extract<"bar", keyof typeof picked>>().toBeNever();
 		expectTypeOf<Extract<"foo", keyof typeof omitted>>().toBeNever();
 		expectTypeOf(pick(obj, keys)).toEqualTypeOf<
-			Pick<typeof obj, "bar" | typeof sym>
+			Partial<Pick<typeof obj, "bar" | typeof sym>>
 		>();
 		expectTypeOf(omit(obj, keys)).toEqualTypeOf<
-			Omit<typeof obj, "bar" | typeof sym>
+			Partial<Omit<typeof obj, "bar" | typeof sym>>
 		>();
 		expectTypeOf(pick(obj, [])).toEqualTypeOf<Pick<typeof obj, never>>();
-		expectTypeOf(omit(obj, [])).toEqualTypeOf<typeof obj>();
+		expectTypeOf(omit(obj, [])).toEqualTypeOf<Partial<typeof obj>>();
 		const optional: { readonly foo: number; bar?: string; 7: boolean } = {
 			foo: 1,
 			7: true,
 		};
 		expectTypeOf(pick(optional, ["foo", "bar", 7])).toEqualTypeOf<
-			typeof optional
+			Partial<typeof optional>
 		>();
 		expectTypeOf(omit(optional, ["foo"])).toEqualTypeOf<
-			Omit<typeof optional, "foo">
+			Partial<Omit<typeof optional, "foo">>
 		>();
 	});
 
@@ -726,7 +766,9 @@ describe("pick and omit types", () => {
 			const picked = pick(obj, [key]);
 			const omitted = omit(obj, [key]);
 
-			expectTypeOf(picked).toEqualTypeOf<Partial<typeof obj>>();
+			expectTypeOf(picked).toEqualTypeOf<
+				Partial<Pick<typeof obj, "foo" | "bar">>
+			>();
 			expectTypeOf(omitted).toEqualTypeOf<Partial<typeof obj>>();
 			expect(picked).toStrictEqual({ [key]: obj[key] });
 			expect(omitted).toStrictEqual(
@@ -734,6 +776,53 @@ describe("pick and omit types", () => {
 			);
 		},
 	);
+
+	it("allows inherited or hidden properties to be missing from copies", () => {
+		class Source {
+			inherited(): string {
+				return "prototype";
+			}
+		}
+		const picked = pick(new Source(), ["inherited"]);
+		expectTypeOf(picked.inherited).toEqualTypeOf<(() => string) | undefined>();
+		expect(picked).toStrictEqual({});
+
+		const hidden = Object.defineProperty({ keep: true, hidden: 1 }, "hidden", {
+			enumerable: false,
+		});
+		const omitted = omit(hidden, ["keep"]);
+		expectTypeOf(omitted.hidden).toEqualTypeOf<number | undefined>();
+		expect(omitted).toStrictEqual({});
+		expect(pick(hidden, ["hidden"])).toStrictEqual({ hidden: 1 });
+	});
+
+	it.each(["a", "b"] as const)(
+		"only removes keys common to every tuple alternative: %s",
+		(key) => {
+			const source = { a: 1, b: "two", 3: true };
+			const paths = key === "a" ? (["a", 3] as const) : (["b", "3"] as const);
+			const result = omit(source, paths);
+			expectTypeOf(result).toEqualTypeOf<{ a?: number; b?: string }>();
+			expect(result).toStrictEqual(key === "a" ? { b: "two" } : { a: 1 });
+		},
+	);
+
+	it("uses the same key for numeric and canonical string spellings", () => {
+		const source = { 1: "keep", "2": true, "1.5": 3, "01": 4 };
+		const picked = pick(source, ["1", 2, 1.5]);
+		expectTypeOf(picked).toEqualTypeOf<
+			Partial<Pick<typeof source, 1 | "2" | "1.5">>
+		>();
+		expect(picked).toStrictEqual({ 1: "keep", "2": true, "1.5": 3 });
+		const omitted = omit(source, ["1", 2, 1.5]);
+		expectTypeOf(omitted).toEqualTypeOf<{ "01"?: number }>();
+		expect(omitted).toStrictEqual({ "01": 4 });
+
+		const uncertain: 1[] = [];
+		const copy = omit(source, uncertain);
+		expectTypeOf(copy[1]).toEqualTypeOf<string | undefined>();
+		expect(copy[1]).toBe("keep");
+	});
 
 	it("keeps numeric index signatures partial", () => {
 		const obj: Record<number, string> = {};
@@ -769,12 +858,10 @@ describe("pick and omit types", () => {
 		expectTypeOf(pick(obj, keys)).toEqualTypeOf<
 			Partial<Pick<typeof obj, "foo" | "bar">>
 		>();
-		expectTypeOf(omit(obj, keys)).toEqualTypeOf<
-			Partial<Omit<typeof obj, "foo" | "bar">>
-		>();
+		expectTypeOf(omit(obj, keys)).toEqualTypeOf<Partial<typeof obj>>();
 	});
 
-	it("keeps paths, nullable inputs, index signatures and arrays permissive", () => {
+	it("keeps unresolved paths optional at each level", () => {
 		const obj = {
 			foo: 1,
 			bar: "two",
@@ -788,43 +875,51 @@ describe("pick and omit types", () => {
 		const dynamic: string[] = ["foo"];
 		const array = [1, 2];
 		const readonlyArray = [1, 2] as const;
+		type OptionalPaths<S = string> = {
+			foo?: number;
+			bar?: S;
+			nested?: { x?: number };
+			"a.b"?: number;
+			"x[y"?: number;
+			"z]"?: number;
+		};
 
-		expectTypeOf(pick(nullable, ["foo"])).toEqualTypeOf<
-			Partial<typeof nullable>
+		expectTypeOf(pick(nullable, ["foo"])?.nested?.x).toEqualTypeOf<
+			number | undefined
 		>();
-		expectTypeOf(omit(nullable, ["foo"])).toEqualTypeOf<Partial<typeof obj>>();
+		expectTypeOf(omit(nullable, ["foo"]).nested?.x).toEqualTypeOf<
+			number | undefined
+		>();
 		expectTypeOf(pick(record, ["foo"])).toEqualTypeOf<Partial<typeof record>>();
 		expectTypeOf(omit(record, ["foo"])).toEqualTypeOf<Partial<typeof record>>();
 		expectTypeOf(pick(record, [])).toEqualTypeOf<Partial<typeof record>>();
 		expectTypeOf(omit(record, [])).toEqualTypeOf<Partial<typeof record>>();
-		expectTypeOf(pick(obj, ["nested.x"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, ["nested.x"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(obj, ["a.b"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, ["a.b"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(() => pick(obj, ["x[y"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => omit(obj, ["x[y"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => pick(obj, ["z]"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => omit(obj, ["z]"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(pick(obj, dynamic)).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, dynamic)).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(array, ["0"])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(omit(array, ["0"])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(pick(array, [])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(omit(array, [])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(pick(readonlyArray, [])).toEqualTypeOf<
-			Partial<typeof readonlyArray>
-		>();
-		expectTypeOf(omit(readonlyArray, [])).toEqualTypeOf<
-			Partial<typeof readonlyArray>
-		>();
+		type Selected = OptionalPaths<string | object>;
+		expectTypeOf(pick(obj, ["nested.x"])).toEqualTypeOf<Selected>();
+		expectTypeOf(omit(obj, ["nested.x"])).toEqualTypeOf<OptionalPaths>();
+		expectTypeOf(pick(obj, ["a.b"])).toEqualTypeOf<Selected>();
+		expectTypeOf(omit(obj, ["a.b"])).toEqualTypeOf<OptionalPaths>();
+		expectTypeOf(() => pick(obj, ["x[y"])).returns.toEqualTypeOf<Selected>();
+		expectTypeOf(() =>
+			omit(obj, ["x[y"]),
+		).returns.toEqualTypeOf<OptionalPaths>();
+		expectTypeOf(() => pick(obj, ["z]"])).returns.toEqualTypeOf<Selected>();
+		expectTypeOf(() =>
+			omit(obj, ["z]"]),
+		).returns.toEqualTypeOf<OptionalPaths>();
+		expectTypeOf(pick(obj, dynamic)).toEqualTypeOf<Selected>();
+		expectTypeOf(omit(obj, dynamic)).toEqualTypeOf<OptionalPaths>();
+		expectTypeOf(pick(array, ["0"])[0]).toEqualTypeOf<number | undefined>();
+		expectTypeOf(omit(array, ["0"])[0]).toEqualTypeOf<number | undefined>();
+		expectTypeOf(omit(array, []).length).toEqualTypeOf<number | undefined>();
+		expectTypeOf(pick(readonlyArray, [0])).toEqualTypeOf<{
+			readonly "0"?: 1;
+		}>();
+		expectTypeOf(omit(readonlyArray, [])).toEqualTypeOf<{
+			readonly "0"?: 1;
+			readonly "1"?: 2;
+			readonly length?: number;
+		}>();
 	});
 });
 
@@ -1082,7 +1177,7 @@ describe("omit", () => {
 			omitMeta: { value: 4, enumerable: true },
 			[tag]: { value: 5, enumerable: true },
 		});
-		let copy: Partial<typeof source>;
+		let copy: ReturnType<typeof omit<typeof source>>;
 		Object.defineProperties(Array.prototype, {
 			7: setter,
 			8: setter,
@@ -1128,7 +1223,7 @@ describe("omit", () => {
 			hidden: unreadable,
 			[tag]: unreadable,
 		});
-		let copy: Partial<typeof source>;
+		let copy: ReturnType<typeof omit<typeof source>>;
 		Object.defineProperties(Array.prototype, {
 			omitRemoved: unreadable,
 			[tag]: unreadable,
@@ -1321,17 +1416,30 @@ describe("pickBy and omitBy", () => {
 	});
 
 	it("return a plain object for an array, typed by index key", () => {
-		const picked: Record<string, number> = pickBy(
-			[1, 2, 3],
-			(value) => value !== 2,
-		);
+		const picked = pickBy([1, 2, 3], (value) => value !== 2);
+		expectTypeOf(picked[1]).toEqualTypeOf<number | undefined>();
 		expect(picked).toEqual({ 0: 1, 2: 3 });
 		expect(Array.isArray(picked)).toBe(false);
-		const omitted: Record<string, string> = omitBy(
-			["a", "b"],
-			(value) => value === "a",
-		);
+		const omitted = omitBy(["a", "b"], (value) => value === "a");
+		expectTypeOf(omitted[0]).toEqualTypeOf<string | undefined>();
 		expect(omitted).toEqual({ 1: "b" });
+	});
+
+	it("visits numeric keys as strings alongside names", () => {
+		const input = { 2: 3, a: 4, [Symbol("hidden")]: false };
+		const entries: ["2" | "a", number][] = [];
+		const predicate = (value: number, key: "2" | "a") => {
+			entries.push([key, value]);
+			return key === "2";
+		};
+		expect(pickBy(input, predicate)).toStrictEqual({ 2: 3 });
+		expect(omitBy(input, predicate)).toStrictEqual({ a: 4 });
+		expect(entries).toStrictEqual([
+			["2", 3],
+			["a", 4],
+			["2", 3],
+			["a", 4],
+		]);
 	});
 
 	it("keep __proto__ as an own data key", () => {
@@ -1579,16 +1687,34 @@ describe("invert, mapKeys and mapValues", () => {
 
 	it("mapValues and mapKeys type an array argument as an index-keyed object", () => {
 		const mapped = mapValues([1, 2], (value, key) => `${key}${value}`);
-		expectTypeOf(mapped).toEqualTypeOf<Record<number, string>>();
+		expectTypeOf(mapped[2]).toEqualTypeOf<string | undefined>();
 		expect(mapped).toEqual({ 0: "01", 1: "12" });
 		// @ts-expect-error the result is a plain object, not an array
 		expect(() => mapped.map(String)).toThrow(TypeError);
 		expectTypeOf(mapKeys(["x"], (value) => value)).toEqualTypeOf<
-			Record<string, string>
+			Partial<Record<string, string>>
 		>();
 		const sym = Symbol("s");
 		expectTypeOf(mapValues({ a: 1, [sym]: 2 }, () => true)).toEqualTypeOf<{
-			a: boolean;
+			a?: boolean;
 		}>();
+	});
+
+	it("maps enumerable array positions and labels with their value union", () => {
+		const source = Object.assign([1], { label: "x" });
+		Object.defineProperty(source, "1", { value: 2 });
+		const mapped = mapValues(source, (value, key, obj) => {
+			expectTypeOf(value).toEqualTypeOf<number | string>();
+			expectTypeOf(key).toEqualTypeOf<
+				`${number}` | "label" | "NaN" | "Infinity" | "-Infinity"
+			>();
+			expect(obj).toBe(source);
+			return String(value);
+		});
+		expectTypeOf(mapped.label).toEqualTypeOf<string | undefined>();
+		expect(mapped).toStrictEqual({ 0: "1", label: "x" });
+		const keyed = mapKeys(source, (_value, key) => key);
+		expectTypeOf(keyed["0"]).toEqualTypeOf<number | string | undefined>();
+		expect(keyed).toStrictEqual({ 0: 1, label: "x" });
 	});
 });

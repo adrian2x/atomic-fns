@@ -129,7 +129,7 @@ function typeProbes(
 const compatibilityCalls = `
 import { compose, flow } from "atomic-fns/function";
 import { get, type Path } from "atomic-fns";
-import { has, mapKeys, mapValues, omit, omitBy, type Paths, pick, pickBy, set, unset } from "atomic-fns/object";
+import { has, invert, mapKeys, mapValues, omit, omitBy, type Paths, type PickedBy, pick, pickBy, type PlainKey, set, unset } from "atomic-fns/object";
 
 // @ts-expect-error fromBase64 was removed from the root.
 import { fromBase64 as rootFromBase64 } from "atomic-fns";
@@ -193,26 +193,60 @@ omitBy(omitSource, omitPredicate);
 const onlyName = (_value: string | number, key: "name" | "age") => key === "name";
 pickBy({ name: "Ada", age: 30 }, onlyName);
 omitBy({ name: "Ada", age: 30 }, onlyName);
-const numericKey = (_value: number, key: never) => key;
-const numericValue: number = mapValues({ 0: 1 }, (_value, key) => key)[0];
-mapKeys({ 0: 1 }, numericKey);
-pickBy({ 0: 1 }, numericKey);
-omitBy({ 0: 1 }, numericKey);
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+declare function exact<Expected>(): <Actual>(value: Actual, ...check: Equal<Actual, Expected> extends true ? [] : [never]) => void;
+
+const numeric = { 0: 1 };
+const numericKey = (_value: number, key: "0") => key;
+exact<"0" | undefined>()(mapValues(numeric, (_value, key) => key)[0]);
+exact<number | undefined>()(mapKeys(numeric, numericKey)["0"]);
+pickBy(numeric, numericKey);
+omitBy(numeric, numericKey);
+// @ts-expect-error Callback keys are strings.
+mapKeys(numeric, (_value, key: 0) => key);
+
+const mixed = { 2: 3, a: 4, [Symbol("ignored")]: false };
+exact<"2" | "a" | undefined>()(mapValues(mixed, (_value, key) => key)[2]);
+exact<number | undefined>()(mapKeys(mixed, (_value, key) => key)["2"]);
+pickBy(mixed, (value, key, source) => {
+	exact<"2" | "a">()(key);
+	exact<number>()(value);
+	exact<typeof mixed>()(source);
+	return key === "2";
+});
+omitBy(mixed, (_value: number, key: "2" | "a") => key === "a");
+const namedOnly = (_value: number, key: "a") => key;
+// @ts-expect-error The callback also receives "2".
+mapKeys(mixed, namedOnly);
+// @ts-expect-error The callback also receives "2".
+mapValues(mixed, namedOnly);
+// @ts-expect-error The callback also receives "2".
+pickBy(mixed, namedOnly);
+// @ts-expect-error The callback also receives "2".
+omitBy(mixed, namedOnly);
+
 const array = [1, 2] as const;
 const explicitArray = (value: 1 | 2, key: string, obj: typeof array) =>
 	key === "0" && value === obj[0];
-const picked: Record<string, 1 | 2> = pickBy(array, explicitArray);
-const omitted: Record<string, 1 | 2> = omitBy(array, explicitArray);
+const picked = pickBy(array, explicitArray);
+const omitted = omitBy(array, explicitArray);
+exact<1 | undefined>()(picked[0]);
+exact<2 | undefined>()(omitted[1]);
 pickBy<typeof array>(array, explicitArray);
 omitBy<typeof array>(array, explicitArray);
+// @ts-expect-error A plain result has no array methods.
+picked.map;
+declare const noEntries: PickedBy<number[]>;
+exact<number | undefined>()(noEntries[0]);
+// @ts-expect-error An arbitrary array index is optional.
+const requiredIndex: number = noEntries[1000];
+
+type NumericName = \`\${number}\` | "NaN" | "Infinity" | "-Infinity";
 const mutableArray = [1];
 pickBy(mutableArray, (_value, key) => {
-	const legacyKey: keyof number[] & string = key;
-	return legacyKey === "length";
-});
-omitBy(mutableArray, (_value, key) => {
-	const legacyKey: keyof number[] & string = key;
-	return legacyKey === "length";
+	exact<NumericName>()(key);
+	return key === "0";
 });
 const labeled = Object.assign([1], { label: "x" });
 const onlyNumber = (value: number) => value.toFixed();
@@ -220,13 +254,106 @@ const onlyNumber = (value: number) => value.toFixed();
 pickBy(labeled, onlyNumber);
 // @ts-expect-error The predicate also receives the string label.
 omitBy(labeled, onlyNumber);
-// @ts-expect-error An explicit array type also retains the label.
-pickBy<typeof labeled>(labeled, onlyNumber);
-// @ts-expect-error An explicit array type also retains the label.
-omitBy<typeof labeled>(labeled, onlyNumber);
+// @ts-expect-error The callback also receives the string label.
+mapKeys(labeled, onlyNumber);
+// @ts-expect-error The callback also receives the string label.
+mapValues(labeled, onlyNumber);
 const ranked = Object.assign([1], { rank: 2 });
 pickBy(ranked, onlyNumber);
 omitBy(ranked, onlyNumber);
+exact<string | undefined>()(omitBy(labeled, () => false).label);
+exact<number | undefined>()(pickBy(labeled, () => true)[0]);
+const labeledMapped = mapValues(labeled, (value, key, obj) => {
+	exact<NumericName | "label">()(key);
+	exact<number | string>()(value);
+	exact<typeof labeled>()(obj);
+	return String(value);
+});
+exact<string | undefined>()(labeledMapped.label);
+// @ts-expect-error The result only has array positions and the label.
+labeledMapped.length;
+
+const growing: [number, string] = [1, "first"];
+growing.push("next");
+growing[Infinity] = 2;
+const visitedKeys = mapValues(growing, (value, key) => {
+	exact<number | string>()(value);
+	exact<NumericName>()(key);
+	return key;
+});
+exact<NumericName | undefined>()(visitedKeys[2]);
+exact<NumericName | undefined>()(visitedKeys.Infinity);
+const growingPicked = pickBy(growing, () => true);
+exact<number | string | undefined>()(growingPicked[0]);
+exact<number | string | undefined>()(growingPicked[1]);
+exact<number | string | undefined>()(growingPicked[2]);
+// @ts-expect-error Undeclared named array properties are outside the result type.
+growingPicked.extra;
+// @ts-expect-error Numeric keys also include nonfinite names.
+mapValues(mutableArray, (_value, key: \`\${number}\`) => key);
+
+const shadowed = Object.assign([1], { map: () => "label" });
+const shadowKey = (value: number | typeof shadowed.map, key: NumericName | "map") => key;
+mapKeys(shadowed, shadowKey);
+mapValues(shadowed, (value, key) => {
+	exact<number | typeof shadowed.map>()(value);
+	exact<NumericName | "map">()(key);
+	return key;
+});
+exact<typeof shadowed.map | undefined>()(pickBy(shadowed, shadowKey).map);
+exact<typeof shadowed.map | undefined>()(omitBy(shadowed, shadowKey).map);
+exact<typeof shadowed.map | undefined>()(pick(shadowed, ["map"]).map);
+// @ts-expect-error The callback also receives the own map property.
+mapValues(shadowed, onlyNumber);
+
+const negative = Object.assign([1], { [-1]: "label" });
+// @ts-expect-error The callback also receives the negative-index label.
+mapValues(negative, onlyNumber);
+growing.shift();
+// @ts-expect-error A mutable tuple can move a string into the first position.
+pick(growing, [0])[0]?.toFixed();
+// @ts-expect-error Projecting a string index creates an object.
+pick({ s: "abc" }, "s[0]").s?.toUpperCase();
+
+class PrototypeFields {
+	inherited(): string { return "prototype"; }
+}
+const inherited = pick(new PrototypeFields(), ["inherited"]);
+exact<(() => string) | undefined>()(inherited.inherited);
+// @ts-expect-error Inherited properties are missing from the pick result.
+inherited.inherited();
+const hidden = Object.defineProperty({ keep: true, hidden: 1 }, "hidden", { enumerable: false });
+exact<number | undefined>()(omit(hidden, ["keep"]).hidden);
+exact<string | undefined>()(mapValues(hidden, () => "mapped").hidden);
+// @ts-expect-error The hidden property is missing from the map result.
+const requiredHidden: string = mapValues(hidden, () => "mapped").hidden;
+// @ts-expect-error Only the observed inverse keys exist.
+const requiredInverse: string = invert(null).missing;
+declare const inverseKey: symbol;
+exact<string | undefined>()(invert(hidden)[inverseKey]);
+
+declare const indexed: Record<number, string>;
+const remapped = mapValues(indexed, (value, key) => {
+	exact<NumericName>()(key);
+	return value.length;
+});
+declare const index: number;
+exact<number | undefined>()(remapped[index]);
+exact<string | undefined>()(pickBy(indexed, () => true)[index]);
+declare const dictionary: Record<string, boolean> | undefined;
+exact<boolean | undefined>()(mapKeys(dictionary, (_value, key) => key).missing);
+exact<number | undefined>()(mapValues(dictionary, () => 1).missing);
+exact<boolean | undefined>()(omitBy(dictionary, () => false).missing);
+
+declare const variant: { kind: "left"; a: number } | { kind: "right"; b: string };
+const selected = pickBy(variant, (value, key) => {
+	exact<"kind" | "a" | "b">()(key);
+	exact<string | number>()(value);
+	return true;
+});
+if (selected.kind === "right") exact<string | undefined>()(selected.b);
+const pickedVariant = pick(variant, ["kind", "a", "b"]);
+if (pickedVariant.kind === "left") exact<number | undefined>()(pickedVariant.a);
 
 const symbolKey = Symbol("key");
 const fraction = 1.5 as const;
@@ -251,16 +378,52 @@ const mixedPaths = [fraction, [symbolKey]] as const satisfies Paths;
 pick(pathSource, mixedPaths);
 omit(pathSource, mixedPaths);
 const pickedPaths = pick(pathSource, [fraction, symbolKey] as const);
-const pickedFraction: true = pickedPaths[fraction];
-const pickedSymbol: "value" = pickedPaths[symbolKey];
+exact<true | undefined>()(pickedPaths[fraction]);
+exact<"value" | undefined>()(pickedPaths[symbolKey]);
 // @ts-expect-error A literal tuple keeps only its selected keys.
 pickedPaths.keep;
 const omittedPaths = omit(pathSource, [fraction, symbolKey] as const);
-const keptPath: 3 = omittedPaths.keep;
+exact<3 | undefined>()(omittedPaths.keep);
 // @ts-expect-error A literal tuple removes its selected symbol key.
 omittedPaths[symbolKey];
 // @ts-expect-error A literal tuple removes its selected numeric key.
 omittedPaths[fraction];
+const plain: PlainKey<typeof pathSource> = fraction;
+const paths: 1[] = [];
+const digits = { 1: "keep", "2": true, other: 3 };
+exact<string | undefined>()(omit(digits, paths)[1]);
+exact<string | undefined>()(pick(digits, ["1"])[1]);
+exact<boolean | undefined>()(pick(digits, [2])["2"]);
+// @ts-expect-error The number and its canonical string spelling identify the same key.
+omit(digits, ["1"])[1];
+// @ts-expect-error A numeric path also removes the equivalent string property.
+omit(digits, [2])["2"];
+declare const possible: ["other", 1] | ["other", "2"];
+const leftovers = omit(digits, possible);
+exact<string | undefined>()(leftovers[1]);
+exact<boolean | undefined>()(leftovers["2"]);
+// @ts-expect-error Every possible tuple removes this key.
+leftovers.other;
+
+declare const nullableArray: number[] | undefined;
+exact<number | undefined>()(omit(nullableArray, [])[0]);
+// @ts-expect-error The result can be an empty plain object.
+omit(nullableArray, []).map(String);
+const deepSource = { a: { b: 1, c: 2 }, list: [{ id: 1, extra: true }] };
+const deepPick = pick(deepSource, "a.b");
+const deepOmit = omit(deepSource, "a.b");
+// @ts-expect-error A selected nested object can lack c.
+deepPick.a?.c.toFixed();
+// @ts-expect-error A copied nested object can lack b.
+deepOmit.a?.b.toFixed();
+const pickedList = pick(deepSource, "list[0].id");
+const omittedList = omit(deepSource, "list[0].id");
+exact<number | undefined>()(pickedList.list?.[0]?.id);
+exact<number | undefined>()(omittedList.list?.[0]?.id);
+// @ts-expect-error The array element can lack extra after pick.
+pickedList.list?.[0]?.extra.valueOf();
+// @ts-expect-error The array element can lack id after omit.
+omittedList.list?.[0]?.id.toFixed();
 // @ts-expect-error A boolean is not a path.
 get(pathSource, true);
 // @ts-expect-error A boxed number is not a literal key.
@@ -349,6 +512,7 @@ try {
 				target: "ES2022",
 				strict: true,
 				skipLibCheck: false,
+				noUncheckedIndexedAccess: false,
 				noEmit: true,
 				...options,
 			},

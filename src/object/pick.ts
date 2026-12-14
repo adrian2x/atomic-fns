@@ -6,6 +6,15 @@ import {
 	isCanonicalArrayIndex,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
+import type {
+	ArrayDataKey,
+	EnumerableCallback,
+	EnumerableName,
+	EnumerableResultKey,
+	EnumerableValue,
+	NumericEntryKey,
+	PropertyName,
+} from "./entryTypes.ts";
 import {
 	type Path,
 	parsePath,
@@ -29,6 +38,9 @@ import {
  */
 export type Paths = PropertyKey | readonly Path[];
 
+/** @internal */
+type FlatKey<K> = Exclude<K, `${string}${"." | "[" | "]"}${string}`>;
+
 /**
  * Keys for the precise {@link pick}/{@link omit} overloads, excluding arrays, index
  * signatures, and string keys containing path syntax (`.`, `[` or `]`).
@@ -45,18 +57,118 @@ export type PlainKey<T> = T extends readonly unknown[]
 			? never
 			: symbol extends keyof T
 				? never
-				: Exclude<keyof T, `${string}${"." | "[" | "]"}${string}`>;
+				: FlatKey<keyof T>;
+
+type NumericAlias<K> = K extends `${infer N extends number}`
+	? number extends N
+		? never
+		: N
+	: never;
+
+type FlatPath<K> = FlatKey<K | PropertyName<K>> | NumericAlias<K>;
+
+// An index signature has no required key, including a template-literal index.
+type OpenKey<K extends PropertyKey> = K extends unknown
+	? {} extends Record<K, unknown>
+		? K
+		: never
+	: never;
+
+/** @internal */
+type ArrayFlatPath<T extends readonly unknown[]> = FlatPath<
+	Exclude<ArrayDataKey<T>, OpenKey<ArrayDataKey<T>>>
+>;
+
+type FlatRecord<T> = T extends readonly unknown[]
+	? false
+	: [OpenKey<keyof T>] extends [never]
+		? true
+		: false;
+
+/** @internal */
+type FlatPaths<T> =
+	false extends FlatRecord<T>
+		? never
+		: readonly (T extends unknown ? FlatPath<keyof T> : never)[];
 
 /**
- * The result of {@link pickBy} and {@link omitBy}: a plain object, so an array's elements appear
- * under their index keys.
+ * Mutable tuple elements can move through shift, sort or splice.
+ * @internal
+ */
+type EntryAt<T, K extends keyof T> = T extends unknown[]
+	? K extends `${number}`
+		? T[number] | T[K]
+		: T[K]
+	: T[K];
+
+/** @internal */
+type PickedKeys<T, P extends PropertyKey> = {
+	[K in keyof T as PropertyName<K> extends PropertyName<P>
+		? K
+		: never]?: EntryAt<T, K>;
+};
+
+/** @internal */
+type PathResult<T, StringProjection = never> = T extends readonly unknown[]
+	? {
+			[K in keyof T as K extends ArrayDataKey<T> | "length"
+				? NumericEntryKey<T, K>
+				: never]?: K extends "length"
+				? number
+				: PathResult<EntryAt<T, K>, StringProjection>;
+		}
+	: T extends object
+		? { [K in keyof T]?: PathResult<T[K], StringProjection> }
+		: T extends string
+			? T | StringProjection
+			: T;
+
+/** @internal */
+type StringProjection<P> = P extends number | symbol
+	? never
+	: P extends string
+		? string extends P
+			? object
+			: P extends FlatKey<P>
+				? never
+				: object
+		: object;
+
+type SingleKey<K, All = K> = K extends PropertyKey
+	? [All] extends [K]
+		? [OpenKey<K>] extends [never]
+			? K
+			: never
+		: never
+	: never;
+
+type FixedKeys<P extends readonly PropertyKey[]> = number extends P["length"]
+	? never
+	: { [I in keyof P]: SingleKey<PropertyName<P[I]>> }[number];
+
+// A key can remain if any tuple alternative fails to select it with certainty.
+type KeptKey<K, P extends readonly PropertyKey[]> = P extends unknown
+	? PropertyName<K> extends FixedKeys<P>
+		? never
+		: K
+	: never;
+
+/** @internal */
+type OmittedKeys<T, P extends readonly PropertyKey[]> = {
+	[K in keyof T as KeptKey<K, P>]?: T[K];
+};
+
+/**
+ * The result of {@link pickBy} and {@link omitBy}. String and numeric properties are optional.
+ * Array elements appear under their index keys alongside declared enumerable named properties,
+ * including properties with a different type from the standard array method they shadow.
  * @example
  * ```ts
  * const result: PickedBy<number[]> = { "0": 42 };
  * ```
  */
-export type PickedBy<T> = T extends readonly unknown[]
-	? Record<string, T[number]>
+export type PickedBy<T> = T extends object
+	? { [K in keyof T as EnumerableResultKey<T, K>]?: EntryAt<T, K> }
 	: Partial<T>;
 
 function toPathList(paths: Paths): PropertyKey[][] {
@@ -97,8 +209,10 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * does: own properties only, never through a prototype-reaching segment, with missing paths
  * omitted. Intermediate containers are newly created (as arrays when at least one selected child
  * is an index of the source array), while values at the end of each path come directly from the source
- * and are not copied. Tuples of individual plain keys produce precise result types; union keys and
- * index signatures produce partial results.
+ * and are not copied. For lists of plain keys on records and known array keys, the result type
+ * exposes only the selected keys, each optional because the property might be absent or inherited.
+ * When the types cannot resolve the paths, nested properties are optional too.
+ * Selecting an index inside a string produces an object with the selected character.
  * @param obj The object to read.
  * @param paths A {@link Paths} value. All paths are validated before reading `obj`.
  * @returns A new object.
@@ -110,30 +224,21 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * pick({ list: [{ id: 1, x: 2 }] }, ["list[0].id"]); // { list: [{ id: 1 }] }
  * ```
  */
-export function pick<T extends object, const P extends readonly PlainKey<T>[]>(
-	obj: T &
-		(T extends readonly unknown[]
-			? never
-			: string extends keyof T
-				? never
-				: number extends keyof T
-					? never
-					: symbol extends keyof T
-						? never
-						: unknown),
+export function pick<T extends object, const P extends FlatPaths<NoInfer<T>>>(
+	obj: T,
 	paths: P,
-): number extends P["length"]
-	? Partial<Pick<T, P[number]>>
-	: true extends {
-				[I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]]
-					? false
-					: true;
-			}[number]
-		? Partial<T>
-		: Pick<T, P[number]>;
-/** {@link pick} with paths or keys that cannot determine an exact set of properties. */
-export function pick<T>(obj: T, paths: Paths): Partial<T>;
-export function pick<T>(obj: T, paths: Paths): Partial<T> {
+): PickedKeys<T, P[number]>;
+/** {@link pick} with flat paths naming declared array properties. */
+export function pick<
+	T extends readonly unknown[],
+	const P extends ArrayFlatPath<NoInfer<T>>,
+>(obj: T, paths: P | readonly P[]): PickedKeys<T, P>;
+/** {@link pick} with paths or keys that cannot determine the selected properties. */
+export function pick<T, const P extends Paths = Paths>(
+	obj: T,
+	paths: P,
+): PathResult<T, StringProjection<P extends readonly Path[] ? P[number] : P>>;
+export function pick(obj: unknown, paths: Paths): unknown {
 	const list = toPathList(paths);
 	const root: Trie = { out: {} };
 	const selected: { parts: PropertyKey[]; nodes: Trie[]; value: unknown }[] =
@@ -189,7 +294,7 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 			growArray(out, value, parent.kids?.size ?? 0);
 		else writeKey(out, key, value);
 	}
-	return root.out as Partial<T>;
+	return root.out;
 }
 
 /** An own `toJSON` function or accessor, which a copy would lose or keep bound to the source. */
@@ -358,9 +463,10 @@ function omitIn(value: object, trie: Trie): object {
  * properties as own data properties. Arrays keep their length and holes, including holes left by
  * omitted elements. Paths can also omit named or symbol properties of arrays or their descendants.
  * Plain objects and arrays along each path are also copied so `obj` is never modified; every other
- * value is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples
- * of individual plain keys produce precise result types; union keys and index signatures produce
- * partial results.
+ * value is kept by reference. A null-prototype object is copied as a null-prototype object.
+ * Result properties are optional. A plain key is excluded from the result type only when
+ * every possible tuple of paths selects it for omission. When the types cannot resolve the paths,
+ * nested properties are optional too. A nullish input returns an empty plain object.
  * @param obj A plain object or array.
  * @param paths A {@link Paths} value. All paths are validated before reading `obj`.
  * @returns A new plain object or array.
@@ -375,38 +481,18 @@ function omitIn(value: object, trie: Trie): object {
  * omit({ user: { name: "a", password: "p" } }, "user.password"); // { user: { name: "a" } }
  * ```
  */
-export function omit<T extends object, const P extends readonly PlainKey<T>[]>(
-	obj: T &
-		(T extends readonly unknown[]
-			? never
-			: string extends keyof T
-				? never
-				: number extends keyof T
-					? never
-					: symbol extends keyof T
-						? never
-						: unknown),
+export function omit<T extends object, const P extends FlatPaths<NoInfer<T>>>(
+	obj: T,
 	paths: P,
-): number extends P["length"]
-	? Partial<Omit<T, P[number]>>
-	: true extends {
-				[I in keyof P]: P[I][] extends { [K in P[I]]: K[] }[P[I]]
-					? false
-					: true;
-			}[number]
-		? Partial<T>
-		: Omit<T, P[number]>;
-/** {@link omit} with paths or keys that cannot determine an exact set of properties. */
+): OmittedKeys<T, P>;
+/** {@link omit} with paths or keys that cannot determine the omitted properties. */
 export function omit<T extends object>(
 	obj: T | null | undefined,
 	paths: Paths,
-): Partial<T>;
-export function omit<T extends object>(
-	obj: T | null | undefined,
-	paths: Paths,
-): Partial<T> {
+): PathResult<T>;
+export function omit(obj: object | null | undefined, paths: Paths): object {
 	const list = toPathList(paths);
-	if (obj === null || obj === undefined) return {} as Partial<T>;
+	if (obj === null || obj === undefined) return {};
 	if (!isOmitContainer(obj))
 		throw new TypeError("omit takes a plain object or array");
 	const trie: Trie = {};
@@ -414,14 +500,15 @@ export function omit<T extends object>(
 		const parts = list[i];
 		if (parts.length > 0) nodeAt(trie, parts).leaf = true;
 	}
-	return guardDepth(() => omitIn(obj, trie)) as Partial<T>;
+	return guardDepth(() => omitIn(obj, trie));
 }
 
 /**
  * Returns a new plain object containing the own enumerable string keys of `obj` for which
  * `predicate` returns a truthy value.
+ * Check `Object.hasOwn(result, key)` for names such as `toString` that the result can inherit.
  * @param obj The object to read.
- * @param predicate Called with `(value, key, obj)`.
+ * @param predicate Called with `(value, key, obj)`, with numeric keys passed as strings.
  * @returns A new object.
  * @example
  * ```ts
@@ -430,38 +517,7 @@ export function omit<T extends object>(
  */
 export function pickBy<T extends object>(
 	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link pickBy} with an element-typed callback when additional string properties fit the element type. */
-export function pickBy<T extends readonly unknown[]>(
-	obj:
-		| (T &
-				([
-					T extends readonly unknown[]
-						? T[Exclude<
-								keyof T & string,
-								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
-							>]
-						: never,
-				] extends [T[number]]
-					? unknown
-					: never))
-		| null
-		| undefined,
-	predicate: (value: T[number], key: string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link pickBy} also accepts callbacks typed with the original string keys. */
-export function pickBy<
-	T extends object,
-	Predicate extends (
-		value: T[keyof T],
-		key: keyof T & string,
-		obj: T,
-	) => unknown = (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
->(obj: T | null | undefined, predicate: Predicate): PickedBy<T>;
-export function pickBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
+	predicate: EnumerableCallback<T, unknown>,
 ): PickedBy<T> {
 	return selectBy(obj, predicate, true);
 }
@@ -469,8 +525,9 @@ export function pickBy<T extends object>(
 /**
  * Returns a new plain object containing the own enumerable string keys of `obj` for which
  * `predicate` returns a falsy value (the complement of {@link pickBy}).
+ * Check `Object.hasOwn(result, key)` for names such as `toString` that the result can inherit.
  * @param obj The object to read.
- * @param predicate Called with `(value, key, obj)`.
+ * @param predicate Called with `(value, key, obj)`, with numeric keys passed as strings.
  * @returns A new object.
  * @example
  * ```ts
@@ -479,45 +536,14 @@ export function pickBy<T extends object>(
  */
 export function omitBy<T extends object>(
 	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link omitBy} with an element-typed callback when additional string properties fit the element type. */
-export function omitBy<T extends readonly unknown[]>(
-	obj:
-		| (T &
-				([
-					T extends readonly unknown[]
-						? T[Exclude<
-								keyof T & string,
-								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
-							>]
-						: never,
-				] extends [T[number]]
-					? unknown
-					: never))
-		| null
-		| undefined,
-	predicate: (value: T[number], key: string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link omitBy} also accepts callbacks typed with the original string keys. */
-export function omitBy<
-	T extends object,
-	Predicate extends (
-		value: T[keyof T],
-		key: keyof T & string,
-		obj: T,
-	) => unknown = (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
->(obj: T | null | undefined, predicate: Predicate): PickedBy<T>;
-export function omitBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
+	predicate: EnumerableCallback<T, unknown>,
 ): PickedBy<T> {
 	return selectBy(obj, predicate, false);
 }
 
 function selectBy<T extends object>(
 	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
+	predicate: EnumerableCallback<T, unknown>,
 	keepTruthy: boolean,
 ): PickedBy<T> {
 	const out = {} as PickedBy<T>;
@@ -526,8 +552,9 @@ function selectBy<T extends object>(
 	for (const key of Object.keys(record)) {
 		const value = record[key];
 		if (
-			Boolean(predicate(value as T[keyof T], key as keyof T & string, obj)) ===
-			keepTruthy
+			Boolean(
+				predicate(value as EnumerableValue<T>, key as EnumerableName<T>, obj),
+			) === keepTruthy
 		)
 			writeKey(out, key, value);
 	}
