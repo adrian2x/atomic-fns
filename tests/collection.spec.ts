@@ -227,6 +227,41 @@ describe("keys, values, entries", () => {
 		expect(entries(foreign)).toEqual([[1, 2]]);
 	});
 
+	it("read structural Map and Set proxies through their iterators", () => {
+		const nativeMap = new Map([["x", 3]]);
+		const nativeSet = new Set(["y"]);
+		const withoutSlots = <C extends object>(source: C): C =>
+			new Proxy(source, {
+				get(target, key) {
+					const member: unknown = Reflect.get(target, key);
+					return typeof member === "function" ? member.bind(target) : member;
+				},
+			});
+		const mapProxy: ReadonlyMap<string, number> = withoutSlots(nativeMap);
+		const setProxy: ReadonlySet<string> = withoutSlots(nativeSet);
+
+		for (const source of [nativeMap, mapProxy]) {
+			expectTypeOf(keys(source)).toEqualTypeOf<(string | number)[]>();
+			expectTypeOf(values(source)).toEqualTypeOf<
+				(number | [string, number])[]
+			>();
+			expect(entries(source)).toEqual(
+				source === nativeMap ? [["x", 3]] : [[0, ["x", 3]]],
+			);
+		}
+		for (const source of [nativeSet, setProxy]) {
+			expectTypeOf(keys(source)).toEqualTypeOf<(string | number)[]>();
+			expectTypeOf(values(source)).toEqualTypeOf<string[]>();
+			expect(entries(source)).toEqual(
+				source === nativeSet ? [["y", "y"]] : [[0, "y"]],
+			);
+		}
+		expect(map(mapProxy, (value, key) => `${key}=${value}`)).toEqual(["0=x,3"]);
+		expect(map(Array.from(mapProxy.values()), (value) => value * 2)).toEqual([
+			6,
+		]);
+	});
+
 	it("treats a tagless Map and Set as empty records after reparenting", () => {
 		const nativeMap = Object.setPrototypeOf(new Map([["x", 1]]), null);
 		const nativeSet = Object.setPrototypeOf(new Set(["x"]), Object.prototype);
@@ -899,11 +934,11 @@ describe("minBy, maxBy, sumBy and meanBy", () => {
 			["b", max],
 			["c", -max],
 		]);
-		const calls: string[] = [];
+		const calls: (string | number)[] = [];
 		const result = meanBy(source, (value, key, collection) => {
 			expect(collection).toBe(source);
 			calls.push(key);
-			return value;
+			return typeof value === "number" ? value : value[1];
 		});
 		expect(result).toBe(max / 3);
 		expect(calls).toEqual(["a", "b", "c"]);

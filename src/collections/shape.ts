@@ -15,7 +15,9 @@ export type Collection = object | string | null | undefined;
 
 /**
  * The key a collection helper passes for `C`: an index for arrays, typed arrays, strings and other
- * iterables; the map key for a `Map`; the value for a `Set`; and an own string key otherwise.
+ * iterables; the map key for a native `Map`; the value for a native `Set`; and an own string key
+ * otherwise. Map and Set types also admit numeric positions because they can describe iterables
+ * without native slots.
  * @example
  * ```ts
  * const key: CollectionKey<Map<number, string>> = 1042;
@@ -24,9 +26,9 @@ export type Collection = object | string | null | undefined;
 export type CollectionKey<C> = C extends string
 	? number
 	: C extends ReadonlyMap<infer K, unknown>
-		? K
+		? K | number
 		: C extends ReadonlySet<infer V>
-			? V
+			? V | number
 			: C extends Iterable<unknown>
 				? number
 				: C extends object
@@ -35,7 +37,8 @@ export type CollectionKey<C> = C extends string
 
 /**
  * The value a collection helper passes for `C`: an element, a code point, a map value, a set
- * member, or an own property value.
+ * member, or an own property value. Map and Set types include both the native values and the
+ * elements yielded by their iterators. Pass `Array.from(source.values())` to use only the values.
  * @example
  * ```ts
  * const count: CollectionValue<Map<string, number>> = 3;
@@ -43,18 +46,18 @@ export type CollectionKey<C> = C extends string
  */
 export type CollectionValue<C> = C extends string
 	? string
-	: C extends ReadonlyMap<unknown, infer V>
-		? V
-		: C extends Iterable<infer V>
-			? V
-			: C extends object
-				? [keyof C] extends [never]
-					? unknown
-					: C[keyof C]
-				: never;
+	: C extends Iterable<infer Item>
+		? C extends ReadonlyMap<unknown, infer V> | ReadonlySet<infer V>
+			? Item | V
+			: Item
+		: C extends object
+			? [keyof C] extends [never]
+				? unknown
+				: C[keyof C]
+			: never;
 
 /**
- * `(value, key, collection)`, as `Map.prototype.forEach` passes them.
+ * `(value, key, collection)`, with the value and key determined by the collection's shape.
  * @example
  * ```ts
  * const label: CollectionCallback<Map<string, number>, string> = (value, key) =>

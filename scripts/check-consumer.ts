@@ -127,6 +127,7 @@ function typeProbes(
 
 // Exercise inference and extracted signatures against the declarations in the tarball.
 const compatibilityCalls = `
+import { entries, filter, includes, keys, map, partition, reduce, values } from "atomic-fns/collections";
 import { compose, flow } from "atomic-fns/function";
 import { get, type Path } from "atomic-fns";
 import { has, invert, mapKeys, mapValues, omit, omitBy, type Paths, type PickedBy, pick, pickBy, type PlainKey, set, unset } from "atomic-fns/object";
@@ -430,6 +431,40 @@ get(pathSource, true);
 pick(pathSource, Object(1) as Number);
 // @ts-expect-error A null path entry is invalid.
 omit(pathSource, [null]);
+
+const nativeMap = new Map([["pending", 3]]);
+declare const structuralMap: ReadonlyMap<string, number>;
+declare const structuralSet: ReadonlySet<"ready">;
+type MapValue = number | [string, number];
+exact<MapValue[]>()(values(nativeMap));
+exact<[string | number, MapValue][]>()(entries(structuralMap));
+exact<("ready" | number)[]>()(keys(structuralSet));
+exact<"ready"[]>()(values(structuralSet));
+includes(structuralMap, ["pending", 3]);
+exact<number[]>()(filter(structuralMap, (value) => typeof value === "number"));
+exact<[number[], [string, number][]]>()(partition(nativeMap, (value) => typeof value === "number"));
+exact<MapValue>()(reduce(nativeMap, (acc, value) => typeof value === "number" ? value : acc));
+
+declare const collection: typeof nativeMap | typeof structuralMap | typeof structuralSet | Iterable<boolean>;
+map(collection, (value, key, source) => {
+	exact<MapValue | "ready" | boolean>()(value);
+	exact<string | number>()(key);
+	exact<typeof collection>()(source);
+});
+exact<[number, boolean][]>()(entries(new Set([true]).values()));
+exact<[number, number][]>()(entries([1, 2]));
+exact<[number, string][]>()(entries("ab"));
+exact<[string, number | boolean][]>()(entries({ pending: 3, open: true }));
+
+// @ts-expect-error Map values can be entry tuples.
+const mapNumbers: number[] = values(nativeMap);
+// @ts-expect-error A Map callback must also accept entry tuples.
+map(structuralMap, onlyNumber);
+// @ts-expect-error Set keys can be iterator positions.
+const setMembers: string[] = keys(structuralSet);
+exact<number[]>()(map(Array.from(structuralMap.values()), (value) => value * 2));
+exact<[number, [string, number]][]>()(entries(nativeMap.entries()));
+exact<[number, "ready"][]>()(entries(structuralSet.values()));
 `;
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));

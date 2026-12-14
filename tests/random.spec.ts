@@ -275,9 +275,10 @@ describe("sample, sampleSize and shuffle shapes", () => {
 
 	it("type the values they return by the collection shape", () => {
 		const map = new Map([["a", 1]]);
-		expectTypeOf(sample(map)).toEqualTypeOf<number | undefined>();
-		expectTypeOf(sampleSize(map, 1)).toEqualTypeOf<number[]>();
-		expectTypeOf(shuffle(map)).toEqualTypeOf<number[]>();
+		type MapValue = number | [string, number];
+		expectTypeOf(sample(map)).toEqualTypeOf<MapValue | undefined>();
+		expectTypeOf(sampleSize(map, 1)).toEqualTypeOf<MapValue[]>();
+		expectTypeOf(shuffle(map)).toEqualTypeOf<MapValue[]>();
 		expectTypeOf(shuffle({ a: 1, b: "x" })).toEqualTypeOf<
 			(string | number)[]
 		>();
