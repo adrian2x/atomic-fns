@@ -22,7 +22,7 @@ Supported runtimes: Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at Baselin
 6. **Value types are modeled on Temporal.** `Decimal` and `Currency` have `static compare(a, b)` for use with sorts and collections, along with the instance methods `compare`, `equals`, `lessThan`, `lessThanOrEqual`, `greaterThan`, `greaterThanOrEqual`, `toString`, `toJSON` and `toLocaleString`. Their `valueOf` throws `TypeError` so `<` and `+` cannot silently coerce them. They have no `clone`, `hash` or `Symbol.toPrimitive`.
 7. **Native errors.** `TypeError` is thrown for a value of the wrong type, and `RangeError` for a value out of range or in conflict (a bad index, a currency mismatch, division by zero, a depth limit). A helper that stands in for a native decoder throws what the native API throws: `fromBase64` and `fromHex` throw `SyntaxError` for malformed text, as `Uint8Array.fromBase64` and `Uint8Array.fromHex` do. There are no custom error classes.
 8. **Hostile input.** Path reads treat `__proto__`, `constructor` and `prototype` segments as missing unless they are own data properties of a non-function object. `set` and `unset` refuse these segments unless they are own data properties of a plain object or array, and also refuse inherited intermediate steps. `set` writes a terminal `constructor` or `prototype` as an own data property, refusing existing own accessors and non-writable properties. `merge` defines these keys as own data properties and refuses to replace an own `constructor` function with an object. `defaultsDeep` fills `constructor` and `prototype` as own data properties, skips `__proto__` unless the target has a null prototype, and never descends into inherited values. Deep walks (`isEqual`, `isMatch`, `matches`, `cloneDeep`, `merge`, `defaultsDeep`, `omit`, `flattenObject`, `stableStringify`) handle cycles and throw a `RangeError` past 1000 levels of nesting instead of overflowing the stack; `flattenObject` and `stableStringify` throw `TypeError` on a cycle, as `JSON.stringify` does. `hash` reads at most 8 levels below the root and counts deeper structure only by its kind, so it never throws on deep input. Nothing allocates from an attacker-chosen length.
-9. **Small public surface.** Export what users call. Internals stay in `src/internal/` and are not exported. Every export has JSDoc with an example, and `deno doc --lint` passes.
+9. **Small public surface.** Export what users call. Internals stay in `src/internal/` and are not exported. Every public export has JSDoc, with examples checked by the rendered example command.
 
 ## Helpers
 
@@ -33,7 +33,7 @@ These helpers work on plain objects, arrays, strings, `Map`, `Set`, any other it
 | Shape | Key | Value | Order |
 |---|---|---|---|
 | plain object or other non-iterable object | own enumerable string key | its value | `Object.keys` order |
-| array or typed array | index (number) | element | index order; holes are skipped, as in `forEach` |
+| array or typed array | index (number) | element | index order, skipping holes |
 | string | code point index (number) | code point (string) | code point order |
 | `Map` | map key | map value | insertion order |
 | `Set` | the value (as in `Set.prototype.keys`) | the value | insertion order |
@@ -52,7 +52,7 @@ Callbacks receive `(value, key, collection)`.
 - `get(obj, path, defaultValue?)`, `set(obj, path, value)`, `has(obj, path)` and `unset(obj, path)` use lodash argument order. A path is a dotted string with `[0]` and `['key']` segments, or an array of keys. `set` creates plain objects, or arrays for integer segments.
 - `pick(obj, paths)`, `omit(obj, paths)`, `pickBy(obj, predicate)`, `omitBy(obj, predicate)`.
 - `merge(target, ...sources)` (deep merge that mutates and returns `target`; plain objects and arrays merge, while other values replace), `defaults(obj, ...sources)` (fills keys that are `undefined`) and `defaultsDeep`.
-- `cloneDeep(value)`: copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `ArrayBuffer`, `DataView` and boxed primitives, preserving their prototype, symbol keys and Map key identity. Other class instances and functions are kept by reference (this is documented; `structuredClone` throws on them, and lodash produces broken copies).
+- `cloneDeep(value)`: copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, buffers, `DataView` and boxed primitives, preserving their prototypes, own enumerable symbol keys and Map key identity. Typed arrays and `DataView` instances are fixed-length snapshots, including over resizable or growable buffers. View offsets and lengths are preserved when readable. Other class instances, functions and errors are kept by reference. `structuredClone` can copy ordinary class data as a plain object and supports standard Error objects.
 - `isEqual(a, b)`: compares the types above by content (SameValueZero at the leaves, `Map` and `Set` by key membership then value). Other class instances compare by identity, so `isEqual(new Decimal('1'), new Decimal('2'))` is false. `isEqualWith(a, b, customizer)` lets callers compare their own types (return `undefined` to fall through).
 - `isMatch(obj, source)`, `matches(source)`: check that `obj` has every path in `source` with an `isEqual` value; arrays in `source` match as subsets, as in lodash.
 - `isPlainObject`, `flattenObject(obj, { delimiter })`, `invert`, `mapKeys`, `mapValues`.
@@ -72,6 +72,8 @@ Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), 
 
 `sleep(ms, { signal })`, `timeout(promise, ms, { signal })` (rejects with a `DOMException` named `TimeoutError`, as `AbortSignal.timeout` does) and `retry(fn, { retries, minDelay, maxDelay, factor, jitter, signal, shouldRetry })`.
 
+When cancelled, `retry` rejects with the abort reason after an in-flight attempt or retry decision settles. Jitter scales the backoff by a factor from 0.5 up to 1, with floating-point rounding able to reach 1.
+
 ### `atomic-fns/string`
 
 `words` (Unicode-aware, splits `fooBar` and `HTTPServer`), `camelCase`, `kebabCase`, `snakeCase`, `pascalCase`, `startCase`, `capitalize`, `deburr`, `slugify` and `truncate(str, { length, omission })` (never splits a grapheme). Each helper converts its text argument as lodash's `toString` does: `null` and `undefined` become `''`, and any other value goes through `String`.
@@ -84,21 +86,27 @@ Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), 
 
 `random(min?, max?, { float })`, `randomInt(min, max)`, `sample`, `sampleSize` and `shuffle`. These helpers use `Math.random` unless given `{ random }`.
 
+The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampling over an inclusive range of safe integers. After 64 rejected draws it returns the upper bound, introducing bias toward that bound even with a uniform source.
+
 ### `atomic-fns/id`
 
-`uniqueId()`, `uuid()` (v4; uses `crypto.randomUUID` when available, otherwise `getRandomValues`), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`.
+`uniqueId()`, `uuid()` (v4, using `crypto.randomUUID` when available or `crypto.getRandomValues` in insecure contexts), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
+
+`uuidv7` preserves creation order within one module instance, including through clock rollback. Sequence exhaustion advances the timestamp by a millisecond. A timestamp above the unsigned 48-bit limit throws `RangeError` before updating the ordering state.
 
 ### `atomic-fns/hash`
 
 `hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`), `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does) and `digest(algorithm, data)` (hex string over `crypto.subtle`; throws `TypeError` when `crypto.subtle` is missing).
 
+Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
+
 ### `atomic-fns/encoding`
 
-`toBase64`, `fromBase64`, `toHex` and `fromHex` support `Uint8Array` and UTF-8 strings, with a base64url option. They use native `Uint8Array` methods when available and a fallback otherwise. Malformed input throws `SyntaxError`, as the native methods do.
+The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The decoders return bytes and throw SyntaxError for malformed text. The helpers use native Uint8Array codecs where available and portable fallbacks elsewhere.
 
 ### `atomic-fns/is`
 
-`isArrayLike`, `isError` (until `Error.isError` is Baseline), `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). Plain `typeof` and `instanceof` checks are not re-exported.
+`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). `isError` uses `Error.isError` where available. Its object-tag fallback can accept a spoofed error tag and misses `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
 
 ## `atomic-fns/decimal`
 
@@ -110,9 +118,12 @@ Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), 
 
 This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with range queries, `at`, `rank` and O(1) `clone`), `SortedSet`, `SplayTree`, `Heap`, `Deque`, `LRUCache`, `Trie` and `FrozenSet`, along with `bisect`, `bisectLeft`, `bisectRight`, `insort`, `insortLeft` and `binarySearch`. Each sorted structure takes an optional comparator (defaulting to rule 4). `Heap`, `Deque` and `FrozenSet` use SameValueZero for membership. These structures follow native `Map`/`Set` method names where the concept matches (`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach`, `[Symbol.iterator]`). `Deque` is indexed like an array, so it follows Array's method names instead (`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)`, `includes`), with `keys` returning indices and no `has` or `delete`. The shared base classes are internal.
 
+`SortedMap` read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for `k` entries in a nonempty range. `FrozenSet` uses indexed presence before switching to own enumerable keys across long stretches of holes, adding `undefined` at the first hole. It honors custom iterators.
+
 ## Repository
 
 - One package: the root `package.json` defines the npm name and exports, and the root `deno.json` defines the JSR name and exports. `src/<area>/` holds each subpath, `src/index.ts` exports everything from the root, and `tests/` mirrors `src/`.
 - One Biome config, one `tsconfig.json` with `tsconfig.build.json` for the build, and one vitest config for `tests/**/*.spec.ts`.
+- The build targets ES2024. CI checks Node 24.22.3, Node 26.13.1 and the latest Node 26.x, tests packed consumers on TypeScript 6.0.3 and 7.0.2, and smoke-tests Deno 2.9.6, the latest Bun, and Chromium, Firefox and WebKit pages and dedicated workers.
 - A GitHub release tagged `v<version>` publishes the package to npm with trusted publishing and to JSR.
 - `atomic-fns` 1.x lives on the `1.x` branch.
