@@ -268,7 +268,9 @@ export function isSharedBuffer(
 	const tag = nativeTag(value);
 	return (
 		tag === "[object SharedArrayBuffer]" ||
-		(tag === "[object Object]" && hasSlot(value, "[object SharedArrayBuffer]"))
+		// The caller already knows this is a buffer, so any other tag gets the exact probe.
+		(tag !== "[object ArrayBuffer]" &&
+			hasSlot(value, "[object SharedArrayBuffer]"))
 	);
 }
 

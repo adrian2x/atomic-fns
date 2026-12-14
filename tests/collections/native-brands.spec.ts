@@ -341,3 +341,16 @@ it("reads a Map moved onto an unrelated tagged class as that class, as in 2.0", 
 	expect(size(moved)).toBe(0);
 	expect(cloneDeep(moved)).toBe(moved);
 });
+
+it("reads bytes from a foreign buffer subclass with its own tag", () => {
+	const buffer = runInNewContext(
+		'new (class extends ArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1)',
+	) as ArrayBuffer;
+	expect(toHex(buffer)).toBe("00");
+	const shared = runInNewContext(
+		'const b = new (class extends SharedArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1); new Uint8Array(b)[0] = 7; b',
+	) as SharedArrayBuffer;
+	const copy = cloneDeep(new Uint8Array(shared));
+	expect(copy[0]).toBe(7);
+	expect(copy.buffer).not.toBe(shared);
+});
