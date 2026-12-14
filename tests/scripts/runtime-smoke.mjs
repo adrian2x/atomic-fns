@@ -1,5 +1,7 @@
 import * as arrayExports from "../../dist/array/index.js";
+import * as asyncExports from "../../dist/async/index.js";
 import * as collectionsExports from "../../dist/collections/index.js";
+import * as functionExports from "../../dist/function/index.js";
 import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
 import * as objectExports from "../../dist/object/index.js";
@@ -59,6 +61,8 @@ const removedObject = [
 	"defaults",
 	"matches",
 ];
+const removedFunction = ["curry", "compose", "flow", "once"];
+const removedAsync = ["sleep", "timeout"];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -82,10 +86,14 @@ for (const [entry, exports, removed] of [
 			...removedArray,
 			...removedCollections,
 			...removedObject,
+			...removedFunction,
+			...removedAsync,
 		],
 	],
 	["atomic-fns/array", arrayExports, removedArray],
+	["atomic-fns/async", asyncExports, removedAsync],
 	["atomic-fns/collections", collectionsExports, removedCollections],
+	["atomic-fns/function", functionExports, removedFunction],
 	["atomic-fns/object", objectExports, removedObject],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],

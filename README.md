@@ -531,35 +531,12 @@ const settings = parseSettings('{"theme":"dark"}');
 parseSettings('{"theme":"dark"}') === settings; // true
 ```
 
-`once` runs a function on the first call and returns its result on later calls. Reentrant calls, and
-calls after the first call threw, return `undefined`. `curry` collects arguments across calls.
-`flow` composes left to right; `compose` goes right to left.
+Replace `curry` with explicit parameter closures or `bind` for leading arguments. Use nested
+calls for `flow` and `compose`, or `reduce` and `reduceRight` respectively for a list of compatible
+stages. Keep an initialization flag and result in local state for `once`. Use explicit signatures
+or `Parameters` and `ReturnType` in place of `Curried` and `LooseFunction`.
 
-```ts
-import { flow } from "atomic-fns/function";
-
-const normalizeName = flow(
-	(name: string) => name.trim(),
-	(name: string) => name.toLowerCase(),
-);
-normalizeName(" Alex "); // "alex"
-```
-
-### Wait, time out and retry
-
-`sleep`, `timeout` and `retry` in `atomic-fns/async` accept an `AbortSignal` through `{ signal }`.
-`sleep` rejects with `signal.reason` on abort.
-
-```ts
-import { sleep, timeout } from "atomic-fns/async";
-
-const controller = new AbortController();
-await sleep(100, { signal: controller.signal });
-await timeout(Promise.resolve({ status: "paid" }), 5000); // { status: "paid" }
-```
-
-`timeout` settles as its promise does, or rejects with a `DOMException` named `TimeoutError`. It
-stops waiting, but doesn't cancel the work; pass the work its own signal to cancel it.
+### Retry work
 
 `retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
 by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
@@ -581,6 +558,17 @@ await retry(
 `shouldRetry(error, attempt)` decides which errors get another attempt. On abort, `retry` rejects
 with `signal.reason` after any in-flight attempt or retry decision settles. Give each fetch its own
 deadline to abort a slow attempt: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
+
+On Node, replace `sleep(ms, { signal })` with `setTimeout(ms, undefined, { signal })` from
+`node:timers/promises`. On abort, Node rejects with an `AbortError` whose `cause` is the signal's
+reason. Elsewhere, wrap a timer in a promise and clear the timer on abort.
+
+Replace `timeout` with `AbortSignal.timeout(ms)` for work that accepts a signal. To support caller
+cancellation too, pass `AbortSignal.any([signal, AbortSignal.timeout(ms)])`. A deadline signal alone
+doesn't keep Node running. To stop waiting for an existing promise, race it against a promise that
+rejects on a regular `setTimeout` or on caller abort. Check for prior abort and reject with
+`signal.reason` on cancellation. Clear the timer and remove the listener in `finally`. The original
+work can continue. Use the timer or operation's options in place of `SleepOptions` and `TimeoutOptions`.
 
 ## Strings and numbers
 

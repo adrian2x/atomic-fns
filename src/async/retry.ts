@@ -1,6 +1,29 @@
 import { assertFunction } from "../function/shared.ts";
 import { timerWait } from "../internal/timer.ts";
-import { sleep } from "./sleep.ts";
+
+function waitForRetry(
+	ms: number,
+	source: AbortSignal | undefined,
+): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		const delay = timerWait(ms, "ms");
+		// Abort propagation to dependent signals does not rely on the input's public event.
+		const signal = source && AbortSignal.any([source]);
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, delay);
+	});
+}
 
 /**
  * Options for {@link retry}.
@@ -39,8 +62,7 @@ export interface RetryOptions {
  * `jitter` is enabled. Floating-point rounding can reach the upper endpoint. `fn` receives the
  * attempt number, starting at 1. After the last retry, or when `shouldRetry` returns `false`, the
  * promise rejects with the error `fn` threw. An aborted `signal` rejects with its `reason` during a
- * wait or once the running attempt or retry decision settles. Delays are checked as in
- * {@link sleep}: negative values clamp to 0.
+ * wait or once the running attempt or retry decision settles. Negative delays clamp to 0.
  * @param fn The work to try; may return a value or a promise.
  * @param options Backoff, `signal` and `shouldRetry` options.
  * @returns A promise for the first successful result.
@@ -105,7 +127,7 @@ export function retry<T>(
 					}
 				}
 				const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
-				await sleep(delay, { signal });
+				await waitForRetry(delay, signal);
 				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
 				backoff = Math.min(maxDelay, backoff * factor);
 			}

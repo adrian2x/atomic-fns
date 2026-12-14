@@ -126,47 +126,6 @@ function typeProbes(
 	return probes;
 }
 
-// Exercise inference and extracted signatures against the declarations in the tarball.
-const compatibilityCalls = `
-import { compose, flow } from "atomic-fns/function";
-
-type Stage = (value: unknown) => unknown;
-type Stages = (Stage | readonly Stage[])[];
-const flowArgs: Parameters<typeof flow> = [];
-const composeArgs: Parameters<typeof compose> = [(value) => value, [(value) => value]];
-const stages: Stages = [...flowArgs, ...composeArgs];
-flow(...stages)(1);
-compose(...stages)(1);
-const add = (value: number) => value + 1;
-const homogeneous = [add, add] as const;
-const oldFlow: number = flow<number>(homogeneous, add)(1);
-const oldCompose: number = compose(homogeneous, add)(1);
-const constantFlow: number = flow([() => 1])(2);
-const constantCompose: number = compose([() => 1])(2);
-const contextualFlow: number = flow([add, (value) => value * 2])(1);
-const contextualCompose: number = compose([(value) => value * 2, add])(1);
-const toText = (value: number, suffix: string) => value + suffix;
-const length = (value: string) => value.length;
-// Explicit instantiation must still expose the legacy positional tuples.
-const specializeFlow1: Parameters<typeof flow<[number, string], string>> = [toText];
-const specializeFlow2: Parameters<typeof flow<[number, string], string, number>> = [toText, length];
-const specializeFlow3: Parameters<typeof flow<[number, string], string, number, number>> = [toText, length, add];
-const specializeFlow4: Parameters<typeof flow<[number, string], string, number, number, number>> = [...specializeFlow3, add];
-const specializeFlow5: Parameters<typeof flow<[number, string], string, number, number, number, number>> = [...specializeFlow4, add];
-const specializeFlow6: Parameters<typeof flow<[number, string], string, number, number, number, number, number>> = [...specializeFlow5, add];
-const specializeCompose1: Parameters<typeof compose<[number, string], string>> = [toText];
-const specializeCompose2: Parameters<typeof compose<[number, string], string, number>> = [length, toText];
-const specializeCompose3: Parameters<typeof compose<[number, string], string, number, number>> = [add, ...specializeCompose2];
-const specializeCompose4: Parameters<typeof compose<[number, string], string, number, number, number>> = [add, ...specializeCompose3];
-const specializeCompose5: Parameters<typeof compose<[number, string], string, number, number, number, number>> = [add, ...specializeCompose4];
-const specializeCompose6: Parameters<typeof compose<[number, string], string, number, number, number, number, number>> = [add, ...specializeCompose5];
-
-const forward: (value: number, suffix: string) => boolean =
-	flow([toText, length, (value) => value > 2]);
-const backward: (value: number, suffix: string) => boolean =
-	compose([(value) => value > 2, length, toText]);
-`;
-
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
 const removedArray = [
 	"zip",
@@ -222,6 +181,15 @@ const removedObject = [
 	"PickedBy",
 	"PlainKey",
 ];
+const removedFunction = [
+	"curry",
+	"compose",
+	"flow",
+	"once",
+	"Curried",
+	"LooseFunction",
+];
+const removedAsync = ["sleep", "timeout", "SleepOptions", "TimeoutOptions"];
 const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
@@ -240,6 +208,8 @@ const removedExportProbes = [
 		...removedArray,
 		...removedCollections,
 		...removedObject,
+		...removedFunction,
+		...removedAsync,
 	].map(
 		(name) =>
 			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
@@ -263,6 +233,14 @@ const removedExportProbes = [
 	...removedCollections.map(
 		(name) =>
 			`export type { ${name} as Collections_${name} } from '${specifier("./collections")}'`,
+	),
+	...removedFunction.map(
+		(name) =>
+			`export type { ${name} as Function_${name} } from '${specifier("./function")}'`,
+	),
+	...removedAsync.map(
+		(name) =>
+			`export type { ${name} as Async_${name} } from '${specifier("./async")}'`,
 	),
 	...removedSubpaths.map(
 		(subpath) => `export type * from '${specifier(subpath)}'`,
@@ -350,10 +328,6 @@ try {
 		].join("\n"),
 	);
 	const include = ["index.ts"];
-	if (pkg.name === "atomic-fns") {
-		writeFileSync(join(app, "compatibility.ts"), compatibilityCalls);
-		include.push("compatibility.ts");
-	}
 	for (const [file, options] of Object.entries(projects)) {
 		writeJson(join(app, file), {
 			compilerOptions: {

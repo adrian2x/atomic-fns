@@ -70,11 +70,13 @@ Use native operations for plain deduplication (`[...new Set(xs)]`), compaction a
 
 ### `atomic-fns/function`
 
-`debounce` (`leading`, `trailing`, `maxWait`) and `throttle` (`leading`, `trailing`), both supporting `cancel`, `flush` and `pending`; `memoize` (`resolver`, plus a replaceable `cache` with the `Map` interface); and `once`, `curry`, `flow` and `compose`.
+`debounce` takes `leading`, `trailing` and `maxWait`. `throttle` takes `leading` and `trailing`.
+Both support `cancel`, `flush` and `pending`. `memoize` takes a `resolver` and exposes a replaceable
+`cache` with the `Map` interface.
 
 ### `atomic-fns/async`
 
-`sleep(ms, { signal })`, `timeout(promise, ms, { signal })` (rejects with a `DOMException` named `TimeoutError`, as `AbortSignal.timeout` does) and `retry(fn, { retries, minDelay, maxDelay, factor, jitter, signal, shouldRetry })`.
+`retry(fn, { retries, minDelay, maxDelay, factor, jitter, signal, shouldRetry })`.
 
 When cancelled, `retry` rejects with the abort reason after an in-flight attempt or retry decision settles. Jitter scales the backoff by a factor from 0.5 up to 1, with floating-point rounding able to reach 1.
 
