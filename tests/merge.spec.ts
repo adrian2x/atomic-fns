@@ -8,17 +8,17 @@ import {
 } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
+it("merge links a source root back to the existing target", () => {
+	const source: { self?: object } = {};
+	source.self = source;
+	const out = merge<{ self?: object }>({ self: {} }, source);
+	expect(out.self).toBe(out);
+});
+
 describe.each([
 	{ name: "merge", combine: merge },
 	{ name: "defaultsDeep", combine: defaultsDeep },
-])("$name source topology", ({ combine }) => {
-	it("links a source root back to the existing target", () => {
-		const source: { self?: object } = {};
-		source.self = source;
-		const out = combine<{ self?: object }>({ self: {} }, source);
-		expect(out.self).toBe(out);
-	});
-
+])("$name source topology", ({ name, combine }) => {
 	it("fills a cyclic child without replacing a read-only property", () => {
 		const source: { self?: object; x: number } = { x: 1 };
 		source.self = source;
@@ -29,16 +29,17 @@ describe.each([
 		expect(child.x).toBe(1);
 	});
 
-	it("links cycles to existing nested targets and keeps sibling copies separate", () => {
+	it("resolves nested cycles and keeps sibling copies separate", () => {
 		const source: { self?: object } = {};
 		source.self = source;
-		const branch: { self?: object } = { self: {} };
+		const child: { self?: object } = {};
+		const branch = { self: child };
 		const out = combine<{ a: typeof branch; b?: typeof branch }>(
 			{ a: branch },
 			{ a: source, b: source },
 		);
 		expect(out.a).toBe(branch);
-		expect(out.a.self).toBe(branch);
+		expect(out.a.self).toBe(name === "merge" ? branch : child);
 		expect(out.b).not.toBe(branch);
 		expect(out.b?.self).toBe(out.b);
 	});
@@ -101,18 +102,75 @@ it("defaultsDeep fills a cyclic child without replacing its getter", () => {
 	};
 	expect(defaultsDeep(target, source)).toBe(target);
 	expect(target.self).toBe(child);
-	expect(child.self).toBe(target);
+	expect(child.self).toBe(child);
 	expect(target).toHaveProperty("ok", 1);
 });
 
-it("defaultsDeep links a cyclic child back to a frozen target", () => {
+it("defaultsDeep fills a cyclic child of a frozen target", () => {
 	const source: { self?: object } = {};
 	source.self = source;
 	const child: { self?: object } = {};
 	const target = Object.freeze({ self: child });
 	expect(defaultsDeep(target, source)).toBe(target);
 	expect(target.self).toBe(child);
-	expect(child.self).toBe(target);
+	expect(child.self).toBe(child);
+});
+
+it("defaultsDeep restores the outer cycle destination after filling existing children", () => {
+	const source: Record<string, unknown> = {};
+	source.self = source;
+	source.peer = source;
+	source.later = { back: source };
+	source.value = 9;
+	const child: Record<string, unknown> = { value: 1 };
+	const peer: Record<string, unknown> = { value: 2 };
+	const target = { self: child, peer, later: {} as { back?: object } };
+
+	expect(defaultsDeep(target, source)).toBe(target);
+	expect(target.self).toBe(child);
+	expect(target.peer).toBe(peer);
+	expect(child.self).toBe(child);
+	expect(peer.self).toBe(peer);
+	expect(child.value).toBe(1);
+	expect(peer.value).toBe(2);
+	expect(target.later.back).toBe(target);
+});
+
+it("defaultsDeep fills a cyclic array returned by an accessor without calling its setter", () => {
+	const source: unknown[] = [];
+	source.push(source, 7);
+	const child: unknown[] = [];
+	const set = vi.fn();
+	const target: unknown[] = [];
+	Object.defineProperty(target, "0", {
+		get: () => child,
+		set,
+	});
+
+	defaultsDeep(target, source);
+	expect(set).not.toHaveBeenCalled();
+	expect(target[0]).toBe(child);
+	expect(child[0]).toBe(child);
+	expect(child[1]).toBe(7);
+});
+
+it("defaultsDeep visits a newly copied pair only once per source argument", () => {
+	const read = vi.fn(() => undefined);
+	const shared = {
+		get leaf() {
+			return read();
+		},
+	};
+	const target = {
+		first: undefined as object | undefined,
+		get alias() {
+			return this.first;
+		},
+	};
+
+	defaultsDeep(target, { first: shared, alias: shared });
+	expect(target.alias).toBe(target.first);
+	expect(read).toHaveBeenCalledTimes(1);
 });
 
 it("merge writes special data keys without reading their getters", () => {
@@ -248,6 +306,9 @@ it("defaultsDeep refuses to fill a nested nonwritable slot", () => {
 		enumerable: false,
 		writable: false,
 	});
+	expect(() =>
+		defaultsDeep(target, { child: { prototype: undefined } }),
+	).toThrow(TypeError);
 });
 
 test.for([
@@ -1052,7 +1113,7 @@ describe("defaultsDeep", () => {
 	});
 
 	it("copies holey arrays and arrays holding undefined to their full length", () => {
-		expect(defaultsDeep({}, { list: [1, undefined, 3] })).toEqual({
+		expect(defaultsDeep({}, { list: [1, undefined, 3] })).toStrictEqual({
 			list: [1, undefined, 3],
 		});
 		const holey = defaultsDeep({}, { list: sparse(3, { 0: 1, 2: 3 }) }) as {
@@ -1070,6 +1131,88 @@ describe("defaultsDeep", () => {
 		});
 	});
 
+	it("writes explicit undefined defaults to missing strings, symbols and indices", () => {
+		const key = Symbol();
+		const target = { defined: 4, list: [1] };
+		const source = {
+			defined: undefined,
+			missing: undefined,
+			nested: { [key]: undefined },
+			list: sparse(4, { 0: undefined, 1: undefined, 3: 7 }),
+		};
+		Object.defineProperty(source, "hidden", { value: undefined });
+
+		expect(defaultsDeep(target, source)).toStrictEqual({
+			defined: 4,
+			missing: undefined,
+			nested: { [key]: undefined },
+			list: sparse(4, { 0: 1, 1: undefined, 3: 7 }),
+		});
+		expect(Object.hasOwn(target, "hidden")).toBe(false);
+	});
+
+	it("applies setter and getter-only rules to explicit undefined defaults", () => {
+		const own = Symbol();
+		const inherited = Symbol();
+		const set = vi.fn();
+		const inheritedSet = vi.fn();
+		const get = vi.fn(() => undefined);
+		const target = Object.create({
+			set [inherited](value: unknown) {
+				inheritedSet(value);
+			},
+			defined: 1,
+		}) as object;
+		Object.defineProperties(target, {
+			[own]: { set },
+			skipped: { get },
+		});
+
+		defaultsDeep(target, {
+			[own]: undefined,
+			[inherited]: undefined,
+			skipped: undefined,
+			defined: undefined,
+		});
+		expect(set).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(inheritedSet).not.toHaveBeenCalled();
+		expect(Object.getOwnPropertyDescriptor(target, inherited)).toStrictEqual({
+			value: undefined,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+		expect(get).not.toHaveBeenCalled();
+		expect(Object.getOwnPropertyDescriptor(target, "skipped")?.get).toBe(get);
+		expect(Object.hasOwn(target, "defined")).toBe(false);
+	});
+
+	it.each([null, Object.prototype])(
+		"uses the protected key rules for explicit undefined defaults with prototype %s",
+		(proto: object | null) => {
+			const target = Object.create(proto) as object;
+			defaultsDeep(target, {
+				["__proto__"]: undefined,
+				constructor: undefined,
+				prototype: undefined,
+			});
+			expect(Object.getPrototypeOf(target)).toBe(proto);
+			expect(Object.keys(target)).toEqual(
+				proto === null
+					? ["__proto__", "constructor", "prototype"]
+					: ["constructor", "prototype"],
+			);
+			for (const key of Object.keys(target)) {
+				expect(Object.getOwnPropertyDescriptor(target, key)).toStrictEqual({
+					value: undefined,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+				});
+			}
+		},
+	);
+
 	it("keeps the null prototype of a container it fills", () => {
 		const bare = defaultsDeep(
 			{},
@@ -1083,10 +1226,6 @@ describe("defaultsDeep", () => {
 		cyclic.self = cyclic;
 		const out = defaultsDeep({}, cyclic) as Record<string, unknown>;
 		expect(out.self).toBe(out);
-		const into = defaultsDeep({ self: {} }, cyclic) as {
-			self: Record<string, unknown>;
-		};
-		expect(into.self).toBe(into);
 	});
 
 	it("refuses a huge sparse source array", () => {

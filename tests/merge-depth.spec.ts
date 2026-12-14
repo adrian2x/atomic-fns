@@ -77,6 +77,20 @@ for (const target of [{}, nest("mixed", 999, {})]) {
 	assert.equal(copied.root, target);
 }
 
+if (name === "defaultsDeep") {
+	const repeated = {};
+	repeated.child = repeated;
+	repeated.back = repeated;
+	exceedsLimit(() => combine(nest("record", 1000, {}), repeated));
+	const bottom = {};
+	const target = nest("record", 999, bottom);
+	assert.equal(combine(target, repeated), target);
+	assert.equal(reach("record", 999, target), bottom);
+	assert.equal(bottom.child, bottom);
+	assert.equal(bottom.back, bottom);
+	assert.equal(target.back, target);
+}
+
 function checkReentry() {
 	exceedsLimit(() => reenter({}, nest("record", 101, 7)));
 	const result = reenter({}, nest("record", 100, 7));

@@ -28,6 +28,7 @@ interface WalkState {
 	readonly pairs: WeakMap<object, WeakSet<object>>;
 	/** Shared across all source arguments in a single call. */
 	readonly budget: RevisitBudget;
+	readonly preserveExisting: boolean;
 }
 
 /** Marks the pair as walked and returns true if it was already marked. */
@@ -53,7 +54,8 @@ interface WalkFrame {
 	readonly parent: WalkFrame | undefined;
 	readonly copy: CopyCompletion | undefined;
 	readonly keys: (string | symbol)[];
-	readonly ownsCopy: boolean;
+	readonly previousCopy: object | undefined;
+	readonly ownsBinding: boolean;
 	next: number;
 }
 
@@ -79,7 +81,10 @@ function writeValue(target: object, key: PropertyKey, value: unknown): void {
 }
 
 function leaveFrame(frame: WalkFrame, state: WalkState): void {
-	if (frame.ownsCopy) state.copies.delete(frame.source);
+	if (frame.ownsBinding) {
+		if (frame.previousCopy === undefined) state.copies.delete(frame.source);
+		else state.copies.set(frame.source, frame.previousCopy);
+	}
 	exitDepth();
 }
 
@@ -90,19 +95,23 @@ function enterFrame(
 	parent?: WalkFrame,
 	copy?: CopyCompletion,
 ): WalkFrame | undefined {
-	if (copy === undefined && markWalked(t, s, state)) return;
+	// A later target getter can return a copy already filled by defaultsDeep.
+	if ((copy === undefined || state.preserveExisting) && markWalked(t, s, state))
+		return;
 	const keys = enumerableKeys(s);
 	state.budget.note(s, keys.length);
 	enterDepth();
-	const ownsCopy = state.copies.get(s) === undefined;
-	if (ownsCopy) state.copies.set(s, t);
+	const previousCopy = state.copies.get(s);
+	const ownsBinding = previousCopy === undefined || state.preserveExisting;
+	if (ownsBinding) state.copies.set(s, t);
 	const frame: WalkFrame = {
 		target: t,
 		source: s,
 		parent,
 		copy,
 		keys,
-		ownsCopy,
+		previousCopy,
+		ownsBinding,
 		next: 0,
 	};
 	try {
@@ -260,7 +269,12 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 			walkInto(
 				target,
 				source,
-				{ copies: new WeakMap(), pairs: new WeakMap(), budget },
+				{
+					copies: new WeakMap(),
+					pairs: new WeakMap(),
+					budget,
+					preserveExisting: false,
+				},
 				mergeKey,
 			);
 		}
@@ -385,7 +399,6 @@ function fillKey(
 		const sv = sourceFirst
 			? sourceValue
 			: (s as Record<PropertyKey, unknown>)[key];
-		if (sv === undefined) return;
 		assertArrayInRange(t, key, sv);
 		if (Array.isArray(sv) || isPlainObject(sv)) {
 			const active = state.copies.get(sv);
@@ -404,19 +417,17 @@ function fillKey(
 		: (s as Record<PropertyKey, unknown>)[key];
 	const sameKind = tvArray ? Array.isArray(sv) : isPlainObject(sv);
 	if (!sameKind) return;
-	const source = sv as object;
-	const active = state.copies.get(source);
-	if (active === undefined || isReadOnly(own))
-		return enterFrame(tv as object, source, state, frame);
-	if (active !== tv) writeValue(t, key, active);
-	return undefined;
+	return enterFrame(tv as object, sv as object, state, frame);
 }
 
 /**
  * {@link defaults}, recursively: when `target` and a source both have a plain object (or both have
- * an array) at a key, the source fills the missing keys inside it. A filled plain object or array
- * is copied with its prototype so `target` never shares it with a source. Cycles point back to
- * the corresponding target container. Filling `__proto__` requires a null-prototype target.
+ * an array) at a key owned by `target`, the existing container keeps its identity and the source
+ * fills its missing keys. Missing containers are copied with their prototypes. A missing back
+ * edge points to the nearest active target container for the same source. Shared source
+ * containers outside a cycle are copied separately where new containers are needed.
+ * An explicit `undefined` fills an eligible target slot, so a missing key can become an own
+ * property. Filling `__proto__` requires a null-prototype target.
  * `constructor` and `prototype` are filled as own data properties, and inherited values are never
  * descended into. For an own getter-only key eligible for descent, the source value is read first.
  * The target getter runs only when that source value is a plain object or array. Only own
@@ -447,6 +458,7 @@ export function defaultsDeep<T extends object>(
 				copies: new WeakMap(),
 				pairs: new WeakMap(),
 				budget,
+				preserveExisting: true,
 			};
 			walkInto(target, source, state, fillKey);
 		}
