@@ -64,7 +64,7 @@ describe("countBy", () => {
 			["beta", 20],
 			["gamma", 30],
 		]);
-		const seen: [number, string, boolean][] = [];
+		const seen: [number | [string, number], string | number, boolean][] = [];
 		const counts = countBy(source, (value, key, collection) => {
 			seen.push([value, key, collection === source]);
 			return key;
@@ -76,7 +76,9 @@ describe("countBy", () => {
 		]);
 		expect(Object.getPrototypeOf(counts)).toBeNull();
 		expect({ ...counts }).toEqual({ alpha: 1, beta: 1, gamma: 1 });
-		expectTypeOf(counts).toEqualTypeOf<Partial<Record<string, number>>>();
+		expectTypeOf(counts).toEqualTypeOf<
+			Partial<Record<string | number, number>>
+		>();
 	});
 });
 

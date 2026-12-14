@@ -15,7 +15,10 @@ export type Collection = object | string | null | undefined;
 
 /**
  * The key a collection helper passes for `C`: an index for arrays, typed arrays, strings and other
- * iterables; the map key for a `Map`; the value for a `Set`; and an own string key otherwise.
+ * iterables; the map key for a native `Map`; the value for a native `Set`; and an own string key
+ * otherwise. Map and Set types also admit numeric positions because they can describe iterables
+ * without native slots. A widened iterable type includes keys from native maps and sets assignable
+ * to it.
  * @example
  * ```ts
  * const key: CollectionKey<Map<number, string>> = 1042;
@@ -24,18 +27,32 @@ export type Collection = object | string | null | undefined;
 export type CollectionKey<C> = C extends string
 	? number
 	: C extends ReadonlyMap<infer K, unknown>
-		? K
+		? K | number
 		: C extends ReadonlySet<infer V>
-			? V
-			: C extends Iterable<unknown>
-				? number
+			? V | number
+			: C extends Iterable<infer Item>
+				?
+						| number
+						| (Set<Item> extends C ? Item : never)
+						| (Item extends unknown
+								? Map<
+										0 extends keyof Item ? Item[0] : unknown,
+										1 extends keyof Item ? Item[1] : unknown
+									> extends C
+									? 0 extends keyof Item
+										? Item[0]
+										: unknown
+									: never
+								: never)
 				: C extends object
 					? string
 					: never;
 
 /**
  * The value a collection helper passes for `C`: an element, a code point, a map value, a set
- * member, or an own property value.
+ * member, or an own property value. Map and Set types include both the native values and the
+ * elements yielded by their iterators. Pass `Array.from(source.values())` to use only the values.
+ * An iterable type that can describe a map also includes the map values.
  * @example
  * ```ts
  * const count: CollectionValue<Map<string, number>> = 3;
@@ -43,22 +60,33 @@ export type CollectionKey<C> = C extends string
  */
 export type CollectionValue<C> = C extends string
 	? string
-	: C extends ReadonlyMap<unknown, infer V>
-		? V
-		: C extends Iterable<infer V>
-			? V
-			: C extends object
-				? [keyof C] extends [never]
-					? unknown
-					: C[keyof C]
-				: never;
+	: C extends Iterable<infer Item>
+		? C extends ReadonlyMap<unknown, infer V> | ReadonlySet<infer V>
+			? Item | V
+			:
+					| Item
+					| (Item extends unknown
+							? Map<
+									0 extends keyof Item ? Item[0] : unknown,
+									1 extends keyof Item ? Item[1] : unknown
+								> extends C
+								? 1 extends keyof Item
+									? Item[1]
+									: unknown
+								: never
+							: never)
+		: C extends object
+			? [keyof C] extends [never]
+				? unknown
+				: C[keyof C]
+			: never;
 
 /**
- * `(value, key, collection)`, as `Map.prototype.forEach` passes them.
+ * `(value, key, collection)`, with the value and key determined by the collection's shape.
  * @example
  * ```ts
  * const label: CollectionCallback<Map<string, number>, string> = (value, key) =>
- * 	`${key}: ${value}`;
+ * 	`${key}: ${typeof value === "number" ? value : value[1]}`;
  * const counts = new Map([
  * 	["pending", 3],
  * 	["done", 4],

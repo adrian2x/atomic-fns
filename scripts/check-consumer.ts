@@ -265,6 +265,99 @@ const removedExportProbes = [
 	),
 ].map((probe) => `// @ts-expect-error Removed package API\n${probe}`);
 
+const collectionInferenceProbes = `
+import { countBy, orderBy } from '${specifier("./collections")}';
+import { sample } from '${specifier(".")}';
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+declare function exact<Expected>(): <Actual>(value: Actual, ...check: Equal<Actual, Expected> extends true ? [] : [never]) => void;
+type Pair = [string, number];
+type MapValue = number | Pair;
+declare const structuralMap: ReadonlyMap<string, number>;
+declare const structuralSet: ReadonlySet<"ready">;
+
+const ordered = orderBy(structuralMap, [(value, key, source) => {
+	exact<MapValue>()(value);
+	exact<string | number>()(key);
+	exact<typeof structuralMap>()(source);
+	return typeof value === "number" ? value : value[1];
+}]);
+exact<MapValue[]>()(ordered);
+exact<MapValue | undefined>()(sample(structuralMap));
+
+countBy(structuralSet, (value, key) => {
+	exact<"ready">()(value);
+	exact<"ready" | number>()(key);
+	return key;
+});
+
+const nativeMap = new Map([["pending", 3]]);
+exact<MapValue[]>()(orderBy(nativeMap, [(_, key) => {
+	exact<string | number>()(key);
+	return key;
+}]));
+exact<MapValue | undefined>()(sample(nativeMap));
+
+const nativeSet = new Set(["ready"] as const);
+countBy(nativeSet, (_, key) => {
+	exact<"ready" | number>()(key);
+	return key;
+});
+exact<"ready" | undefined>()(sample(nativeSet));
+
+function checkPairs(source: Iterable<Pair>) {
+	exact<MapValue | undefined>()(sample(source));
+	exact<MapValue[]>()(orderBy(source, [(value, key) => {
+		exact<MapValue>()(value);
+		exact<string | number | Pair>()(key);
+		return typeof value === "number" ? value : value[1];
+	}]));
+}
+const pairs: Pair[] = [["pending", 3]];
+checkPairs(nativeMap);
+checkPairs(new Set(pairs));
+checkPairs(pairs);
+
+function checkArrayLike(source: Iterable<ArrayLike<number>>) {
+	exact<ArrayLike<number> | number | undefined>()(sample(source));
+}
+checkArrayLike(new Map([[1, 2]]));
+
+type Indexed = { readonly 0: string; readonly 1: number };
+function checkIndexed(source: Iterable<Indexed>) {
+	exact<Indexed | number | undefined>()(sample(source));
+	countBy(source, (_, key) => {
+		exact<string | number | Indexed>()(key);
+		return 1;
+	});
+}
+checkIndexed(nativeMap);
+
+function checkStrings(source: Iterable<string>) {
+	countBy(source, (value, key) => {
+		exact<string>()(value);
+		exact<string | number>()(key);
+		return key;
+	});
+}
+checkStrings(nativeSet);
+checkStrings(["ready"]);
+
+const pairSortKey = ([, value]: Pair, key: number) => value + key;
+exact<Pair[]>()(orderBy(pairs, [pairSortKey]));
+exact<Pair[]>()(orderBy(nativeMap.entries(), [pairSortKey]));
+function* generatePairs() {
+	yield* pairs;
+}
+exact<Pair[]>()(orderBy(generatePairs(), [pairSortKey]));
+exact<number[]>()(orderBy(Uint8Array.of(1), [(value, key) => {
+	exact<number>()(value);
+	exact<number>()(key);
+	return value;
+}]));
+exact<number[]>()(orderBy(Array.from(nativeMap.values()), [(value) => value]));
+`;
+
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
 	const tarballs = join(work, "tarballs");
@@ -340,7 +433,9 @@ try {
 		join(app, "index.ts"),
 		[
 			...lines,
-			...(pkg.name === "atomic-fns" ? removedExportProbes : []),
+			...(pkg.name === "atomic-fns"
+				? [...removedExportProbes, collectionInferenceProbes]
+				: []),
 			`export const entries = [${bindings.join(", ")}]`,
 			"",
 		].join("\n"),
