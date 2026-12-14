@@ -585,6 +585,68 @@ describe("stableStringify", () => {
 		expect(stableStringify(huge)).toBe("[0]");
 	});
 
+	it("reads and coerces proxy lengths once per visit, as JSON does", () => {
+		const trace: string[] = [];
+		let coercions = 0;
+		const length = {
+			valueOf() {
+				trace.push("valueOf");
+				return ++coercions === 1 ? 1.9 : 0;
+			},
+		};
+		const proxy = new Proxy([3, 5], {
+			get(target, key, receiver) {
+				if (key === "length") {
+					trace.push(key);
+					return length;
+				}
+				if (key === "0" || key === "1") trace.push(key);
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		const input = [proxy, proxy];
+		const expected = JSON.stringify(input);
+		const expectedTrace = trace.splice(0);
+		coercions = 0;
+		expect(stableStringify(input)).toBe(expected);
+		expect(coercions).toBe(2);
+		expect(trace).toEqual(expectedTrace);
+	});
+
+	it("keeps the original length conversion when coercion changes Math", () => {
+		const { floor, min } = Math;
+		const length = {
+			valueOf() {
+				Math.floor = Math.min = () => 0;
+				return 1.9;
+			},
+		};
+		const proxy = new Proxy([3, 5], {
+			get: (target, key, receiver) =>
+				key === "length" ? length : Reflect.get(target, key, receiver),
+		});
+		let result: string | undefined;
+		try {
+			result = stableStringify(proxy);
+		} finally {
+			Math.floor = floor;
+			Math.min = min;
+		}
+		expect(result).toBe("[3]");
+	});
+
+	it.each([1n, Symbol("length")])(
+		"rejects proxy lengths of %s on the first visit, as JSON does",
+		(length) => {
+			const proxy = new Proxy([7], {
+				get: (target, key, receiver) =>
+					key === "length" ? length : Reflect.get(target, key, receiver),
+			});
+			expect(() => JSON.stringify(proxy)).toThrow(TypeError);
+			expect(() => stableStringify(proxy)).toThrow(TypeError);
+		},
+	);
+
 	it("throws TypeError on cycles and bigints, and RangeError past 1000 levels", () => {
 		const cyclic: Record<string, unknown> = {};
 		cyclic.self = cyclic;
@@ -601,6 +663,63 @@ describe("stableStringify", () => {
 		const shared = { a: 1 };
 		expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
 	});
+
+	it("caps a shared binary DAG and restores traversal state after failure", () => {
+		const leaf: unknown[] = [];
+		let dag = leaf;
+		for (let i = 0; i < 18; i++) dag = [dag, dag];
+		expect(() => stableStringify(dag)).toThrow(
+			new RangeError("stableStringify shared expansion budget exceeded"),
+		);
+		expect(stableStringify([leaf, leaf])).toBe("[[],[]]");
+
+		let deep = leaf;
+		for (let i = 0; i < 999; i++) deep = [deep];
+		expect(stableStringify(deep)).toBe(
+			`${"[".repeat(1000)}${"]".repeat(1000)}`,
+		);
+	});
+
+	it.each([
+		{ kind: "object", proxyLength: undefined },
+		{ kind: "array", proxyLength: NaN },
+	])(
+		"charges wide $kind repeats despite $proxyLength proxy lengths",
+		({ kind, proxyLength }) => {
+			const wide =
+				kind === "array"
+					? Array(17)
+					: Object.fromEntries(
+							Array.from({ length: 16 }, (_, i) => [`k${i}`, undefined]),
+						);
+			const readChild = vi.fn(() => undefined);
+			Object.defineProperty(wide, "0", { enumerable: true, get: readChild });
+
+			const shared: unknown[] = [];
+			const proxy = new Proxy([], {
+				get: (target, key, receiver) =>
+					key === "length" ? proxyLength : Reflect.get(target, key, receiver),
+			});
+			const input: unknown[] = Array(250_000).fill(shared);
+			input[0] = proxy;
+			input[1] = proxy;
+			const reenter = vi.fn(() => {
+				expect(stableStringify([shared, shared])).toBe("[[],[]]");
+				return wide;
+			});
+			input.push(
+				{ toJSON: () => wide },
+				{ toJSON: () => wide },
+				{ toJSON: reenter },
+			);
+
+			expect(() => stableStringify(input)).toThrow(
+				new RangeError("stableStringify shared expansion budget exceeded"),
+			);
+			expect(readChild).toHaveBeenCalledTimes(2);
+			expect(reenter).toHaveReturnedWith(wide);
+		},
+	);
 
 	it("propagates the caller error and keeps working after it", () => {
 		const error = new RangeError("Maximum call stack size exceeded");
@@ -621,6 +740,21 @@ describe("stableStringify", () => {
 		expect(() => stableStringify(sparse(4_294_967_294, {}))).toThrow(
 			new RangeError("sparse array too large"),
 		);
+	});
+
+	it("rejects an infinite sparse proxy length after one read", () => {
+		let lengthReads = 0;
+		const proxy = new Proxy([], {
+			get(target, key, receiver) {
+				if (key !== "length") return Reflect.get(target, key, receiver);
+				lengthReads++;
+				return Infinity;
+			},
+		});
+		expect(() => stableStringify(proxy)).toThrow(
+			new RangeError("sparse array too large"),
+		);
+		expect(lengthReads).toBe(1);
 	});
 });
 

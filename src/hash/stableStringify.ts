@@ -1,9 +1,10 @@
 import { unbox } from "../internal/intrinsics.ts";
 import { assertNotHugeSparse } from "../internal/sparse.ts";
-import { Ancestors, guardDepth } from "../internal/walk.ts";
+import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
 
 const isRawJSON = "isRawJSON" in JSON ? JSON.isRawJSON : undefined;
 const pushFrame = Array.prototype.push;
+const { floor, min } = Math;
 
 interface Frame {
 	readonly holder: Record<string, unknown>;
@@ -40,6 +41,7 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 function writeIfSerializable(
 	value: unknown,
 	path: Ancestors,
+	revisits: RevisitBudget,
 	out: string[],
 	frames: Frame[],
 ): boolean {
@@ -80,22 +82,36 @@ function writeIfSerializable(
 	path.enter(value);
 	pushFrame.call(frames, frame);
 	if (Array.isArray(value)) {
-		assertNotHugeSparse(value);
-		frame.length = value.length;
+		const length = +value.length;
+		frame.length = length > 0 ? min(floor(length), Number.MAX_SAFE_INTEGER) : 0;
+		assertNotHugeSparse(value, frame.length);
 		out.push("[");
 	} else {
 		out.push("{");
 		frame.keys = Object.keys(value).sort();
 		frame.length = frame.keys.length;
 	}
+	revisits.note(value, frame.length);
 	return true;
 }
 
 function write(value: unknown, out: string[]): boolean {
 	const path = new Ancestors();
+	const revisits = new RevisitBudget(
+		250_000,
+		"stableStringify shared expansion budget exceeded",
+	);
 	const frames: Frame[] = [];
 	try {
-		if (!writeIfSerializable(jsonValue({ "": value }, ""), path, out, frames))
+		if (
+			!writeIfSerializable(
+				jsonValue({ "": value }, ""),
+				path,
+				revisits,
+				out,
+				frames,
+			)
+		)
 			return false;
 		while (frames.length > 0) {
 			const frame = frames[frames.length - 1];
@@ -105,12 +121,21 @@ function write(value: unknown, out: string[]): boolean {
 				if (keys === undefined) {
 					if (index > 0) out.push(",");
 					const item = jsonValue(holder, String(index));
-					if (!writeIfSerializable(item, path, out, frames)) out.push("null");
+					if (!writeIfSerializable(item, path, revisits, out, frames))
+						out.push("null");
 				} else {
 					const key = keys[index];
 					const mark = out.length;
 					out.push(`${frame.first ? "" : ","}${JSON.stringify(key)}:`);
-					if (writeIfSerializable(jsonValue(holder, key), path, out, frames))
+					if (
+						writeIfSerializable(
+							jsonValue(holder, key),
+							path,
+							revisits,
+							out,
+							frames,
+						)
+					)
 						frame.first = false;
 					else out.length = mark;
 				}
@@ -139,6 +164,11 @@ function write(value: unknown, out: string[]): boolean {
  * levels and huge sparse arrays throw `RangeError`. As in JSON, a `Map`, a `Set` or a class
  * instance without `toJSON` writes only its own enumerable keys (often `'{}'`), so equal text does
  * not imply equal data for those kinds.
+ * Array proxies have their length read once per visit and coerced using JSON's length rules.
+ * Each call allows 250,000 units of repeated expansion of the containers left after `toJSON` and
+ * unboxing. The first expansion of a container is free. Each repeat costs one unit per started
+ * group of 16 own enumerable string keys or array slots (including holes), with a minimum of one.
+ * Exceeding the budget throws `RangeError` before reading the repeated container's children.
  * @param value Any value.
  * @returns The JSON text, or `undefined` for a value JSON cannot serialize (`undefined`, a function
  * or a symbol).

@@ -64,6 +64,7 @@ export class Ancestors {
 
 /** Number of keys covered by one work unit, so a wide container is weighted by what it copies. */
 const KEYS_PER_WORK_UNIT = 16;
+const { ceil, max } = Math;
 
 /**
  * A budget for walks that re-expand shared containers (`merge` copies a shared row once for each
@@ -88,7 +89,7 @@ export class RevisitBudget {
 			this.#seen.add(obj);
 			return;
 		}
-		this.#spent += Math.max(1, Math.ceil(keyCount / KEYS_PER_WORK_UNIT));
+		this.#spent += max(1, ceil(keyCount / KEYS_PER_WORK_UNIT));
 		if (this.#spent > this.#limit) throw new RangeError(this.#message);
 	}
 }

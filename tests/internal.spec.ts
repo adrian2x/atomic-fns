@@ -38,6 +38,23 @@ import {
 import { cloneDeep, isMatch } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
+it("keeps the original repeat costs when a getter changes Math", () => {
+	const budget = new RevisitBudget(1, "limit");
+	const row = {};
+	budget.note(row, 17);
+	const { ceil, max } = Math;
+	const charge = () => {
+		try {
+			Math.ceil = Math.max = () => 0;
+			budget.note(row, 17);
+		} finally {
+			Math.ceil = ceil;
+			Math.max = max;
+		}
+	};
+	expect(charge).toThrow(new RangeError("limit"));
+});
+
 function descend(levels: number): number {
 	if (levels === 0) return 0;
 	enterDepth();
