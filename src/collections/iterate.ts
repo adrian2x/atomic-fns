@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import {
 	type Collection,
 	type CollectionCallback,
@@ -33,6 +34,7 @@ export function forEach<C extends Collection>(
 	collection: C,
 	callback: CollectionCallback<C, unknown>,
 ): void {
+	assertFunction(callback, "callback");
 	const fn = callback as Callback;
 	eachEntry(collection, (value, key) => {
 		fn(value, key, collection);
@@ -54,6 +56,7 @@ export function forEachRight<C extends Collection>(
 	collection: C,
 	callback: CollectionCallback<C, unknown>,
 ): void {
+	assertFunction(callback, "callback");
 	const fn = callback as Callback;
 	const list = entryList(collection);
 	for (let i = list.length - 1; i >= 0; i--) {
@@ -77,6 +80,7 @@ export function map<C extends Collection, R>(
 	collection: C,
 	callback: CollectionCallback<C, R>,
 ): R[] {
+	assertFunction(callback, "callback");
 	const fn = callback as Callback;
 	const out: unknown[] = [];
 	eachEntry(collection, (value, key) => {
@@ -100,6 +104,7 @@ export function flatMap<C extends Collection, R>(
 	collection: C,
 	callback: CollectionCallback<C, R | readonly R[]>,
 ): R[] {
+	assertFunction(callback, "callback");
 	const fn = callback as Callback;
 	const out: unknown[] = [];
 	eachEntry(collection, (value, key) => {
@@ -143,6 +148,7 @@ export function filter<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): CollectionValue<C>[] {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	const out: unknown[] = [];
 	eachEntry(collection, (value, key) => {
@@ -165,6 +171,7 @@ export function reject<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): CollectionValue<C>[] {
+	assertFunction(predicate, "predicate");
 	return filter(collection, (value, key, c) => !predicate(value, key, c));
 }
 
@@ -196,6 +203,7 @@ export function find<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): CollectionValue<C> | undefined {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	let found: unknown;
 	eachEntry(collection, (value, key) => {
@@ -233,6 +241,7 @@ export function findLast<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): CollectionValue<C> | undefined {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	const list = entryList(collection);
 	for (let i = list.length - 1; i >= 0; i--) {
@@ -256,6 +265,7 @@ export function some<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): boolean {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	return eachEntry(collection, (value, key) =>
 		Boolean(fn(value, key, collection)),
@@ -276,11 +286,20 @@ export function every<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): boolean {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	return !eachEntry(collection, (value, key) => !fn(value, key, collection));
 }
 
-/** `(accumulator, value, key, collection)`, as `Array.prototype.reduce` passes them, plus the key. */
+/**
+ * `(accumulator, value, key, collection)`, as `Array.prototype.reduce` passes them, plus the key.
+ * @example
+ * ```ts
+ * const add: CollectionReducer<number[], number> = (total, value) =>
+ * 	total + value;
+ * reduce([1, 2, 3], add, 0); // 6
+ * ```
+ */
 export type CollectionReducer<C, A> = (
 	accumulator: A,
 	value: CollectionValue<C>,
@@ -321,6 +340,7 @@ export function reduce<C extends Collection, A>(
 	reducer: CollectionReducer<C, A>,
 	...initial: [A?]
 ): A {
+	assertFunction(reducer, "reducer");
 	const fn = reducer as Reducer;
 	let hasAcc = initial.length > 0;
 	let acc: unknown = initial[0];
@@ -363,6 +383,7 @@ export function reduceRight<C extends Collection, A>(
 	reducer: CollectionReducer<C, A>,
 	...initial: [A?]
 ): A {
+	assertFunction(reducer, "reducer");
 	const fn = reducer as Reducer;
 	const list = entryList(collection);
 	const hasInitial = initial.length > 0;

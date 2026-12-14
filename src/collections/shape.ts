@@ -1,17 +1,25 @@
 import { withIterator } from "./internal/iterable.ts";
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import { walkArray } from "../internal/sparse.ts";
-import { isPlainObject } from "../is/isPlainObject.ts";
 
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
  * (treated as empty).
+ * @example
+ * ```ts
+ * const source: Collection = new Set(["open", "closed"]);
+ * values(source); // ["open", "closed"]
+ * ```
  */
 export type Collection = object | string | null | undefined;
 
 /**
  * The key a collection helper passes for `C`: an index for arrays, typed arrays, strings and other
  * iterables; the map key for a `Map`; the value for a `Set`; and an own string key otherwise.
+ * @example
+ * ```ts
+ * const key: CollectionKey<Map<number, string>> = 1042;
+ * ```
  */
 export type CollectionKey<C> = C extends string
 	? number
@@ -28,6 +36,10 @@ export type CollectionKey<C> = C extends string
 /**
  * The value a collection helper passes for `C`: an element, a code point, a map value, a set
  * member, or an own property value.
+ * @example
+ * ```ts
+ * const count: CollectionValue<Map<string, number>> = 3;
+ * ```
  */
 export type CollectionValue<C> = C extends string
 	? string
@@ -41,7 +53,15 @@ export type CollectionValue<C> = C extends string
 					: C[keyof C]
 				: never;
 
-/** `(value, key, collection)`, as `Map.prototype.forEach` passes them. */
+/**
+ * `(value, key, collection)`, as `Map.prototype.forEach` passes them.
+ * @example
+ * ```ts
+ * const label: CollectionCallback<Map<string, number>, string> = (value, key) =>
+ * 	`${key}: ${value}`;
+ * map(new Map([["pending", 3]]), label); // ["pending: 3"]
+ * ```
+ */
 export type CollectionCallback<C, R> = (
 	value: CollectionValue<C>,
 	key: CollectionKey<C>,
@@ -50,21 +70,6 @@ export type CollectionCallback<C, R> = (
 
 const mapEntries = Map.prototype.entries;
 const setValues = Set.prototype.values;
-
-/** Ordinary records can skip the Map and Set slot probes, which throw on a non-match. */
-export function mayBeMapOrSet(value: unknown): boolean {
-	if (value === null || typeof value !== "object") return false;
-	try {
-		return (
-			Symbol.toStringTag in value ||
-			Object.getPrototypeOf(value) === null ||
-			!isPlainObject(value)
-		);
-	} catch {
-		// If a proxy prevents classification, the slot probes can still run.
-		return true;
-	}
-}
 
 /** A visitor taking `(value, key)`; returning `true` stops the walk. */
 export type Visit = (
@@ -92,6 +97,7 @@ export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
  * Visit the entries of `collection` as `(value, key)` following the shape rules of
  * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
  * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
+ * Sparse arrays use the key snapshot described in eachIndex.
  */
 export function eachEntry(collection: unknown, visit: Visit): boolean {
 	if (collection === null || collection === undefined) return false;
@@ -110,8 +116,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 			if (visit(view[i], i) === true) return true;
 		return false;
 	}
-	const probeSlots = mayBeMapOrSet(collection);
-	if (probeSlots && isMap(collection)) {
+	if (isMap(collection)) {
 		for (const [key, value] of mapEntries.call(collection) as MapIterator<
 			[unknown, unknown]
 		>) {
@@ -119,7 +124,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	if (probeSlots && isSet(collection)) {
+	if (isSet(collection)) {
 		for (const value of setValues.call(collection) as SetIterator<unknown>) {
 			if (visit(value, value) === true) return true;
 		}

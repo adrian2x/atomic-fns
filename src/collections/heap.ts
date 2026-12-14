@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import {
 	type Comparator,
 	defaultCompare,
@@ -222,6 +223,7 @@ export class Heap<T> {
 		callback: (value: T, key: T, heap: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (const v of this.values())
 			Reflect.apply(callback, thisArg, [v, v, this]);
 	}

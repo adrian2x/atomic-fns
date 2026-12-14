@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
 
 /**
@@ -172,6 +173,7 @@ export class SortedSet<T = unknown> {
 		callback: (value: T, key: T, set: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (const v of this.values())
 			Reflect.apply(callback, thisArg, [v, v, this]);
 	}

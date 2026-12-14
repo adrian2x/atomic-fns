@@ -1,3 +1,5 @@
+import { assertFunction } from "../function/shared.ts";
+import { Mean } from "../internal/mean.ts";
 import { compareKeys, type KeyKind, keyKind } from "./order.ts";
 import {
 	type Collection,
@@ -11,6 +13,11 @@ type Callback = (value: unknown, key: unknown, collection: unknown) => unknown;
 
 /**
  * A key that a key helper can order: a number, a bigint, a string, or `null` / `undefined` (last).
+ * @example
+ * ```ts
+ * const sortKey = (name: string): SortKey => name.toLowerCase();
+ * sortBy(["Bob", "alice"], sortKey); // ["alice", "Bob"]
+ * ```
  */
 export type SortKey = number | bigint | string | null | undefined;
 
@@ -29,6 +36,7 @@ export function groupBy<C extends Collection, K extends PropertyKey>(
 	collection: C,
 	keyOf: CollectionCallback<C, K>,
 ): Partial<Record<K, CollectionValue<C>[]>> {
+	assertFunction(keyOf, "keyOf");
 	const fn = keyOf as Callback;
 	const out = Object.create(null) as Record<PropertyKey, unknown[]>;
 	eachEntry(collection, (value, key) => {
@@ -53,6 +61,7 @@ export function countBy<C extends Collection, K extends PropertyKey>(
 	collection: C,
 	keyOf: CollectionCallback<C, K>,
 ): Partial<Record<K, number>> {
+	assertFunction(keyOf, "keyOf");
 	const fn = keyOf as Callback;
 	const out = Object.create(null) as Record<PropertyKey, number>;
 	eachEntry(collection, (value, key) => {
@@ -77,6 +86,7 @@ export function keyBy<C extends Collection, K extends PropertyKey>(
 	collection: C,
 	keyOf: CollectionCallback<C, K>,
 ): Partial<Record<K, CollectionValue<C>>> {
+	assertFunction(keyOf, "keyOf");
 	const fn = keyOf as Callback;
 	const out = Object.create(null) as Record<PropertyKey, unknown>;
 	eachEntry(collection, (value, key) => {
@@ -112,6 +122,7 @@ export function partition<C extends Collection>(
 	collection: C,
 	predicate: CollectionCallback<C, unknown>,
 ): [pass: CollectionValue<C>[], fail: CollectionValue<C>[]] {
+	assertFunction(predicate, "predicate");
 	const fn = predicate as Callback;
 	const pass: unknown[] = [];
 	const fail: unknown[] = [];
@@ -121,7 +132,14 @@ export function partition<C extends Collection>(
 	return [pass, fail] as [CollectionValue<C>[], CollectionValue<C>[]];
 }
 
-/** `'asc'` or `'desc'`: the sort direction for a key in {@link orderBy}. */
+/**
+ * `'asc'` or `'desc'`: the sort direction for a key in {@link orderBy}.
+ * @example
+ * ```ts
+ * const direction: SortOrder = "desc";
+ * orderBy([1, 3, 2], [(n) => n], [direction]); // [3, 2, 1]
+ * ```
+ */
 export type SortOrder = "asc" | "desc";
 
 function directionsOf(
@@ -130,17 +148,19 @@ function directionsOf(
 ): (1 | -1)[] {
 	if (!Array.isArray(orders))
 		throw new TypeError("orders must be an array of sort orders");
-	if (orders.length > keyCount)
+	const orderCount = orders.length;
+	if (orderCount > keyCount)
 		throw new TypeError(
-			`${orders.length} sort orders given for ${keyCount} key functions`,
+			`${orderCount} sort orders given for ${keyCount} key functions`,
 		);
-	for (const order of orders) {
+	const directions: (1 | -1)[] = [];
+	for (let i = 0; i < orderCount; i++) {
+		const order = orders[i];
 		if (order !== "asc" && order !== "desc")
 			throw new TypeError(`unknown sort order ${String(order)}`);
+		directions.push(order === "desc" ? -1 : 1);
 	}
-	return Array.from({ length: keyCount }, (_unused, i) =>
-		orders[i] === "desc" ? -1 : 1,
-	);
+	return directions;
 }
 
 function sortEntries(
@@ -148,12 +168,19 @@ function sortEntries(
 	keyFns: readonly unknown[],
 	orders: readonly unknown[],
 ): unknown[] {
-	const directions = directionsOf(keyFns.length, orders);
+	const keyCount = keyFns.length;
+	const directions = directionsOf(keyCount, orders);
+	const keysOf: Callback[] = [];
+	for (let i = 0; i < keyCount; i++) {
+		const fn = keyFns[i];
+		assertFunction(fn, "keyOf");
+		keysOf.push(fn as Callback);
+	}
 	const kinds: (KeyKind | undefined)[] = [];
 	const rows: { value: unknown; keys: unknown[] }[] = [];
 	eachEntry(collection, (value, key) => {
-		const keys = keyFns.map((fn, i) => {
-			const k = (fn as Callback)(value, key, collection);
+		const keys = keysOf.map((fn, i) => {
+			const k = fn(value, key, collection);
 			if (k != null) {
 				const kind = keyKind(k);
 				if (kinds[i] === undefined) kinds[i] = kind;
@@ -165,8 +192,9 @@ function sortEntries(
 		rows.push({ value, keys });
 	});
 	rows.sort((x, y) => {
-		for (let i = 0; i < directions.length; i++) {
-			const c = compareKeys(x.keys[i], y.keys[i], directions[i]);
+		for (let i = 0; i < keyCount; i++) {
+			const direction = i < directions.length ? directions[i] : 1;
+			const c = compareKeys(x.keys[i], y.keys[i], direction);
 			if (c !== 0) return c;
 		}
 		return 0;
@@ -182,7 +210,8 @@ function sortEntries(
  * @param keyOf One key function, or a list of them.
  * @returns A new sorted array.
  * @throws {RangeError} when a key is `NaN`.
- * @throws {TypeError} when a key is a string compared against a number, or is of any other type.
+ * @throws {TypeError} when a callback is missing or not a function, or when a key is a string
+ *   compared against a number or has an unsupported type.
  * @example
  * ```ts
  * sortBy([{ n: 2 }, { n: 1 }], (row) => row.n); // [{ n: 1 }, { n: 2 }]
@@ -206,7 +235,7 @@ export function sortBy<C extends Collection>(
  * @param orders The direction of each key.
  * @returns A new sorted array.
  * @throws {TypeError} when `keyOf` or `orders` is not an array, an order is unknown, there are
- *   more orders than key functions, or a key cannot be ordered by {@link sortBy}.
+ *   more orders than key functions, or a callback or key is invalid under {@link sortBy}.
  * @throws {RangeError} when a key is `NaN`.
  * @example
  * ```ts
@@ -234,6 +263,7 @@ function extremum(
 	keyOf: Callback,
 	direction: 1 | -1,
 ): unknown {
+	assertFunction(keyOf, "keyOf");
 	let best: unknown;
 	let bestKey: unknown;
 	eachEntry(collection, (value, key) => {
@@ -290,28 +320,28 @@ export function maxBy<C extends Collection>(
 		| undefined;
 }
 
-function total(
-	collection: unknown,
-	valueOf: Callback,
-): [sum: number, count: number] {
-	let sum = 0;
-	let count = 0;
+function eachNumber<C extends Collection>(
+	collection: C,
+	valueOf: CollectionCallback<C, number>,
+	visit: (value: number) => void,
+): void {
+	assertFunction(valueOf, "valueOf");
+	const fn = valueOf as Callback;
 	eachEntry(collection, (value, key) => {
-		const n = valueOf(value, key, collection);
+		const n = fn(value, key, collection);
 		if (typeof n !== "number")
 			throw new TypeError(`expected a number, got ${typeof n}`);
-		sum += n;
-		count++;
+		visit(n);
 	});
-	return [sum, count];
 }
 
 /**
- * The sum of the numbers returned by `valueOf` for the entries of `collection`, or `0` when empty.
+ * The left-to-right sum of the numbers returned by `valueOf` for the entries of `collection`,
+ * or `0` when empty.
  * @param collection The collection to add up.
  * @param valueOf Returns the number of one entry.
  * @returns The sum.
- * @throws {TypeError} when `valueOf` returns anything but a number.
+ * @throws {TypeError} when `valueOf` is not a function or returns anything but a number.
  * @example
  * ```ts
  * sumBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 6
@@ -321,7 +351,11 @@ export function sumBy<C extends Collection>(
 	collection: C,
 	valueOf: CollectionCallback<C, number>,
 ): number {
-	return total(collection, valueOf as Callback)[0];
+	let sum = 0;
+	eachNumber(collection, valueOf, (n) => {
+		sum += n;
+	});
+	return sum;
 }
 
 /**
@@ -330,7 +364,7 @@ export function sumBy<C extends Collection>(
  * @param collection The collection to average.
  * @param valueOf Returns the number of one entry.
  * @returns The mean.
- * @throws {TypeError} when `valueOf` returns anything but a number.
+ * @throws {TypeError} when `valueOf` is not a function or returns anything but a number.
  * @example
  * ```ts
  * meanBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 3
@@ -340,6 +374,7 @@ export function meanBy<C extends Collection>(
 	collection: C,
 	valueOf: CollectionCallback<C, number>,
 ): number {
-	const [sum, count] = total(collection, valueOf as Callback);
-	return sum / count;
+	const average = new Mean();
+	eachNumber(collection, valueOf, (n) => average.add(n));
+	return average.value();
 }
