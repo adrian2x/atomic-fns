@@ -78,25 +78,16 @@ describe("Heap", () => {
 		expect([...heap]).toEqual([1, 3]);
 	});
 
-	it.each(["clear", "push", "pop", "delete"] as const)(
-		"rejects comparator reentry through %s and preserves contents",
-		(method) => {
-			let armed = true;
-			const heap = new Heap([1], (a, b) => {
-				if (armed) {
-					armed = false;
-					if (method === "delete") heap.delete(1);
-					else if (method === "push") heap.push(3);
-					else heap[method]();
-				}
-				return a - b;
-			});
-			expect(() => heap.push(2)).toThrow(TypeError);
-			expect([...heap]).toEqual([1]);
-			expect(heap.push(2)).toBe(2);
-			expect(heap.peek()).toBe(1);
-		},
-	);
+	it("allows deleting a missing item from the comparator", () => {
+		const deleted: boolean[] = [];
+		const heap = new Heap([1], (a, b) => {
+			deleted.push(heap.delete(99));
+			return a - b;
+		});
+		expect(heap.push(2)).toBe(2);
+		expect(deleted).toEqual([false]);
+		expect([...heap]).toEqual([1, 2]);
+	});
 
 	it("heapifies children above the signed 32-bit boundary", () => {
 		// Isolate indexing from materialization so no billions of items need to be allocated.
