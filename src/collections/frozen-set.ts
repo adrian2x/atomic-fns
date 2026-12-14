@@ -22,9 +22,9 @@ import {
  */
 export class FrozenSet<T> extends Set<T> {
 	/**
-	 * Create a frozen set holding `iterable`'s values. For arrays using this realm's built-in array
-	 * iterator, construction time is proportional to the number of own elements. Other iterables,
-	 * including arrays using another realm's built-in iterator, are consumed in iterator order.
+	 * Create a frozen set holding `iterable`'s values. With the built-in array iterator, holes
+	 * contribute `undefined`. With this realm's built-in array iterator, inherited and
+	 * non-enumerable indices count until the walk switches to own enumerable keys to skip long gaps.
 	 * @param iterable Initial values. `null` means none.
 	 * @throws {TypeError} when `iterable` is not iterable.
 	 */

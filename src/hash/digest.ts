@@ -1,6 +1,13 @@
 import { bytesToHex, isArrayBuffer, toBytes } from "../internal/bytes.ts";
 
-/** The digest algorithms every `crypto.subtle` implementation supports. */
+/**
+ * The digest algorithms every `crypto.subtle` implementation supports.
+ * @example
+ * ```ts
+ * const algorithm: DigestAlgorithm = "SHA-256";
+ * await digest(algorithm, "invoice");
+ * ```
+ */
 export type DigestAlgorithm = "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512";
 
 /**

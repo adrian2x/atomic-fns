@@ -16,15 +16,17 @@ export function isCanonicalArrayIndex(key: string): boolean {
 	return /^(0|[1-9]\d*)$/.test(key) && Number(key) <= 0xffff_fffe;
 }
 
-/** Own enumerable array indices at or after `start`, in `Object.keys` order. */
-function arrayIndicesFrom(arr: readonly unknown[], start: number): number[] {
-	const indices: number[] = [];
+/** Own enumerable array indices in the interval, in the order returned by `Object.keys`. */
+function* arrayIndicesBetween(
+	arr: readonly unknown[],
+	start: number,
+	end: number,
+): Iterable<number> {
 	for (const key of Object.keys(arr)) {
 		if (!isCanonicalArrayIndex(key)) continue;
 		const index = Number(key);
-		if (index >= start) indices.push(index);
+		if (index >= start && index < end) yield index;
 	}
-	return indices;
 }
 
 /** A present index, or a contiguous hole run `[start, end)`. */
@@ -36,6 +38,18 @@ type ArrayIndexWalkEvent =
 	| { readonly kind: "index"; readonly index: number }
 	| { readonly kind: "holeRun"; readonly start: number; readonly end: number };
 
+export interface WalkOptions {
+	/** Number of leading indices already visited, all present. */
+	readonly start?: number;
+	/** Presence before the sparse switch. Sparse keys are always own and enumerable. */
+	readonly present?: IndexPresence;
+}
+
+type IndexVisitor = (
+	event: ArrayIndexWalkEvent,
+	present: IndexPresence,
+) => false | undefined;
+
 /**
  * Number of holes a walk may visit one by one (beyond one per element seen) before switching to
  * Object.keys.
@@ -43,61 +57,171 @@ type ArrayIndexWalkEvent =
 const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
- * Walks the indices of `arr` without expanding huge hole runs index by index. The presence
- * predicate defaults to own enumerable indices. Once the hole count passes
- * {@link HOLE_BUDGET_BEFORE_KEYS} plus
- * the elements seen so far, it calls `Object.keys` once and continues over only the remaining
- * canonical indices, keeping the cost proportional to the elements regardless of how they are
- * spaced. Holes are reported as a single `holeRun` event (`end` exclusive). Return `false` from
- * `visit` to stop.
+ * Walks the indices of `arr` without expanding huge hole runs index by index. Dense indices
+ * use the configured presence predicate, which defaults to own enumerable indices. Once the
+ * hole count reaches {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements seen so far, the walk
+ * switches to own enumerable indices and skips long gaps using `Object.keys`.
+ * Capture the remaining keys once and visit them in numeric order. Recheck presence before
+ * each saved index is visited. Skip deleted indices and ignore additions after the snapshot.
+ * Report holes as runs with an exclusive end. Return false from the visitor to stop.
  */
 export function walkArrayIndices(
 	arr: readonly unknown[],
-	visit: (event: ArrayIndexWalkEvent) => false | undefined,
-	present: IndexPresence = isEnumerable,
+	visit: IndexVisitor,
+	options: WalkOptions | IndexPresence = {},
 ): void {
+	const { start = 0, present = isEnumerable } =
+		typeof options === "function" ? { present: options } : options;
 	const len = arr.length;
-	let i = 0;
-	let elements = 0;
+	let i = start;
+	let elements = start;
 	let holes = 0;
 	while (i < len) {
 		if (present(arr, i)) {
-			if (visit({ kind: "index", index: i }) === false) return;
+			if (visit({ kind: "index", index: i }, present) === false) return;
 			i++;
 			elements++;
 			continue;
 		}
 		const holeStart = i;
 		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
-		while (i < len && !present(arr, i) && holes < holeLimit) {
+		while (i < len && holes < holeLimit && !present(arr, i)) {
 			i++;
 			holes++;
 		}
-		const switchToKeys = holes >= holeLimit && i < len;
-		if (switchToKeys) {
-			const rest = arrayIndicesFrom(arr, i);
-			let cursor = holeStart;
-			for (const idx of rest) {
-				if (
-					idx > cursor &&
-					visit({ kind: "holeRun", start: cursor, end: idx }) === false
-				)
-					return;
-				if (visit({ kind: "index", index: idx }) === false) return;
-				cursor = idx + 1;
-			}
-			if (cursor < len) visit({ kind: "holeRun", start: cursor, end: len });
+		if (holes >= holeLimit && i < len) {
+			walkSnapshot(
+				arr,
+				arrayIndicesBetween(arr, i, len),
+				holeStart,
+				len,
+				visit,
+			);
 			return;
 		}
-		if (visit({ kind: "holeRun", start: holeStart, end: i }) === false) return;
+		if (visit({ kind: "holeRun", start: holeStart, end: i }, present) === false)
+			return;
 	}
 }
 
-/** Like {@link walkArrayIndices}, also providing the value at each index. */
+function walkSnapshot(
+	arr: readonly unknown[],
+	indices: Iterable<number>,
+	start: number,
+	end: number,
+	visit: IndexVisitor,
+): void {
+	let cursor = start;
+	for (const index of Array.from(indices).sort((a, b) => a - b)) {
+		if (!isEnumerable(arr, index)) continue;
+		if (index > cursor) {
+			if (
+				visit({ kind: "holeRun", start: cursor, end: index }, isEnumerable) ===
+				false
+			)
+				return;
+			cursor = index;
+			if (!isEnumerable(arr, index)) continue;
+		}
+		if (visit({ kind: "index", index }, isEnumerable) === false) return;
+		cursor = index + 1;
+	}
+	if (cursor < end)
+		visit({ kind: "holeRun", start: cursor, end }, isEnumerable);
+}
+
+/**
+ * One side of a paired walk with its own hole budget, as in {@link walkArrayIndices}.
+ * The sparse key list preserves the keys reported by Object.keys, including for proxies.
+ */
+class ArrayIndexCursor {
+	readonly #array: readonly unknown[];
+	readonly #end: number;
+	#holes = 0;
+	#elements: number;
+	#keys: number[] | undefined;
+	#offset = 0;
+
+	constructor(array: readonly unknown[], end: number, start: number) {
+		this.#array = array;
+		this.#end = end;
+		this.#elements = start;
+	}
+
+	get sparse(): boolean {
+		return this.#keys !== undefined;
+	}
+
+	#takeSnapshot(from: number): void {
+		this.#keys = Array.from(
+			arrayIndicesBetween(this.#array, from, this.#end),
+		).sort((a, b) => a - b);
+	}
+
+	next(from: number): number {
+		const keys = this.#keys;
+		if (keys === undefined) return this.#end;
+		while (this.#offset < keys.length && keys[this.#offset] < from) {
+			this.#offset++;
+		}
+		return keys[this.#offset] ?? this.#end;
+	}
+
+	has(index: number): boolean {
+		if (!this.sparse) {
+			if (this.#holes < HOLE_BUDGET_BEFORE_KEYS + this.#elements) {
+				if (hasArrayIndex(this.#array, index)) {
+					this.#elements++;
+					return true;
+				}
+				this.#holes++;
+				return false;
+			}
+			this.#takeSnapshot(index);
+		}
+		return this.next(index) === index && isEnumerable(this.#array, index);
+	}
+}
+
+/**
+ * Compare indices selected by either side in numeric order within the original length.
+ * Each side snapshots its remaining keys once it switches to sparse traversal. Recheck saved indices for
+ * presence before comparison and let the caller read values at that point. Each side
+ * ignores indices added after its snapshot.
+ */
+export function everyArrayIndexPair(
+	a: readonly unknown[],
+	b: readonly unknown[],
+	start: number,
+	end: number,
+	test: (index: number, left: boolean, right: boolean) => boolean,
+): boolean {
+	const left = new ArrayIndexCursor(a, end, start);
+	const right = new ArrayIndexCursor(b, end, start);
+	let i = start;
+	while (i < end) {
+		const hasLeft = left.has(i);
+		const hasRight = right.has(i);
+		if (hasLeft || hasRight) {
+			if (!test(i, hasLeft, hasRight)) return false;
+			i++;
+		} else {
+			i++;
+			if (i < end && left.sparse && right.sparse) {
+				const [leftNext, rightNext] = [left.next(i), right.next(i)];
+				// biome-ignore lint/complexity/useMathMinMax: Math.min throws on a BigInt length, which an arguments object can hold
+				i = leftNext < rightNext ? leftNext : rightNext;
+			}
+		}
+	}
+	return true;
+}
+
+/** Like {@link walkArrayIndices}, reading the value at visit time and skipping deleted sparse indices. */
 export function walkArray(
 	arr: readonly unknown[],
 	visit: (event: ArrayWalkEvent) => false | undefined,
-	present: IndexPresence = isEnumerable,
+	options?: WalkOptions | IndexPresence,
 ): void {
 	walkArrayIndices(
 		arr,
@@ -107,7 +231,7 @@ export function walkArray(
 					? { kind: "value", index: event.index, value: arr[event.index] }
 					: event,
 			),
-		present,
+		options,
 	);
 }
 
@@ -150,5 +274,30 @@ export function assertNotHugeSparse(
 ): void {
 	if (isHugeSparse(arr, present)) {
 		throw new RangeError("sparse array too large");
+	}
+}
+
+/**
+ * Extends an array without reserving dense backing storage for a large run of holes.
+ * Creating then removing the last index leaves the new length in place.
+ */
+export function growArray(
+	array: unknown[],
+	length: number,
+	keyCount: number,
+): void {
+	if (length <= array.length) return;
+	if (
+		length - array.length >= 1024 &&
+		Number.isInteger(length) &&
+		length <= 0xffff_ffff &&
+		length > 2 * keyCount &&
+		Object.isExtensible(array)
+	) {
+		const lastIndex = length - 1;
+		Object.defineProperty(array, lastIndex, { configurable: true });
+		Reflect.deleteProperty(array, lastIndex);
+	} else {
+		array.length = length;
 	}
 }

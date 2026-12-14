@@ -1,5 +1,18 @@
 import { sameValueZero } from "../internal/compare.ts";
-import { mapSize, setSize, typedArrayLength } from "../internal/intrinsics.ts";
+import {
+	dateTime,
+	mapEntries,
+	mapGet,
+	mapHas,
+	mapSize,
+	regexpFlags,
+	regexpSource,
+	setHas,
+	setSize,
+	setValues,
+	typedArrayElementCount,
+	typedArrayName,
+} from "../internal/intrinsics.ts";
 import {
 	ERROR_LOCATION_KEYS,
 	enumerableKeys,
@@ -13,13 +26,19 @@ import {
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
-import { walkArrayIndices } from "../internal/sparse.ts";
+import { hasArrayIndex, everyArrayIndexPair } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
  * Decides a pair for {@link isEqualWith}: return `true` or `false` to give an answer, or
  * `undefined` to let `isEqualWith` compare the pair itself. `key` is the key, index, or Map key the
  * pair was found under, or `undefined` for the two values passed in.
+ * @example
+ * ```ts
+ * const ignoreTimestamp: EqualityCustomizer = (_a, _b, key) =>
+ * 	key === "timestamp" ? true : undefined;
+ * isEqualWith({ timestamp: 1 }, { timestamp: 2 }, ignoreTimestamp); // true
+ * ```
  */
 export type EqualityCustomizer = (
 	a: unknown,
@@ -32,8 +51,6 @@ export type EqualityCustomizer = (
  * `RangeError`.
  */
 const MAX_TRACKED = 2 ** 24;
-
-const getTime = Date.prototype.getTime;
 
 /**
  * The pairs assumed to be equal during a comparison, so shared and cyclic structures are not walked
@@ -131,10 +148,11 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
+	if (typedArrayName(a) !== typedArrayName(b)) return false;
 	if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b));
 	const other = b as Float64Array;
-	const length = typedArrayLength(a) ?? 0;
-	if (length !== typedArrayLength(other)) return false;
+	const length = typedArrayElementCount(a);
+	if (length !== typedArrayElementCount(other)) return false;
 	for (let i = 0; i < length; i++)
 		if (!sameValueZero(a[i], other[i])) return false;
 	return true;
@@ -163,40 +181,24 @@ function recordsEqual(
 	);
 }
 
-/** Own elements starting at `from`, so holes cost nothing and read as `undefined`. */
-function sparseArraysEqual(
-	a: unknown[],
-	b: unknown[],
-	from: number,
-	session: Session,
-): boolean {
-	const ownEqual = (array: unknown[], skip?: unknown[]): boolean => {
-		let equal = true;
-		walkArrayIndices(array, (ev) => {
-			if (ev.kind !== "index" || ev.index < from) return;
-			const comparedInFirstPass =
-				skip !== undefined && isEnumerable(skip, ev.index);
-			if (comparedInFirstPass) return;
-			equal = equalValues(
-				isEnumerable(a, ev.index) ? a[ev.index] : undefined,
-				isEnumerable(b, ev.index) ? b[ev.index] : undefined,
-				ev.index,
-				session,
-			);
-			return equal ? undefined : false;
-		});
-		return equal;
-	};
-	return ownEqual(a) && ownEqual(b, a);
-}
-
 function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
-	if (a.length !== b.length) return false;
+	const length = a.length;
+	if (length !== b.length) return false;
 	let i = 0;
-	for (; i < a.length && i in a && i in b; i++) {
+	for (; i < length && hasArrayIndex(a, i) && hasArrayIndex(b, i); i++) {
 		if (!equalValues(a[i], b[i], i, session)) return false;
 	}
-	return i === a.length || sparseArraysEqual(a, b, i, session);
+	return (
+		i === length ||
+		everyArrayIndexPair(a, b, i, length, (index, left, right) =>
+			equalValues(
+				left ? a[index] : undefined,
+				right ? b[index] : undefined,
+				index,
+				session,
+			),
+		)
+	);
 }
 
 function mapsEqual(
@@ -205,18 +207,17 @@ function mapsEqual(
 	session: Session,
 ): boolean {
 	if (mapSize(a) !== mapSize(b)) return false;
-	for (const [key, value] of Map.prototype.entries.call(a)) {
-		if (!Map.prototype.has.call(b, key)) return false;
-		if (!equalValues(value, Map.prototype.get.call(b, key), key, session))
-			return false;
+	for (const [key, value] of mapEntries.call(a)) {
+		if (!mapHas.call(b, key)) return false;
+		if (!equalValues(value, mapGet.call(b, key), key, session)) return false;
 	}
 	return true;
 }
 
 function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
 	if (setSize(a) !== setSize(b)) return false;
-	for (const value of Set.prototype.values.call(a)) {
-		if (!Set.prototype.has.call(b, value)) return false;
+	for (const value of setValues.call(a)) {
+		if (!setHas.call(b, value)) return false;
 	}
 	return true;
 }
@@ -242,8 +243,8 @@ function errorsEqual(a: Error, b: Error, session: Session): boolean {
 
 function regExpsEqual(a: RegExp, b: RegExp): boolean {
 	return (
-		a.source === b.source &&
-		a.flags === b.flags &&
+		regexpSource(a) === regexpSource(b) &&
+		regexpFlags(a) === regexpFlags(b) &&
 		sameValueZero(a.lastIndex, b.lastIndex)
 	);
 }
@@ -258,7 +259,7 @@ function contentEqual(
 		case "boxed":
 			return sameValueZero(unbox(a), unbox(b));
 		case "date":
-			return sameValueZero(getTime.call(a), getTime.call(b));
+			return sameValueZero(dateTime(a), dateTime(b));
 		case "regexp":
 			return regExpsEqual(a as RegExp, b as RegExp);
 		case "buffer":
@@ -316,8 +317,10 @@ function equalValues(
 /**
  * Checks deep structural equality, matching lodash's `isEqual` with the platform's rules.
  * Primitives compare by SameValueZero, so `NaN` equals `NaN`, `0` equals `-0`, and `1` does not
- * equal `1n`. Plain objects compare by own enumerable keys (including symbols), arrays by index (a
- * hole equals `undefined`; other keys are ignored), `Map` by key membership and then value, and
+ * equal `1n`. Plain objects compare by own enumerable keys (including symbols). Arrays compare by
+ * length and indexed values. Each array counts inherited and non-enumerable indices until its
+ * walk switches to own enumerable keys to skip long gaps. A hole equals `undefined`.
+ * `Map` compares by key membership and then value, and
  * `Set` by membership. Dates compare by time, RegExps by source, flags, and `lastIndex`
  * (SameValueZero), and boxed primitives by their primitive. Typed arrays, `DataView`, and
  * `ArrayBuffer` compare by content, and `arguments` compares like an array. Errors compare by name,

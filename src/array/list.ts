@@ -112,6 +112,8 @@ export function range(first: number, last?: number, by?: number): number[] {
  * the removed elements, as lodash does. The predicate receives `(value, index, array)` for each
  * present element, with its original index, before `array` changes; holes are skipped and keep
  * their place next to the elements around them.
+ * After enough holes, capture the remaining own enumerable keys once. Visit them in numeric
+ * order, skipping deleted indices and reading values at visit time. Ignore later additions.
  * @param array The array to modify.
  * @param predicate Tests an element.
  * @returns A new array of the removed elements, in order.

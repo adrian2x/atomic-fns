@@ -75,7 +75,10 @@ export const sharedArrayBufferMaxByteLength =
 export const mapSize = intrinsicGetter<number>(Map.prototype, "size");
 export const setSize = intrinsicGetter<number>(Set.prototype, "size");
 export const mapEntries = Map.prototype.entries;
+export const mapHas = Map.prototype.has;
+export const mapGet = Map.prototype.get;
 export const setValues = Set.prototype.values;
+export const setHas = Set.prototype.has;
 
 export function isMap(value: unknown): value is Map<unknown, unknown> {
 	return hasSlot(mapSize, value);
@@ -85,9 +88,43 @@ export function isSet(value: unknown): value is Set<unknown> {
 	return hasSlot(setSize, value);
 }
 
+const getTime = Date.prototype.getTime;
+
+export function dateTime(value: unknown): number {
+	return Reflect.apply(getTime, value, []);
+}
+
+export function isDate(value: object): value is Date {
+	return hasSlot(dateTime, value);
+}
+
+const unboxers = [
+	Number.prototype.valueOf,
+	String.prototype.valueOf,
+	Boolean.prototype.valueOf,
+	BigInt.prototype.valueOf,
+	Symbol.prototype.valueOf,
+];
+
+/** Read the primitive slot of a wrapper, leaving other values unchanged. */
+export function unbox(value: unknown): unknown {
+	if (value === null || typeof value !== "object") return value;
+	for (const read of unboxers) {
+		try {
+			return Reflect.apply(read, value, []);
+		} catch {
+			// A mismatched intrinsic rejects its receiver without consulting its properties.
+		}
+	}
+	return value;
+}
+
 export const regexpSource = intrinsicGetter<string>(RegExp.prototype, "source");
+const regexpHasIndices = intrinsicGetter<boolean>(
+	RegExp.prototype,
+	"hasIndices",
+);
 const regexpFlagsByName = [
-	["d", "hasIndices"],
 	["g", "global"],
 	["i", "ignoreCase"],
 	["m", "multiline"],
@@ -101,11 +138,11 @@ const regexpFlagsByName = [
 );
 
 export function isRegExp(value: unknown): value is RegExp {
-	return value !== RegExp.prototype && hasSlot(regexpSource, value);
+	return value !== RegExp.prototype && hasSlot(regexpHasIndices, value);
 }
 
 export function regexpFlags(value: RegExp): string {
-	let flags = "";
+	let flags = regexpHasIndices(value) ? "d" : "";
 	for (const [flag, hasFlag] of regexpFlagsByName) {
 		if (hasFlag(value)) flags += flag;
 	}
@@ -119,7 +156,10 @@ export const typedArrayName = intrinsicGetter<string | undefined>(
 	typedArrayPrototype,
 	Symbol.toStringTag,
 );
-const elementCount = intrinsicGetter<number>(typedArrayPrototype, "length");
+export const typedArrayElementCount = intrinsicGetter<number>(
+	typedArrayPrototype,
+	"length",
+);
 const typedArrayBuffer = intrinsicGetter<ArrayBufferLike>(
 	typedArrayPrototype,
 	"buffer",
@@ -147,7 +187,9 @@ const dataViewByteLength = intrinsicGetter<number>(
 
 /** A typed array's element count (0 when detached), or undefined for other objects. */
 export function typedArrayLength(value: object): number | undefined {
-	return typedArrayName(value) === undefined ? undefined : elementCount(value);
+	return typedArrayName(value) === undefined
+		? undefined
+		: typedArrayElementCount(value);
 }
 
 export function viewBuffer(value: ArrayBufferView): ArrayBufferLike {

@@ -73,8 +73,9 @@ export type Visit = (
 ) => boolean | undefined | void;
 
 /**
- * Visit the present elements of `arr` in index order until `visit` returns `true`; cost scales
- * with the elements, not `length`. Returns whether it stopped early.
+ * Visit own enumerable indices in numeric order until the visitor returns true.
+ * After enough holes, snapshot the remaining keys. Recheck presence and read each value
+ * at visit time, skipping deleted indices and ignoring additions after the snapshot.
  */
 export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 	let stopped = false;

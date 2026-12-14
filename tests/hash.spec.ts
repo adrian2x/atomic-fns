@@ -7,7 +7,8 @@ import {
 	stableStringify,
 } from "../src/hash/index.ts";
 import { DEPTH_ERROR } from "../src/internal/walk.ts";
-import { isEqual } from "../src/object/isEqual.ts";
+import { cloneDeep } from "../src/object/cloneDeep.ts";
+import { isEqual, isEqualWith } from "../src/object/isEqual.ts";
 import { sparse } from "./sparse.ts";
 
 /** FNV-1a over the bytes `TextEncoder` writes, as an oracle independent of `hashString`. */
@@ -15,6 +16,108 @@ const fnv1aOfUtf8 = (str: string): number =>
 	new TextEncoder()
 		.encode(str)
 		.reduce((h, byte) => Math.imul(h ^ byte, 0x01000193), 0x811c9dc5) >>> 0;
+
+it("recognizes native slots before reading an inherited object tag", () => {
+	class TaggedMap extends Map<string, number> {
+		override get [Symbol.toStringTag](): string {
+			throw new Error("read inherited object tag");
+		}
+	}
+	const first = new TaggedMap([["x", 1]]);
+	const second = new TaggedMap([["x", 1]]);
+	expect(isEqual(first, second)).toBe(true);
+	expect(hash(first)).toBe(hash(second));
+	const copy = cloneDeep(first);
+	expect(copy === first).toBe(false);
+	expect(isEqual(copy, first)).toBe(true);
+});
+
+it("recognizes maps that have lost their prototype", () => {
+	const map = (value: number) =>
+		Object.setPrototypeOf(new Map([[1, value]]), null);
+	const first = map(2);
+	const second = map(3);
+	expect(isEqual(first, second)).toBe(false);
+	expect(hash(first)).not.toBe(hash(second));
+	const copy = cloneDeep(first);
+	expect(copy).not.toBe(first);
+	expect(Object.getPrototypeOf(copy)).toBeNull();
+	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+});
+
+it("recognizes native errors before reading an inherited object tag", () => {
+	class TaggedError extends Error {
+		get [Symbol.toStringTag](): string {
+			throw new Error("read inherited error tag");
+		}
+	}
+	const first = new TaggedError("x");
+	const second = new TaggedError("x");
+	expect(isEqual(first, second)).toBe(true);
+	expect(hash(first)).toBe(hash(second));
+	expect(hash(first)).not.toBe(hash(new TaggedError("y")));
+});
+
+it("reads plain record proxies without a has trap", () => {
+	const record = () =>
+		new Proxy(
+			{ x: 1 },
+			{
+				has() {
+					throw new Error("unexpected has");
+				},
+			},
+		);
+	expect(isEqual(record(), record())).toBe(true);
+	expect(hash(record())).toBe(hash({ x: 1 }));
+});
+
+it("omits unlisted sparse proxy indices in equality and hashing", () => {
+	const array = sparse(301, { 300: 1 });
+	const proxy = new Proxy(array, { ownKeys: () => ["length"] });
+	const hole = Array(301);
+	for (const value of [1, 2]) {
+		const present = sparse(301, { 300: value });
+		expect(isEqual(proxy, present)).toBe(false);
+		expect(isEqual(present, proxy)).toBe(false);
+	}
+	expect(isEqual(proxy, hole)).toBe(true);
+	expect(isEqual(hole, proxy)).toBe(true);
+	expect(hash(proxy)).toBe(hash(hole));
+});
+
+it("keeps omitting unlisted proxy indices after a listed sparse key", () => {
+	const array = sparse(302, { 300: 1, 301: 2 });
+	const proxy = new Proxy(array, { ownKeys: () => ["length", "300"] });
+	const observed = sparse(302, { 300: 1 });
+	for (const [a, b] of [
+		[proxy, observed],
+		[observed, proxy],
+	]) {
+		expect(isEqual(a, b)).toBe(true);
+		expect(isEqualWith(a, b, () => undefined)).toBe(true);
+		expect(hash(a)).toBe(hash(b));
+	}
+});
+
+it("compares a new index added by an earlier array getter", () => {
+	const a = sparse(3, { 1: 1 });
+	const b = Array(3);
+	Object.defineProperty(b, 1, {
+		enumerable: true,
+		get() {
+			b[2] = 9;
+			return 1;
+		},
+	});
+	expect(isEqual(a, b)).toBe(false);
+	expect(hash(a)).not.toBe(hash(b));
+});
+
+it("distinguishes RegExp patterns with and without the indices flag", () => {
+	expect(isEqual(/cat/dgi, /cat/gi)).toBe(false);
+	expect(hash(/cat/dgi)).not.toBe(hash(/cat/gi));
+});
 
 describe("hashString", () => {
 	it("is FNV-1a over UTF-8 bytes", () => {
@@ -90,36 +193,136 @@ describe("hash", () => {
 		}
 	});
 
-	it.each([1, 2, undefined])(
-		"agrees with isEqual on non-enumerable array indices: %s",
-		(value) => {
-			const hidden = Object.defineProperty([], "0", {
-				value: 1,
-				enumerable: false,
-			});
-			const withHole = Object.defineProperty(Array(4), "0", {
-				value: 1,
-				enumerable: false,
-			});
-			withHole[1] = 3;
-			withHole[3] = 2;
+	it.each([0, 2, 300])("observes the same indices at index %i", (index) => {
+		const length = index + 1;
+		const prototype = Object.create(Array.prototype, { [index]: { value: 5 } });
+		const array = () => Object.setPrototypeOf(Array(length), prototype);
+		const inherited = array();
+		const hole = new Proxy(array(), {
+			has: (target, key) => key !== String(index) && Reflect.has(target, key),
+		});
+		const explicit = Object.defineProperty(array(), index, {
+			value: undefined,
+			enumerable: true,
+		});
+		const hidden = Object.defineProperty(array(), index, { value: 5 });
+		const visible = Object.defineProperty(array(), index, {
+			value: 5,
+			enumerable: true,
+		});
+		const equalToVisible =
+			index < 256 ? [visible, hidden, inherited] : [visible];
+		const equalToHole =
+			index < 256 ? [hole, explicit] : [hole, explicit, hidden, inherited];
 
-			expect(isEqual(hidden, [1])).toBe(true);
-			expect(hash(hidden)).toBe(hash([1]));
-			expect(isEqual(withHole, [1, 3, undefined, 2])).toBe(true);
-			expect(hash(withHole)).toBe(hash([1, 3, undefined, 2]));
-			expect(hash(hidden)).not.toBe(hash(Array(1)));
+		for (const group of [equalToVisible, equalToHole]) {
+			for (const a of group) {
+				for (const b of group) {
+					expect(isEqual(a, b)).toBe(true);
+					expect(hash(a)).toBe(hash(b));
+				}
+			}
+		}
+		for (const a of equalToVisible) {
+			for (const b of equalToHole) {
+				expect(isEqual(a, b)).toBe(false);
+				expect(isEqual(b, a)).toBe(false);
+			}
+		}
+	});
 
-			const hiddenAfterHole = Object.defineProperty(Array(2), "1", {
-				value: 1,
+	it("decides when to skip long gaps independently for each array", () => {
+		const ignored = Object.defineProperty(Array(257), 256, { value: 5 });
+		const counted = Object.defineProperty(Array(257), 256, { value: 5 });
+		counted[0] = undefined;
+		const present = sparse(257, { 256: 5 });
+		const hole = Array(257);
+		for (const [a, b] of [
+			[ignored, hole],
+			[counted, present],
+		]) {
+			expect(isEqual(a, b)).toBe(true);
+			expect(isEqual(b, a)).toBe(true);
+			expect(hash(a)).toBe(hash(b));
+		}
+		expect(isEqual(ignored, counted)).toBe(false);
+		expect(isEqual(counted, ignored)).toBe(false);
+	});
+
+	it("hashes native collection sizes without reading overrides", () => {
+		const size = {
+			get() {
+				throw new Error("read size");
+			},
+		};
+		for (const collection of [new Map([[1, 2]]), new Set([1])]) {
+			const expected = hash(collection);
+			Object.defineProperty(collection, "size", size);
+			expect(hash(collection)).toBe(expected);
+		}
+	});
+
+	it("hashes the intrinsic length and bytes of views", () => {
+		const float = new Float64Array([1, 2]);
+		const view = new DataView(new Uint8Array([5, 6]).buffer, 1, 1);
+		for (const value of [float, view]) {
+			const expected = hash(value);
+			Object.defineProperties(value, {
+				length: { value: 0 },
+				byteLength: { value: 0 },
+				byteOffset: { value: 0 },
+				buffer: { value: new ArrayBuffer(0) },
 			});
-			const dense = [undefined, value];
+			expect(hash(value)).toBe(expected);
+		}
+	});
 
-			expect(isEqual(hiddenAfterHole, dense)).toBe(value === undefined);
-			expect(isEqual(dense, hiddenAfterHole)).toBe(value === undefined);
-			expect(hash(hiddenAfterHole) === hash(dense)).toBe(value === undefined);
-		},
-	);
+	it("hashes intrinsic RegExp source and flags", () => {
+		const pattern = /cat/dgi;
+		const expected = hash(pattern);
+		const unreadable = {
+			get() {
+				throw new Error("read RegExp override");
+			},
+		};
+		Object.defineProperties(pattern, {
+			source: unreadable,
+			flags: unreadable,
+			global: unreadable,
+		});
+		expect(hash(pattern)).toBe(expected);
+	});
+
+	it("ignores enumerable error stacks without reading them", () => {
+		const [a, b] = [new Error("x"), new Error("x")];
+		Object.defineProperty(a, "stack", { value: "different", enumerable: true });
+		Object.defineProperty(b, "stack", {
+			enumerable: true,
+			get() {
+				throw new Error("read stack");
+			},
+		});
+		expect(hash(a)).toBe(hash(new Error("x")));
+		expect(hash(b)).toBe(hash(a));
+	});
+
+	it.each([
+		{ a: new Set([1]), b: new Set([2]) },
+		{ a: new Date(1), b: new Date(2) },
+		{ a: /cat/g, b: /dog/i },
+		{ a: new Uint8Array([1]).buffer, b: new Uint8Array([2]).buffer },
+		{ a: new Uint8Array([1]), b: new Float64Array([2]) },
+		{ a: Object(1), b: Object(2) },
+		{ a: new (class A {})(), b: new (class A {})() },
+		{ a: () => 1, b: () => 2 },
+	])("uses only the kind of cutoff objects %#", ({ a, b }) => {
+		const nest = (value: unknown, depth: number) => {
+			for (let i = 0; i < depth; i++) value = { x: value };
+			return value;
+		};
+		expect(hash(nest(a, 7))).not.toBe(hash(nest(b, 7)));
+		expect(hash(nest(a, 8))).toBe(hash(nest(b, 8)));
+	});
 
 	it("tells common differences apart", () => {
 		const key = Symbol("k");
@@ -306,6 +509,60 @@ describe("stableStringify", () => {
 		expect(stableStringify(echoKey)).toBe('""');
 	});
 
+	it("calls toJSON with its original receiver despite a shadowed call", () => {
+		const inherited = {
+			toJSON: Object.assign(
+				function (this: { n: number }, key: string) {
+					return `${key}:${this.n}`;
+				},
+				{ call: 0 },
+			),
+		};
+		const value = Object.assign(Object.create(inherited), { n: 1 });
+		expect(stableStringify({ v: value })).toBe('{"v":"v:1"}');
+	});
+
+	it("uses JSON coercion for intrinsic wrappers regardless of their tags", () => {
+		const number = Object.assign(Object(1), { valueOf: () => 2 });
+		const string = Object.assign(Object("s"), {
+			[Symbol.toPrimitive]: (hint: string) => hint,
+			[Symbol.toStringTag]: "not a String",
+		});
+		const bool = Object.assign(Object(false), { valueOf: () => true });
+		const impostor = { x: 1, [Symbol.toStringTag]: "Number" };
+		const noTagRead = {
+			x: 1,
+			get [Symbol.toStringTag](): string {
+				throw new Error("read tag");
+			},
+		};
+		const values = [
+			number,
+			string,
+			bool,
+			impostor,
+			noTagRead,
+			Object(Symbol("s")),
+		];
+		for (const value of values)
+			expect(stableStringify(value)).toBe(JSON.stringify(value));
+		expect(() =>
+			stableStringify(Object.setPrototypeOf(Object(1n), null)),
+		).toThrow(TypeError);
+		expect(() =>
+			stableStringify(Object.assign(Object(1), { valueOf: () => 2n })),
+		).toThrow(TypeError);
+	});
+
+	it("preserves raw JSON at the root and after toJSON", () => {
+		const raw = runInNewContext('JSON.rawJSON("1e+002")');
+		expect(stableStringify(raw)).toBe("1e+002");
+		expect(stableStringify({ z: raw, a: [{ toJSON: () => raw }] })).toBe(
+			'{"a":[1e+002],"z":1e+002}',
+		);
+		expect(stableStringify({ rawJSON: "1e+002" })).toBe('{"rawJSON":"1e+002"}');
+	});
+
 	it("writes a bigint through BigInt.prototype.toJSON when one is installed", () => {
 		const prototype = BigInt.prototype as { toJSON?: () => string };
 		prototype.toJSON = function (this: bigint) {
@@ -413,6 +670,16 @@ describe("digest", () => {
 		);
 	});
 
+	it("reads the actual view geometry", async () => {
+		const view = new DataView(new Uint8Array([0, 0x61, 0x62, 0x63]).buffer, 1);
+		Object.defineProperties(view, {
+			buffer: { value: new ArrayBuffer(0) },
+			byteLength: { value: 0 },
+			byteOffset: { value: 0 },
+		});
+		expect(await digest("SHA-256", view)).toBe(await digest("SHA-256", "abc"));
+	});
+
 	it("rejects with TypeError where crypto.subtle is missing", async () => {
 		vi.stubGlobal("crypto", undefined);
 		try {
@@ -431,5 +698,16 @@ describe("digest", () => {
 		await expect(digest("SHA-256", 1 as never)).rejects.toThrow(notBytes);
 		const arrayLike = JSON.parse('{"length":2147483648,"0":97}') as never;
 		await expect(digest("SHA-256", arrayLike)).rejects.toThrow(notBytes);
+	});
+
+	it("rejects a large array-like object with a forged ArrayBuffer tag", async () => {
+		const forged = {
+			length: 2147483648,
+			0: 97,
+			[Symbol.toStringTag]: "ArrayBuffer",
+		};
+		await expect(digest("SHA-256", forged as never)).rejects.toThrow(
+			new TypeError("expected a string, an ArrayBuffer or a typed array"),
+		);
 	});
 });

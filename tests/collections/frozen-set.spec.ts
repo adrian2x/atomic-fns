@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { FrozenSet } from "../../src/collections/index.ts";
+import { entries, FrozenSet, hash, isEqual } from "../../src/index.ts";
 
 describe("FrozenSet", () => {
 	it("retains the indexed values visited by the published 2.0 constructor", () => {
@@ -85,6 +85,44 @@ describe("FrozenSet", () => {
 		longGap[300] = 2;
 		longGap[302] = 3;
 		expect([...new FrozenSet(longGap)]).toEqual([...new Set(longGap)]);
+	});
+
+	it("inserts sparse proxy indices in numeric order", () => {
+		const values: number[] = [];
+		values[300] = 1;
+		values[301] = 2;
+		const proxy = new Proxy(values, {
+			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
+		});
+		expect([...new FrozenSet(proxy)]).toEqual([undefined, 1, 2]);
+	});
+
+	it("skips a sparse index deleted before its turn", () => {
+		class Items extends Array<number> {}
+		Object.defineProperty(Items.prototype, 301, { value: 9 });
+		const values = new Items(303);
+		Object.defineProperties(values, {
+			300: {
+				enumerable: true,
+				get() {
+					Reflect.deleteProperty(values, 301);
+					return 1;
+				},
+			},
+			301: { value: 2, enumerable: true, configurable: true },
+			302: { value: 3, enumerable: true },
+		});
+		const set = new FrozenSet(values);
+		expect([...set]).toEqual([undefined, 1, 3]);
+		expect(set.has(9)).toBe(false);
+	});
+
+	it("uses intrinsic Set contents in traversal, equality and hashing", () => {
+		const a = new FrozenSet(["admin"]);
+		const b = new FrozenSet(["admin"]);
+		expect(entries(a)).toEqual([["admin", "admin"]]);
+		expect(isEqual(a, b)).toBe(true);
+		expect(hash(a)).toBe(hash(b));
 	});
 
 	it("accepts any iterable", () => {
