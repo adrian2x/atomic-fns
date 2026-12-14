@@ -1,7 +1,6 @@
 import {
 	arrayBufferMaxByteLength,
 	arrayBufferResizable,
-	isArrayBuffer,
 	isSharedArrayBuffer,
 	mapEntries,
 	regexpFlags,
@@ -17,9 +16,12 @@ import {
 } from "../internal/intrinsics.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
-import { isCanonicalArrayIndex, walkArrayIndices } from "../internal/sparse.ts";
+import {
+	growArray,
+	isCanonicalArrayIndex,
+	walkArrayIndices,
+} from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
-import { growArray } from "./parsePath.ts";
 
 type Copies = Map<object, unknown>;
 
@@ -170,12 +172,6 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 	try {
 		switch (kindOf(src)) {
 			case "plain":
-				// Check native buffer slots even when the object has no prototype.
-				if (
-					Object.getPrototypeOf(src) === null &&
-					(isArrayBuffer(src) || isSharedArrayBuffer(src))
-				)
-					return cloneBuffer(src, copies);
 				return finish(
 					src,
 					Object.create(Object.getPrototypeOf(src) as object | null),

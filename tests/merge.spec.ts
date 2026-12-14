@@ -1,6 +1,11 @@
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, test } from "vitest";
-import { defaults, defaultsDeep, merge } from "../src/object/index.ts";
+import { describe, expect, it, test, vi } from "vitest";
+import {
+	defaults,
+	defaultsDeep,
+	isPlainObject,
+	merge,
+} from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
 describe.each([
@@ -12,6 +17,16 @@ describe.each([
 		source.self = source;
 		const out = combine<{ self?: object }>({ self: {} }, source);
 		expect(out.self).toBe(out);
+	});
+
+	it("fills a cyclic child without replacing a read-only property", () => {
+		const source: { self?: object; x: number } = { x: 1 };
+		source.self = source;
+		const child: { x?: number } = {};
+		const target = Object.defineProperty({}, "self", { value: child });
+		expect(combine(target, source)).toBe(target);
+		expect(Object.getOwnPropertyDescriptor(target, "self")?.value).toBe(child);
+		expect(child.x).toBe(1);
 	});
 
 	it("links cycles to existing nested targets and keeps sibling copies separate", () => {
@@ -40,6 +55,23 @@ describe.each([
 		expect(out.rows).toBeInstanceOf(Rows);
 		expect(out.rows).not.toBe(rows);
 		expect([...(out.rows ?? [])]).toEqual([1, 2]);
+	});
+
+	it("respects a proxy that rejects array length assignment", () => {
+		const array: unknown[] = [];
+		const set = vi.fn(
+			(
+				target: unknown[],
+				key: PropertyKey,
+				value: unknown,
+				receiver: unknown,
+			) => key !== "length" && Reflect.set(target, key, value, receiver),
+		);
+		const target = new Proxy(array, { set });
+		expect(() => combine(target, new Array(1024))).toThrow(TypeError);
+		expect(set).toHaveBeenCalledExactlyOnceWith(array, "length", 1024, target);
+		expect(array.length).toBe(0);
+		expect(Reflect.ownKeys(array)).toEqual(["length"]);
 	});
 });
 
@@ -73,6 +105,16 @@ it("defaultsDeep fills a cyclic child without replacing its getter", () => {
 	expect(target).toHaveProperty("ok", 1);
 });
 
+it("defaultsDeep links a cyclic child back to a frozen target", () => {
+	const source: { self?: object } = {};
+	source.self = source;
+	const child: { self?: object } = {};
+	const target = Object.freeze({ self: child });
+	expect(defaultsDeep(target, source)).toBe(target);
+	expect(target.self).toBe(child);
+	expect(child.self).toBe(target);
+});
+
 it("merge writes special data keys without reading their getters", () => {
 	class Example {}
 	let reads = 0;
@@ -102,6 +144,24 @@ it("defaultsDeep does not descend through special getters", () => {
 	expect(new Example()).not.toHaveProperty("added");
 });
 
+it.each(["constructor", "prototype"])(
+	"defaultsDeep replaces a setter-only %s with an own data property",
+	(key) => {
+		const target = {
+			set [key](_value: number) {
+				throw new Error("called setter");
+			},
+		};
+		defaultsDeep(target, { [key]: 7 });
+		expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
+			value: 7,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	},
+);
+
 it("merge refuses configurable read-only special properties", () => {
 	const target = Object.defineProperty({}, "prototype", {
 		value: 1,
@@ -119,6 +179,21 @@ test.for([
 	fill(target, { constructor: 23, toString: 42 });
 	expect(Object.keys(target)).toEqual(["constructor", "toString"]);
 	expect(target).toMatchObject({ constructor: 23, toString: 42 });
+});
+
+test.for([
+	{ name: "defaults", fill: defaults },
+	{ name: "defaultsDeep", fill: defaultsDeep },
+])("$name keeps inherited keys on a custom prototype", ({ fill }) => {
+	const proto = Object.assign(Object.create(null) as object, {
+		constructor: Object,
+		x: 1,
+	});
+	const target = Object.create(proto) as { x: number };
+	fill(target, { x: 2 });
+	expect(target.x).toBe(1);
+	expect(Object.hasOwn(target, "x")).toBe(false);
+	expect(isPlainObject(target)).toBe(false);
 });
 
 it("defaultsDeep preserves own keys on copied null-prototype arrays", () => {
@@ -139,6 +214,19 @@ it("defaultsDeep preserves own keys on copied null-prototype arrays", () => {
 	});
 	expect(Object.getOwnPropertyDescriptor(list, "constructor")?.value).toBe(3);
 	expect(Object.getOwnPropertyDescriptor(list, "slice")?.value).toBe(4);
+});
+
+it("defaultsDeep preserves own keys on copied arrays with a custom prototype", () => {
+	const proto = {};
+	const source = Object.setPrototypeOf(Object.assign([], { slice: 4 }), proto);
+	Object.defineProperty(source, "__proto__", {
+		value: { x: 1 },
+		enumerable: true,
+	});
+	const { list } = defaultsDeep<{ list?: unknown[] }>({}, { list: source });
+	expect(Object.getPrototypeOf(list)).toBe(proto);
+	expect(Object.getOwnPropertyDescriptor(list, "slice")?.value).toBe(4);
+	expect(Object.hasOwn(list ?? {}, "__proto__")).toBe(false);
 });
 
 test.for([

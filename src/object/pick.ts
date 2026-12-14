@@ -2,11 +2,12 @@ import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
 import {
 	assertNotHugeSparse,
+	growArray,
 	isCanonicalArrayIndex,
 	walkArrayIndices,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
-import { growArray, type Path, parsePath, writeKey } from "./parsePath.ts";
+import { type Path, parsePath, writeKey } from "./parsePath.ts";
 import { isObjectOrFunction, reachesPrototype } from "./path.ts";
 
 /**

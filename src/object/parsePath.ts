@@ -62,31 +62,6 @@ export function assertPathLength(path: string): void {
 		);
 }
 
-/**
- * Extends an array without reserving dense backing storage for a large run of holes.
- * Creating then removing the last index leaves the new length in place.
- */
-export function growArray(
-	array: unknown[],
-	length: number,
-	keyCount: number,
-): void {
-	if (length <= array.length) return;
-	if (
-		length - array.length >= 1024 &&
-		Number.isInteger(length) &&
-		length <= 0xffff_ffff &&
-		length > 2 * keyCount &&
-		Object.isExtensible(array)
-	) {
-		const lastIndex = length - 1;
-		Object.defineProperty(array, lastIndex, { configurable: true });
-		Reflect.deleteProperty(array, lastIndex);
-	} else {
-		array.length = length;
-	}
-}
-
 function growsArray(
 	target: unknown[],
 	key: PropertyKey,

@@ -1,18 +1,14 @@
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
-import { assertNotHugeSparse } from "../internal/sparse.ts";
+import { isObjectPrototype } from "../internal/objectPrototype.ts";
+import { assertNotHugeSparse, growArray } from "../internal/sparse.ts";
 import {
 	enterDepth,
 	exitDepth,
 	guardDepth,
 	RevisitBudget,
 } from "../internal/walk.ts";
-import {
-	assertArrayInRange,
-	DANGEROUS_KEYS,
-	growArray,
-	writeKey,
-} from "./parsePath.ts";
+import { assertArrayInRange, DANGEROUS_KEYS, writeKey } from "./parsePath.ts";
 
 const MERGE_BUDGET = 500_000;
 const BUDGET_ERROR = `input repeats shared objects past ${String(MERGE_BUDGET)} units of work`;
@@ -74,7 +70,11 @@ function walkInto(
 	try {
 		if (Array.isArray(s)) {
 			assertNotHugeSparse(s);
-			if (Array.isArray(t)) growArray(t, s.length, keys.length);
+			if (Array.isArray(t)) {
+				if (mode === "copy") growArray(t, s.length, keys.length);
+				// Existing targets can be proxies with a length assignment trap.
+				else if (t.length < s.length) t.length = s.length;
+			}
 		}
 		for (const key of keys) writeEntry(t, s, key, state);
 	} finally {
@@ -83,10 +83,10 @@ function walkInto(
 	}
 }
 
-/**
- * A fresh array acquires its prototype after its own keys are written, so inherited array
- * accessors cannot intercept the copy. A null prototype has no inherited keys to intercept it.
- */
+// Keep __proto__ skipped for arrays whose final prototype is non-null.
+const emptyArrayPrototype = Object.create(null) as object;
+
+/** Copy an array with a custom prototype before exposing it to inherited keys or accessors. */
 function copyContainer(
 	source: object,
 	state: WalkState,
@@ -96,10 +96,19 @@ function copyContainer(
 	const array = Array.isArray(source);
 	const copy = array ? [] : (Object.create(proto) as object);
 	if (array && proto === null) Object.setPrototypeOf(copy, null);
+	else if (array && proto !== Array.prototype)
+		Object.setPrototypeOf(copy, emptyArrayPrototype);
 	walkInto(copy, source, state, "copy", writeEntry);
 	if (array && proto !== null && proto !== Array.prototype)
 		Object.setPrototypeOf(copy, proto);
 	return copy;
+}
+
+function isReadOnly(desc: PropertyDescriptor | undefined): boolean {
+	return (
+		desc !== undefined &&
+		("value" in desc ? desc.writable === false : desc.set === undefined)
+	);
 }
 
 function mergeKey(
@@ -132,16 +141,17 @@ function mergeKey(
 	}
 	const source = sv as object;
 	const active = state.copies.get(source);
-	if (active !== undefined) {
-		if (active !== tv) writeKey(t, key, active);
-		return;
-	}
+	if (active !== undefined && active === tv) return;
 	const sameKind = svArray ? Array.isArray(tv) : isPlainObject(tv);
-	if (sameKind) {
+	if (
+		sameKind &&
+		(active === undefined ||
+			isReadOnly(Object.getOwnPropertyDescriptor(t, key)))
+	) {
 		walkInto(tv as object, source, state, "existing", mergeKey);
 		return;
 	}
-	writeKey(t, key, copyContainer(source, state, mergeKey));
+	writeKey(t, key, active ?? copyContainer(source, state, mergeKey));
 }
 
 /**
@@ -185,24 +195,6 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 		}
 		return target;
 	});
-}
-
-const OBJECT_SOURCE = Function.prototype.toString.call(Object);
-
-/**
- * `Object.prototype` from this realm or another: its constructor has `Object`'s source.
- */
-function isObjectPrototype(proto: object): boolean {
-	if (proto === Object.prototype) return true;
-	if (Object.getPrototypeOf(proto) !== null) return false;
-	const ctor: unknown = Object.getOwnPropertyDescriptor(
-		proto,
-		"constructor",
-	)?.value;
-	return (
-		typeof ctor === "function" &&
-		Function.prototype.toString.call(ctor) === OBJECT_SOURCE
-	);
 }
 
 /**
@@ -293,7 +285,13 @@ function fillKey(
 	if (skipsProto(t, key)) return;
 	const own = Object.getOwnPropertyDescriptor(t, key);
 	const accessor = own !== undefined && !("value" in own);
-	if (accessor && DANGEROUS_KEYS.has(key)) return;
+	if (
+		accessor &&
+		DANGEROUS_KEYS.has(key) &&
+		(own.get !== undefined || own.set === undefined)
+	) {
+		return;
+	}
 	const tv = (t as Record<PropertyKey, unknown>)[key];
 	if (needsDefault(t, key, tv)) {
 		const sv = (s as Record<PropertyKey, unknown>)[key];
@@ -314,7 +312,7 @@ function fillKey(
 	if (!sameKind) return;
 	const source = sv as object;
 	const active = state.copies.get(source);
-	if (active === undefined || (accessor && own.set === undefined))
+	if (active === undefined || isReadOnly(own))
 		walkInto(tv as object, source, state, "existing", fillKey);
 	else if (active !== tv) writeDefault(t, key, active);
 }

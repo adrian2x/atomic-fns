@@ -1,20 +1,4 @@
-const OBJECT_SOURCE = Function.prototype.toString.call(Object);
-
-/**
- * `Object.prototype` from this realm or another: its constructor has `Object`'s source.
- */
-function isObjectPrototype(proto: object): boolean {
-	if (proto === Object.prototype) return true;
-	if (Object.getPrototypeOf(proto) !== null) return false;
-	const ctor: unknown = Object.getOwnPropertyDescriptor(
-		proto,
-		"constructor",
-	)?.value;
-	return (
-		typeof ctor === "function" &&
-		Function.prototype.toString.call(ctor) === OBJECT_SOURCE
-	);
-}
+import { isObjectPrototype } from "../internal/objectPrototype.ts";
 
 /**
  * True when `value` is a plain object: an object literal, `Object.create(null)`, or either from

@@ -82,8 +82,8 @@ it("keeps sparse results small regardless of array length or path order", () => 
 	gc();
 	const before = process.memoryUsage().heapUsed;
 	const copies = [
-		merge([], source),
-		defaultsDeep([], source),
+		merge<{ source?: number[] }>({}, { source }).source,
+		defaultsDeep<{ source?: number[] }>({}, { source }).source,
 		cloneDeep(source),
 		omit(source, []),
 		pick({ source }, ["source.length", indexPath]).source,
