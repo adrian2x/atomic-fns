@@ -102,7 +102,7 @@ Array equality and hashing use the same indexed values. A hole equals `undefined
 
 ### `atomic-fns/encoding`
 
-The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The helpers use native Uint8Array codecs where available and portable fallbacks elsewhere.
+The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The helpers use the native Uint8Array encoders on all supported runtimes.
 
 ### `atomic-fns/is`
 

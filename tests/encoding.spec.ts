@@ -1,52 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import * as loaded from "../src/encoding/index.ts";
-import { encodeBase64 } from "../src/internal/codec.ts";
-
-type Encoding = typeof loaded;
-
-const NATIVE_METHODS = [
-	[Uint8Array.prototype, "toBase64"],
-	[Uint8Array.prototype, "toHex"],
-] as const;
-
-const hasNativeMethods = NATIVE_METHODS.every(
-	([owner, name]) =>
-		typeof Object.getOwnPropertyDescriptor(owner, name)?.value === "function",
-);
-
-/** A fresh copy of the encoding module, loaded while the native methods are missing. */
-async function importWithoutNativeMethods(): Promise<Encoding> {
-	const saved = NATIVE_METHODS.map(
-		([owner, name]) =>
-			[owner, name, Object.getOwnPropertyDescriptor(owner, name)] as const,
-	);
-	for (const [owner, name] of NATIVE_METHODS)
-		Reflect.deleteProperty(owner, name);
-	try {
-		vi.resetModules();
-		return await import("../src/encoding/index.ts");
-	} finally {
-		for (const [owner, name, descriptor] of saved) {
-			if (descriptor !== undefined)
-				Object.defineProperty(owner, name, descriptor);
-		}
-	}
-}
-
-const portable = await importWithoutNativeMethods();
-
-const IMPLEMENTATIONS: [string, Encoding][] = [
-	["native methods where present", loaded],
-	["the portable fallback", portable],
-];
-
-function bytesOfLength(length: number): Uint8Array {
-	return Uint8Array.from({ length }, (_, i) => (i * 37 + 11) & 255);
-}
+import { toBase64, toHex } from "../src/encoding/index.ts";
 
 /** RFC 4648 section 10. */
-const RFC_4648_VECTORS: [text: string, base64: string, base16: string][] = [
+it.each([
 	["", "", ""],
 	["f", "Zg==", "66"],
 	["fo", "Zm8=", "666f"],
@@ -54,131 +12,146 @@ const RFC_4648_VECTORS: [text: string, base64: string, base16: string][] = [
 	["foob", "Zm9vYg==", "666f6f62"],
 	["fooba", "Zm9vYmE=", "666f6f6261"],
 	["foobar", "Zm9vYmFy", "666f6f626172"],
-];
+])("encodes the RFC 4648 vector %j", (text, base64, hex) => {
+	expect(toBase64(text)).toBe(base64);
+	expect(toHex(text)).toBe(hex);
+});
 
-describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {
-	it.each(RFC_4648_VECTORS)(
-		"encodes the RFC 4648 vector %j",
-		(text, base64) => {
-			expect(toBase64(text)).toBe(base64);
-		},
-	);
+it.each([
+	["é", "w6k=", "c3a9"],
+	["😀", "8J+YgA==", "f09f9880"],
+	["\uD800", "77+9", "efbfbd"],
+])("encodes %j as UTF-8", (text, base64, hex) => {
+	expect(toBase64(text)).toBe(base64);
+	expect(toHex(text)).toBe(hex);
+});
 
-	it("encodes a string as UTF-8", () => {
-		expect(toBase64("é")).toBe("w6k=");
-	});
-
-	it("round-trips UTF-8 text through TextDecoder", () => {
-		expect(
-			new TextDecoder().decode(Uint8Array.fromBase64(toBase64("😀"))),
-		).toBe("😀");
-	});
-
-	it("encodes a Uint8Array, an ArrayBuffer, another typed array and a DataView", () => {
-		expect(toBase64(new Uint8Array([1, 2, 3]))).toBe("AQID");
-		expect(toBase64(new Uint8Array([1, 2, 3]).buffer)).toBe("AQID");
-		expect(toBase64(new Uint16Array(new Uint8Array([1, 0]).buffer))).toBe(
-			"AQA=",
+describe("toBase64 options", () => {
+	it("selects the alphabet and omits padding only for true", () => {
+		const bytes = Uint8Array.of(251, 255);
+		expect(toBase64(bytes)).toBe("+/8=");
+		expect(toBase64(bytes, { alphabet: "base64url" })).toBe("-_8=");
+		expect(toBase64(bytes, { alphabet: "base64url", omitPadding: true })).toBe(
+			"-_8",
 		);
-		expect(toBase64(new DataView(new Uint8Array([0, 1, 2, 3]).buffer, 1))).toBe(
-			"AQID",
-		);
-	});
-
-	it("uses the base64url alphabet when asked", () => {
-		expect(toBase64(new Uint8Array([251, 255]))).toBe("+/8=");
-		expect(
-			toBase64(new Uint8Array([251, 255]), { alphabet: "base64url" }),
-		).toBe("-_8=");
-	});
-
-	it("leaves out the padding when asked", () => {
-		expect(
-			toBase64(new Uint8Array([251, 255]), {
-				alphabet: "base64url",
-				omitPadding: true,
-			}),
-		).toBe("-_8");
 		expect(toBase64("f", { omitPadding: true })).toBe("Zg");
+		expect(toBase64("f", { omitPadding: false })).toBe("Zg==");
+		expect(toBase64("f", { omitPadding: "true" } as never)).toBe("Zg==");
 	});
 
-	it("throws TypeError on an unknown alphabet", () => {
-		expect(() => toBase64("x", { alphabet: "hex" as never })).toThrow(
-			TypeError,
-		);
-	});
-
-	it("keeps the existing nullish encoder defaults", () => {
+	it("keeps the existing nullish defaults", () => {
 		expect(toBase64("hi", null as never)).toBe("aGk=");
-		expect(toBase64("hi", { alphabet: null } as never)).toBe("aGk=");
+		expect(toBase64("hi", { alphabet: null, omitPadding: null } as never)).toBe(
+			"aGk=",
+		);
 	});
 
-	it("rejects invalid encoder alphabets without coercion", () => {
+	it("rejects invalid alphabets without coercion or reading omitPadding", () => {
 		const toString = vi.fn(() => {
-			throw new RangeError("unexpected");
+			throw new RangeError("unexpected coercion");
 		});
-		expect(() => toBase64("hi", { alphabet: { toString } } as never)).toThrow(
+		const readOmitPadding = vi.fn(() => true);
+		expect(() => toBase64("hi", { alphabet: "hex" as never })).toThrow(
 			TypeError,
 		);
+		expect(() =>
+			toBase64("hi", {
+				alphabet: { toString } as never,
+				get omitPadding() {
+					return readOmitPadding();
+				},
+			}),
+		).toThrow(TypeError);
 		expect(toString).not.toHaveBeenCalled();
-	});
-
-	it("throws TypeError on data that is neither bytes nor a string", () => {
-		expect(() => toBase64(1 as never)).toThrow(TypeError);
+		expect(readOmitPadding).not.toHaveBeenCalled();
 	});
 });
 
-describe.each(IMPLEMENTATIONS)("toHex through %s", (_, { toHex }) => {
-	it.each(RFC_4648_VECTORS)(
-		"encodes the RFC 4648 vector %j in lowercase",
-		(text, _base64, base16) => {
-			expect(toHex(text)).toBe(base16);
+it("encodes raw bytes from buffers, typed arrays and bounded DataViews", () => {
+	const bytes = Uint8Array.of(0, 15, 251, 255, 0, 0);
+	expect(toHex(bytes)).toBe("000ffbff0000");
+	expect(toBase64(bytes.buffer)).toBe("AA/7/wAA");
+	for (const view of [
+		new Uint16Array(bytes.buffer, 2, 1),
+		new DataView(bytes.buffer, 2, 2),
+	]) {
+		expect(toHex(view)).toBe("fbff");
+		expect(toBase64(view)).toBe("+/8=");
+	}
+});
+
+it("ignores own and inherited overrides on input views", () => {
+	class TypedView extends Uint8Array {}
+	const readOverride = vi.fn(() => {
+		throw new Error("read overridden view property");
+	});
+	const overrides = {
+		buffer: { get: readOverride },
+		byteOffset: { get: readOverride },
+		byteLength: { get: readOverride },
+		toBase64: { get: readOverride },
+		toHex: { get: readOverride },
+	};
+	Object.defineProperties(TypedView.prototype, overrides);
+	const { buffer } = Uint8Array.of(0, 5, 6);
+	const typed = Object.defineProperty(
+		new TypedView(buffer, 1, 1),
+		"byteLength",
+		{
+			value: 0,
 		},
 	);
-
-	it("writes two digits per byte", () => {
-		expect(toHex(new Uint8Array([0, 15, 255]))).toBe("000fff");
-	});
-
-	it("throws TypeError on data that is neither bytes nor a string", () => {
-		expect(() => toHex(1 as never)).toThrow(TypeError);
-	});
+	const data = new DataView(buffer, 1, 1);
+	Object.setPrototypeOf(data, Object.create(DataView.prototype, overrides));
+	for (const view of [typed, data]) {
+		expect(toHex(view)).toBe("05");
+		expect(toBase64(view)).toBe("BQ==");
+	}
+	expect(readOverride).not.toHaveBeenCalled();
 });
 
-describe.runIf(hasNativeMethods)(
-	"the portable base64 encoder, against the native methods",
-	() => {
-		it("encodes every length, alphabet and padding choice the same", () => {
-			for (let length = 0; length < 40; length++) {
-				const bytes = bytesOfLength(length);
-				for (const alphabet of ["base64", "base64url"] as const) {
-					for (const omitPadding of [false, true]) {
-						const text = bytes.toBase64({ alphabet, omitPadding });
-						expect(encodeBase64(bytes, alphabet, omitPadding)).toBe(text);
-					}
-				}
-			}
-		});
+it("accepts foreign buffers and views with a custom buffer tag", () => {
+	const { buffer, view } = runInNewContext(`
+		const { buffer } = Uint8Array.of(0, 5, 6);
+		Object.defineProperty(buffer, Symbol.toStringTag, { value: "custom" });
+		({ buffer, view: new DataView(buffer, 1, 1) });
+	`) as { buffer: ArrayBuffer; view: DataView };
+	expect(toHex(buffer)).toBe("000506");
+	expect(toBase64(buffer)).toBe("AAUG");
+	expect(toHex(view)).toBe("05");
+	expect(toBase64(view)).toBe("BQ==");
+});
+
+it("encodes a shared buffer and the byte range of a shared view", () => {
+	const buffer = new SharedArrayBuffer(4);
+	new Uint8Array(buffer).set([0, 251, 255, 0]);
+	const view = new DataView(buffer, 1, 2);
+	expect(Reflect.apply(toHex, undefined, [buffer])).toBe("00fbff00");
+	expect(Reflect.apply(toBase64, undefined, [buffer])).toBe("APv/AA==");
+	expect(toHex(view)).toBe("fbff");
+	expect(toBase64(view, { alphabet: "base64url", omitPadding: true })).toBe(
+		"-_8",
+	);
+});
+
+it("rejects values that are neither strings nor bytes", () => {
+	expect(() => toHex(1 as never)).toThrow(TypeError);
+	expect(() => toBase64(1 as never)).toThrow(TypeError);
+});
+
+it.each(["ArrayBuffer", "SharedArrayBuffer"])(
+	"rejects a fake %s before reading its length",
+	(tag) => {
+		const fake = {
+			[Symbol.toStringTag]: tag,
+			get length(): never {
+				throw new Error("read fake length");
+			},
+		};
+		expect(() => toHex(fake as never)).toThrow(TypeError);
+		expect(() => toBase64(fake as never)).toThrow(TypeError);
 	},
 );
-
-it("uses intrinsic byte metadata and rejects fake buffers before reading length", () => {
-	const view = Object.defineProperty(new Uint8Array([5]), "byteLength", {
-		value: 0,
-	});
-	const buffer = Object.defineProperty(view.buffer, Symbol.toStringTag, {
-		value: "custom",
-	});
-	expect(loaded.toHex(view)).toBe("05");
-	expect(loaded.toHex(buffer)).toBe("05");
-	const fake = {
-		[Symbol.toStringTag]: "ArrayBuffer",
-		get length() {
-			throw new Error("read fake length");
-		},
-	};
-	expect(() => loaded.toHex(fake as never)).toThrow(TypeError);
-});
 
 it("digests shared WebAssembly storage when the constructor is hidden", () => {
 	const script = `
@@ -200,29 +173,4 @@ it("digests shared WebAssembly storage when the constructor is hidden", () => {
 		],
 		{ stdio: "pipe" },
 	);
-});
-
-it("rejects a fake SharedArrayBuffer before reading its length", () => {
-	const fake = {
-		[Symbol.toStringTag]: "SharedArrayBuffer",
-		get length(): never {
-			throw new Error("read fake length");
-		},
-	};
-	expect(() => loaded.toHex(fake as never)).toThrow(TypeError);
-});
-
-it("reads the intrinsic buffer and byte range of typed arrays and DataViews", () => {
-	const buffer = new Uint8Array([0, 5, 6]).buffer;
-	const typed = Object.defineProperties(new Uint8Array(buffer, 1, 1), {
-		buffer: { value: new Uint8Array([8, 8, 8]).buffer },
-		byteOffset: { value: 0 },
-	});
-	const data = Object.defineProperties(new DataView(buffer, 1, 1), {
-		buffer: { value: new Uint8Array([9, 9, 9]).buffer },
-		byteOffset: { value: 0 },
-		byteLength: { value: 2 },
-	});
-	expect(loaded.toHex(typed)).toBe("05");
-	expect(loaded.toHex(data)).toBe("05");
 });

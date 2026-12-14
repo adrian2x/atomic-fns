@@ -1,4 +1,4 @@
-import { bytesToHex, isArrayBuffer, toBytes } from "../internal/bytes.ts";
+import { isArrayBuffer, nativeToHex, toBytes } from "../internal/bytes.ts";
 
 /**
  * The digest algorithms every `crypto.subtle` implementation supports.
@@ -36,5 +36,7 @@ export async function digest(
 	const bytes = isArrayBuffer(view.buffer)
 		? new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
 		: view.slice();
-	return bytesToHex(new Uint8Array(await subtle.digest(algorithm, bytes)));
+	return nativeToHex.call(
+		new Uint8Array(await subtle.digest(algorithm, bytes)),
+	);
 }

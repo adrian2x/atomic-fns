@@ -1,8 +1,8 @@
-import { bytesToHex } from "../internal/bytes.ts";
+import { nativeToHex } from "../internal/bytes.ts";
 import { randomBytes } from "../internal/crypto.ts";
 
 function format(bytes: Uint8Array): string {
-	const hex = bytesToHex(bytes);
+	const hex = nativeToHex.call(bytes);
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 

@@ -675,9 +675,9 @@ insecure contexts. The UUID helpers throw `TypeError` when the required Web Cryp
 ### Encode bytes and UTF-8 strings
 
 `atomic-fns/encoding` provides base64, base64url and hex encoders. They accept buffers, views and
-UTF-8 strings. Each helper uses the native Uint8Array codec where available and a portable fallback
-elsewhere. For native decoding, let TypeScript infer the options to `Uint8Array.fromBase64` or derive
-their type with `Parameters<typeof Uint8Array.fromBase64>[1]`.
+UTF-8 strings. Both helpers use native `Uint8Array` encoders. For native decoding, let TypeScript
+infer the options to `Uint8Array.fromBase64` or derive their type with
+`Parameters<typeof Uint8Array.fromBase64>[1]`.
 
 ```ts
 import { toBase64, toHex } from "atomic-fns/encoding";

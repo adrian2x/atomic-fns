@@ -33,6 +33,10 @@ for (const [entry, exports, removed] of [
 
 equal(toHex(Uint8Array.fromBase64(toBase64("hi"))), "6869");
 equal(toHex(Uint8Array.fromHex("A0ff")), "a0ff");
+equal(toBase64("😀", { alphabet: "base64url", omitPadding: true }), "8J-YgA");
+const view = new DataView(Uint8Array.of(0, 251, 255, 0).buffer, 1, 2);
+equal(toHex(view), "fbff");
+equal(toBase64(view), "+/8=");
 const bytes = Uint8Array.of(0, 255);
 equal(bytes.toHex(), "00ff");
 equal(bytes.toBase64(), "AP8=");
