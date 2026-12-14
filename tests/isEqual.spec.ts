@@ -620,6 +620,203 @@ describe("isEqualWith", () => {
 		expect(isEqualWith(1, 2, () => true)).toBe(true);
 	});
 
+	it("calls the strict root customizer with three arguments and no receiver", () => {
+		expect(
+			isEqualWith(1, 2, function (this: unknown, ...args) {
+				expect(args).toEqual([1, 2, undefined]);
+				return this === undefined;
+			}),
+		).toBe(true);
+	});
+
+	it("keeps the original customizer when a callback tries to replace it", () => {
+		const keys: unknown[] = [];
+		expect(
+			isEqualWith(
+				[1, 2],
+				[1, 3],
+				function (this: { customizer?: () => boolean } | undefined, ...args) {
+					const key = args[2];
+					keys.push(key);
+					if (key === 0 && this !== undefined) this.customizer = () => true;
+					return undefined;
+				},
+			),
+		).toBe(false);
+		expect(keys).toEqual([undefined, 0, 1]);
+	});
+
+	it("honors explicit binding for root, plain keys and typed elements", () => {
+		const receiver = { customizer: () => false };
+		const key = Symbol("key");
+		const keys: unknown[] = [];
+		function customize(
+			this: typeof receiver,
+			...args: [unknown, unknown, unknown]
+		) {
+			expect(this).toBe(receiver);
+			expect(args).toHaveLength(3);
+			keys.push(args[2]);
+			this.customizer = () => true;
+			return undefined;
+		}
+		const bound = customize.bind(receiver);
+		const unreadable = {
+			get() {
+				throw new Error("read a customizer method");
+			},
+		};
+		Object.defineProperties(bound, { call: unreadable, apply: unreadable });
+		expect(
+			isEqualWith(
+				{ 1: 1, [key]: Uint8Array.of(1, 2) },
+				{ 1: 1, [key]: Uint8Array.of(1, 3) },
+				bound,
+			),
+		).toBe(false);
+		expect(keys).toEqual([undefined, "1", key, 0, 1]);
+	});
+
+	it("lets typed elements override mismatches and reject equal values", () => {
+		const a = Uint8Array.of(1, 2);
+		const b = Uint8Array.of(3, 2);
+		const pass = vi.fn((left, _right, key) =>
+			typeof left === "number" && key === 0 ? true : undefined,
+		);
+		expect(isEqualWith([a, a], [b, b], pass)).toBe(true);
+		expect(pass.mock.calls).toEqual([
+			[[a, a], [b, b], undefined],
+			[a, b, 0],
+			[1, 3, 0],
+			[2, 2, 1],
+			[a, b, 1],
+		]);
+		const fail = vi.fn((_a, _b, key) => (key === 0 ? false : undefined));
+		expect(isEqualWith(a, Uint8Array.of(1, 2), fail)).toBe(false);
+		expect(fail).toHaveBeenCalledTimes(2);
+		expect(isEqualWith(a, b, () => undefined)).toBe(false);
+	});
+
+	it.each([Float16Array, Float32Array, Float64Array])(
+		"defers to SameValueZero for $name elements",
+		(FloatArray) => {
+			const a = new FloatArray([NaN, -0]);
+			const b = new FloatArray([NaN, 0]);
+			const defer = vi.fn(() => undefined);
+			expect(isEqualWith(a, b, defer)).toBe(true);
+			expect(defer.mock.calls).toEqual([
+				[a, b, undefined],
+				[NaN, NaN, 0],
+				[-0, 0, 1],
+			]);
+		},
+	);
+
+	it("checks identity, custom decisions, kind and intrinsic length before visiting elements", () => {
+		const a = Object.defineProperty(Uint8Array.of(1), "length", { value: 2 });
+		const differentKind = Object.setPrototypeOf(
+			Int8Array.of(1),
+			Uint8Array.prototype,
+		);
+		const longer = Uint8Array.of(1, 2);
+		const defer = vi.fn(() => undefined);
+		expect(isEqualWith(a, a, defer)).toBe(true);
+		expect(isEqualWith(a, differentKind, defer)).toBe(false);
+		expect(isEqualWith(a, longer, defer)).toBe(false);
+		expect(defer.mock.calls).toEqual([
+			[a, a, undefined],
+			[a, differentKind, undefined],
+			[a, longer, undefined],
+		]);
+		expect(isEqualWith(a, a, () => false)).toBe(false);
+		expect(isEqualWith(a, differentKind, () => true)).toBe(true);
+		expect(isEqualWith(a, longer, () => true)).toBe(true);
+	});
+
+	it("customizes buffer and DataView pairs without visiting their bytes", () => {
+		const a = Uint8Array.of(1).buffer;
+		const b = Uint8Array.of(2).buffer;
+		const allowElement = vi.fn((_a, _b, key) =>
+			typeof key === "number" ? true : undefined,
+		);
+		expect(isEqualWith(a, b, allowElement)).toBe(false);
+		const left = new DataView(a);
+		const right = new DataView(b);
+		expect(isEqualWith(left, right, allowElement)).toBe(false);
+		expect(allowElement.mock.calls).toEqual([
+			[a, b, undefined],
+			[left, right, undefined],
+		]);
+		expect(isEqualWith(a, b, () => true)).toBe(true);
+		expect(isEqualWith(left, right, () => true)).toBe(true);
+	});
+
+	it("reads live typed elements up to the initial length after a view grows", () => {
+		const buffer = new ArrayBuffer(2, { maxByteLength: 3 });
+		const a = new Uint8Array(buffer);
+		const keys: unknown[] = [];
+		expect(
+			isEqualWith(a, Uint8Array.of(0, 1), (_a, _b, key) => {
+				keys.push(key);
+				if (key === 0) {
+					buffer.resize(3);
+					a[1] = 1;
+				}
+				return undefined;
+			}),
+		).toBe(true);
+		expect(keys).toEqual([undefined, 0, 1]);
+	});
+
+	it("stops when shrinkage removes a needed typed index from both views", () => {
+		const buffer = new ArrayBuffer(4, { maxByteLength: 4 });
+		const a = new Uint8Array(buffer, 0, 2);
+		const b = new Uint8Array(buffer, 2, 2);
+		const keys: unknown[] = [];
+		expect(
+			isEqualWith(a, b, (_a, _b, key) => {
+				keys.push(key);
+				if (key === 0) buffer.resize(0);
+				return undefined;
+			}),
+		).toBe(false);
+		expect(keys).toEqual([undefined, 0]);
+	});
+
+	it.each([0, 1])(
+		"throws on a needed typed element after operand %i detaches",
+		(side) => {
+			const a = Uint8Array.of(1, 2);
+			const b = Uint8Array.of(1, 2);
+			const buffer = side === 0 ? a.buffer : b.buffer;
+			const keys: unknown[] = [];
+			expect(() =>
+				isEqualWith({ a }, { a: b }, (_a, _b, key) => {
+					keys.push(key);
+					if (key === 0) buffer.transfer();
+					return undefined;
+				}),
+			).toThrow(TypeError);
+			expect(keys).toEqual([undefined, "a", 0]);
+			expect(isEqualWith(nest(1000), nest(1000), () => undefined)).toBe(true);
+		},
+	);
+
+	it("keeps a completed element decision when the hook detaches its view", () => {
+		const a = Uint8Array.of(1);
+		expect(
+			isEqualWith(a, Uint8Array.of(2), (_a, _b, key) => {
+				if (key === undefined) return undefined;
+				a.buffer.transfer();
+				return true;
+			}),
+		).toBe(true);
+		expect(isEqualWith(a, a, () => undefined)).toBe(true);
+		expect(() => isEqualWith(a, new Uint8Array(), () => undefined)).toThrow(
+			TypeError,
+		);
+	});
+
 	it.each([
 		{ value: 1, equal: true },
 		{ value: 2, equal: false },

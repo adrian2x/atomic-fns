@@ -109,6 +109,23 @@ it("shares depth with reentrant callers and unwinds after a caught exception", (
 	`);
 });
 
+it("shares depth with reentrant comparisons from typed element callbacks", () => {
+	runOnSmallStack(`
+		const left = nest("record", 999, Uint8Array.of(1));
+		const right = nest("record", 999, Uint8Array.of(2));
+		let calls = 0;
+		assert.equal(isEqualWith(left, right, function (a, b, key) {
+			if (key !== 0) return undefined;
+			assert.equal(this, undefined);
+			assert.equal(arguments.length, 3);
+			assert.throws(() => isEqualWith({}, {}, () => undefined), depthError);
+			calls++;
+			return isEqualWith(a, b, (x, y) => x === 1 && y === 2);
+		}), true);
+		assert.equal(calls, 1);
+	`);
+});
+
 it("shortcuts cyclic and repeated pairs while still comparing later leaves", () => {
 	runOnSmallStack(`
 		function graph(value, cyclic) {
@@ -132,7 +149,7 @@ it("shortcuts cyclic and repeated pairs while still comparing later leaves", () 
 	`);
 });
 
-it("reads getters and customizes pairs in depth-first order with the same receiver", () => {
+it("reads getters and customizes pairs in depth-first order without a receiver", () => {
 	const calls: unknown[] = [];
 	const make = (side: string) => {
 		const error = Object.defineProperty(new Error("failure"), "cause", {
@@ -161,22 +178,13 @@ it("reads getters and customizes pairs in depth-first order with the same receiv
 			},
 		};
 	};
-	let receiver: unknown;
 	expect(
-		isEqualWith(
-			make("left"),
-			make("right"),
-			function (this: unknown, _a, _b, key) {
-				if (key === undefined) {
-					expect(this).toBeDefined();
-					receiver = this;
-				} else {
-					expect(this).toBe(receiver);
-				}
-				calls.push(key);
-				return undefined;
-			},
-		),
+		isEqualWith(make("left"), make("right"), function (this: unknown, ...args) {
+			expect(this).toBeUndefined();
+			expect(args).toHaveLength(3);
+			calls.push(args[2]);
+			return undefined;
+		}),
 	).toBe(true);
 	expect(calls).toEqual([
 		undefined,

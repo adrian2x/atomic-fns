@@ -126,21 +126,6 @@ class EqualPairs implements Assumptions {
 	}
 }
 
-class Session {
-	readonly customizer: EqualityCustomizer | undefined;
-	readonly #assumptions: Assumptions;
-
-	constructor(customizer?: EqualityCustomizer) {
-		this.customizer = customizer;
-		this.#assumptions =
-			customizer === undefined ? new EqualClasses() : new EqualPairs();
-	}
-
-	assumed(a: object, b: object): boolean {
-		return this.#assumptions.assumed(a, b);
-	}
-}
-
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 	const length = typedArrayElementCount(a);
 	if (length !== typedArrayElementCount(b)) return false;
@@ -148,18 +133,53 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 	return true;
 }
 
-function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
-	if (typedArrayName(a) !== typedArrayName(b)) return false;
-	if (!isFloatView(a)) return bytesEqual(readBytes(a), readBytes(b));
-	const other = b as Float64Array;
+type IndexedView = ArrayBufferView & {
+	readonly [index: number]: number | bigint | undefined;
+};
+
+function typedElementsEqual(
+	a: IndexedView,
+	b: IndexedView,
+	length: number,
+	customizer: EqualityCustomizer,
+): boolean {
+	for (let i = 0; i < length; i++) {
+		const left = a[i];
+		const right = b[i];
+		if (left === undefined || right === undefined) {
+			// A previous callback invalidated an index. Distinguish shrinkage from detachment.
+			if (left === undefined) readBytes(a);
+			if (right === undefined) readBytes(b);
+			return false;
+		}
+		const answer = customizer(left, right, i);
+		if (answer === undefined ? !sameValueZero(left, right) : !answer)
+			return false;
+	}
+	return true;
+}
+
+function viewsEqual(
+	a: ArrayBufferView,
+	b: ArrayBufferView,
+	customizer: EqualityCustomizer | undefined,
+): boolean {
+	const name = typedArrayName(a);
+	if (name !== typedArrayName(b)) return false;
+	if (name === undefined || (customizer === undefined && !isFloatView(a)))
+		return bytesEqual(readBytes(a), readBytes(b));
+	const left = a as IndexedView;
+	const right = b as IndexedView;
 	const length = typedArrayElementCount(a);
-	const otherLength = typedArrayElementCount(other);
+	const otherLength = typedArrayElementCount(b);
 	// A detached typed array reports zero elements, just like an attached empty one.
 	if (length === 0) readBytes(a);
-	if (otherLength === 0) readBytes(other);
+	if (otherLength === 0) readBytes(b);
 	if (length !== otherLength) return false;
+	if (customizer !== undefined)
+		return typedElementsEqual(left, right, length, customizer);
 	for (let i = 0; i < length; i++)
-		if (!sameValueZero(a[i], other[i])) return false;
+		if (!sameValueZero(left[i], right[i])) return false;
 	return true;
 }
 
@@ -391,6 +411,7 @@ function compareContent(
 	b: object,
 	kind: ContentKind,
 	parent: Frame | undefined,
+	customizer: EqualityCustomizer | undefined,
 ): boolean | Frame {
 	switch (kind) {
 		case "boxed":
@@ -405,7 +426,7 @@ function compareContent(
 				readBytes(b as ArrayBuffer),
 			);
 		case "view":
-			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
+			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView, customizer);
 		case "array":
 		case "arguments": {
 			const left = a as ArrayLike<unknown>;
@@ -436,11 +457,12 @@ function comparePair(
 	a: unknown,
 	b: unknown,
 	key: unknown,
-	session: Session,
+	assumptions: Assumptions,
 	parent: Frame | undefined,
+	customizer: EqualityCustomizer | undefined,
 ): boolean | Frame {
-	if (session.customizer !== undefined) {
-		const answer = session.customizer(a, b, key);
+	if (customizer !== undefined) {
+		const answer = customizer(a, b, key);
 		if (answer !== undefined) return Boolean(answer);
 	}
 	if (sameValueZero(a, b)) return true;
@@ -454,11 +476,11 @@ function comparePair(
 	const kind = contentKindOf(a);
 	if (kind === "other" || kind !== contentKindOf(b) || !sameClass(a, b))
 		return false;
-	if (session.assumed(a, b)) return true;
+	if (assumptions.assumed(a, b)) return true;
 	enterDepth();
 	let frame: Frame | undefined;
 	try {
-		const result = compareContent(a, b, kind, parent);
+		const result = compareContent(a, b, kind, parent, customizer);
 		if (typeof result !== "boolean") frame = result;
 		return result;
 	} finally {
@@ -482,8 +504,14 @@ function unwind(frame: Frame | undefined, throwing: boolean): void {
 	if (failure !== undefined) throw failure.error;
 }
 
-function equalValues(a: unknown, b: unknown, session: Session): boolean {
-	const root = comparePair(a, b, undefined, session, undefined);
+function equalValues(
+	a: unknown,
+	b: unknown,
+	customizer?: EqualityCustomizer,
+): boolean {
+	const assumptions =
+		customizer === undefined ? new EqualClasses() : new EqualPairs();
+	const root = comparePair(a, b, undefined, assumptions, undefined, customizer);
 	if (typeof root === "boolean") return root;
 	let frame: Frame | undefined = root;
 	const pair: Pair = { left: undefined, right: undefined, key: undefined };
@@ -501,8 +529,9 @@ function equalValues(a: unknown, b: unknown, session: Session): boolean {
 				pair.left,
 				pair.right,
 				pair.key,
-				session,
+				assumptions,
 				frame,
+				customizer,
 			);
 			if (result === false) return false;
 			if (result !== true) frame = result;
@@ -554,13 +583,18 @@ function equalValues(a: unknown, b: unknown, session: Session): boolean {
  * ```
  */
 export function isEqual(a: unknown, b: unknown): boolean {
-	return guardDepth(() => equalValues(a, b, new Session()));
+	return guardDepth(() => equalValues(a, b));
 }
 
 /**
  * Like {@link isEqual}, with a `customizer` that may decide any pair first. The customizer receives
- * the two values passed in, then each nested pair along with the key it was found under. Returning
- * `true` or `false` decides that pair, while returning `undefined` falls back to `isEqual`'s rules.
+ * exactly three arguments `(a, b, key)` with no receiver. A strict callback sees `undefined`
+ * as `this` unless explicitly bound. The root key is `undefined`. Returning `true` or `false`
+ * decides that pair, while returning `undefined` falls back to `isEqual`'s rules.
+ * When the customizer defers on distinct typed arrays of the same kind and length, elements
+ * are read live in index order within the initial length, with numeric keys. If a resize
+ * removes an index still needed, comparison returns `false`. `ArrayBuffer` and `DataView`
+ * bytes are compared directly without element callbacks.
  * Use this to compare class instances by their fields, or values of a type like `Decimal` by its
  * own `equals`. Set members and Map keys still match by SameValueZero and never reach the
  * customizer; to compare those by content, decide the Set or Map pair itself.
@@ -598,5 +632,5 @@ export function isEqualWith(
 ): boolean {
 	if (typeof customizer !== "function")
 		throw new TypeError("customizer must be a function");
-	return guardDepth(() => equalValues(a, b, new Session(customizer)));
+	return guardDepth(() => equalValues(a, b, customizer));
 }
