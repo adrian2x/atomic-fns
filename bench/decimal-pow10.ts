@@ -75,15 +75,19 @@ try {
 					temporary,
 					`${sample}-${workload.name}-${variant}`,
 				);
-				cpSync(join(root, "src/decimal"), directory, { recursive: true });
+				const decimal = join(directory, "src/decimal");
+				cpSync(join(root, "src/decimal"), decimal, { recursive: true });
+				cpSync(join(root, "src/internal"), join(directory, "src/internal"), {
+					recursive: true,
+				});
 				writeFileSync(join(directory, "package.json"), '{"type":"module"}');
 				if (variant === "old")
-					writeFileSync(join(directory, "internal/pow10.ts"), oldPow10);
+					writeFileSync(join(decimal, "internal/pow10.ts"), oldPow10);
 				const { Decimal }: { Decimal: typeof DecimalType } = await import(
-					pathToFileURL(join(directory, "decimal.ts")).href
+					pathToFileURL(join(decimal, "decimal.ts")).href
 				);
 				const { pow10, getPow10CachedDigits }: Pow10Module = await import(
-					pathToFileURL(join(directory, "internal/pow10.ts")).href
+					pathToFileURL(join(decimal, "internal/pow10.ts")).href
 				);
 				const work = workload.work({ Decimal, pow10 });
 				for (let i = 0; i < warmup; i++) work(i);

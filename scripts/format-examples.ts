@@ -24,6 +24,8 @@ type Block = {
 	end: number;
 	source: string;
 	prefix?: string;
+	indent?: string;
+	inline?: boolean;
 	replacement?: string;
 };
 
@@ -59,7 +61,7 @@ function lines(text: string): Line[] {
 	let start = 0;
 	return parts.map((part, index) => {
 		const line = {
-			text: part,
+			text: part.endsWith("\r") ? part.slice(0, -1) : part,
 			start,
 			next: start + part.length + (index < parts.length - 1 ? 1 : 0),
 		};
@@ -216,7 +218,7 @@ const EXTENSION_OF_FENCE_TAG: Record<string, "ts" | "js"> = {
 };
 
 const FENCE_TAGS = Object.keys(EXTENSION_OF_FENCE_TAG).join("|");
-const MARKDOWN_FENCE = new RegExp(`^${FENCE}(${FENCE_TAGS})[ \\t]*$`);
+const MARKDOWN_FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const DOC_FENCE = new RegExp(`^([ \\t]*\\*) ?${FENCE}(${FENCE_TAGS})[ \\t]*$`);
 
 function makeBlock(
@@ -228,8 +230,8 @@ function makeBlock(
 	prefix?: string,
 ): Block {
 	const start = rows[open].next;
-	const end = rows[close].start;
-	const text = document.text.slice(start, end);
+	const end = rows[close]?.start ?? document.text.length;
+	const text = document.text.slice(start, end).replaceAll("\r\n", "\n");
 	// `open` counts rows from 0 while line numbers start at 1, and the code starts on the row after
 	// the fence.
 	const firstCodeLine = open + 2;
@@ -249,20 +251,30 @@ function markdownBlocks(document: Document): void {
 	for (let open = 0; open < rows.length; open++) {
 		const match = rows[open].text.match(MARKDOWN_FENCE);
 		if (!match) continue;
-		for (let close = open + 1; close < rows.length; close++) {
-			if (!/^```[ \t]*$/.test(rows[close].text)) continue;
-			document.blocks.push(
-				makeBlock(
-					document,
-					rows,
-					open,
-					close,
-					EXTENSION_OF_FENCE_TAG[match[1]],
-				),
-			);
-			open = close;
-			break;
+		const [, indent, marker, info] = match;
+		if (marker[0] === "`" && info.includes("`")) continue;
+		let close = open + 1;
+		for (; close < rows.length; close++) {
+			const end = /^(?: {0,3})(`{3,}|~{3,})[ \t]*$/.exec(rows[close].text)?.[1];
+			if (end?.[0] === marker[0] && end.length >= marker.length) break;
 		}
+		const tag = info.trim().split(/\s+/, 1)[0];
+		if (Object.hasOwn(EXTENSION_OF_FENCE_TAG, tag)) {
+			const block = makeBlock(
+				document,
+				rows,
+				open,
+				close,
+				EXTENSION_OF_FENCE_TAG[tag],
+			);
+			block.indent = indent;
+			block.source = block.source.replace(
+				new RegExp(`^ {0,${indent.length}}`, "gm"),
+				"",
+			);
+			document.blocks.push(block);
+		}
+		open = close;
 	}
 }
 
@@ -282,14 +294,34 @@ function docTag(line: Line, prefix: string): boolean {
 }
 
 function sourceBlocks(document: Document): void {
+	const ast = parse(document.text, {
+		sourceType: "module",
+		plugins: ["typescript"],
+	});
+	for (const comment of ast.comments ?? []) {
+		if (comment.type !== "CommentBlock" || !comment.value.startsWith("*"))
+			continue;
+		const { start, end, loc } = comment;
+		if (start == null || end == null || loc == null) continue;
+		const local: Document = {
+			...document,
+			text: document.text.slice(start, end - 2),
+			blocks: [],
+		};
+		docBlocks(local, loc.start.column);
+		for (const block of local.blocks) {
+			block.start += start;
+			block.end += start;
+			block.line += loc.start.line - 1;
+			document.blocks.push(block);
+		}
+	}
+}
+
+function docBlocks(document: Document, startColumn: number): void {
 	const rows = lines(document.text);
-	let inDoc = false;
 	for (let open = 0; open < rows.length; open++) {
 		const line = rows[open];
-		if (!inDoc) {
-			if (line.text.includes("/**")) inDoc = true;
-			else continue;
-		}
 		const fence = docFence(line);
 		if (fence) {
 			const prefix = fence[1];
@@ -309,14 +341,32 @@ function sourceBlocks(document: Document): void {
 				break;
 			}
 		} else {
-			const example = line.text.match(/^([ \t]*\*) ?@example[ \t]*$/);
-			if (example && !/^[ \t]*\* ?```/.test(rows[open + 1].text)) {
+			const example = line.text.match(
+				/^([ \t]*\*|\/\*\*) ?@example(?:[ \t]+(.*))?$/,
+			);
+			const inline = example?.[2]?.trimEnd();
+			if (example && inline) {
+				const start = line.start + line.text.length - example[2].length;
+				document.blocks.push({
+					file: document.file,
+					line: open + 1,
+					extension: "ts",
+					start,
+					end: start + inline.length,
+					source: inline,
+					inline: true,
+					prefix: open === 0 ? `${" ".repeat(startColumn + 1)}*` : example[1],
+				});
+			} else if (
+				example &&
+				!/^[ \t]*\* ?```/.test(rows[open + 1]?.text ?? "")
+			) {
 				const prefix = example[1];
 				let close = open + 1;
 				while (
 					close < rows.length &&
 					!docTag(rows[close], prefix) &&
-					!rows[close].text.includes("*/")
+					rows[close].text.startsWith(prefix)
 				) {
 					close++;
 				}
@@ -332,9 +382,9 @@ function sourceBlocks(document: Document): void {
 						makeBlock(document, rows, open, codeEnd, "ts", prefix),
 					);
 				}
+				open = close - 1;
 			}
 		}
-		if (rows[open].text.includes("*/")) inDoc = false;
 	}
 }
 
@@ -441,11 +491,23 @@ try {
 
 	for (const { document, block, tempFile } of examples) {
 		if (invalid.has(block)) continue;
-		const formatted = addPrefix(
-			requoteCommentStrings(readFileSync(tempFile, "utf8"), block.extension),
-			block.prefix,
+		let formatted = requoteCommentStrings(
+			readFileSync(tempFile, "utf8"),
+			block.extension,
 		);
-		if (formatted === document.text.slice(block.start, block.end)) continue;
+		if (block.inline) {
+			const [first, ...rest] = formatted.trimEnd().split("\n");
+			formatted = rest.length
+				? `${first}\n${addPrefix(rest.join("\n"), block.prefix)}`
+				: first;
+		} else {
+			formatted = addPrefix(formatted, block.prefix);
+			if (block.indent) formatted = formatted.replace(/^(?=.)/gm, block.indent);
+		}
+		const original = document.text.slice(block.start, block.end);
+		if (original.includes("\r\n"))
+			formatted = formatted.replaceAll("\n", "\r\n");
+		if (formatted === original) continue;
 		block.replacement = formatted;
 	}
 
