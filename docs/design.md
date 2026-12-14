@@ -82,7 +82,11 @@ When cancelled, `retry` rejects with the abort reason after an in-flight attempt
 
 ### `atomic-fns/string`
 
-`words` (Unicode-aware, splits `fooBar` and `HTTPServer`), `camelCase`, `kebabCase`, `snakeCase`, `pascalCase`, `startCase`, `capitalize`, `deburr`, `slugify` and `truncate(str, { length, omission })` (never splits a grapheme). Each helper converts its text argument as lodash's `toString` does: `null` and `undefined` become `''`, and any other value goes through `String`.
+`camelCase`, `kebabCase`, `snakeCase`, `pascalCase` and `startCase` split identifiers at separators,
+case changes and letter-digit boundaries. They keep ordinals (`11th`), plural acronyms (`IDs`),
+emoji and keycaps whole and drop apostrophes. `deburr` folds Latin accents and `slugify` makes URL
+slugs with the `lower` option in `SlugifyOptions`. Each helper treats `null` and `undefined` as
+`''` and converts other inputs with `String`.
 
 ### `atomic-fns/number`
 

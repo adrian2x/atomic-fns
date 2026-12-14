@@ -6,9 +6,10 @@ import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
 import * as objectExports from "../../dist/object/index.js";
 import * as root from "../../dist/index.js";
+import * as stringExports from "../../dist/string/index.js";
 import { isPlainObject } from "../../dist/object/index.js";
 
-const { cloneDeep, hash, SortedMap, truncate } = root;
+const { cloneDeep, hash, SortedMap } = root;
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
 const removedArray = [
 	"zip",
@@ -63,6 +64,7 @@ const removedObject = [
 ];
 const removedFunction = ["curry", "compose", "flow", "once"];
 const removedAsync = ["sleep", "timeout"];
+const removedString = ["words", "capitalize", "truncate"];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -88,6 +90,7 @@ for (const [entry, exports, removed] of [
 			...removedObject,
 			...removedFunction,
 			...removedAsync,
+			...removedString,
 		],
 	],
 	["atomic-fns/array", arrayExports, removedArray],
@@ -95,6 +98,7 @@ for (const [entry, exports, removed] of [
 	["atomic-fns/collections", collectionsExports, removedCollections],
 	["atomic-fns/function", functionExports, removedFunction],
 	["atomic-fns/object", objectExports, removedObject],
+	["atomic-fns/string", stringExports, removedString],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],
 ]) {
@@ -116,7 +120,8 @@ equal(
 		.toArray()[0],
 	3,
 );
-equal(truncate("a\u0301bc", { length: 2, omission: "…" }), "a\u0301…");
+equal(root.kebabCase, stringExports.kebabCase);
+equal(stringExports.kebabCase("a\u0301HTTPServer"), "a\u0301-http-server");
 const key = Symbol();
 equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);

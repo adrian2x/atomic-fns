@@ -190,6 +190,7 @@ const removedFunction = [
 	"LooseFunction",
 ];
 const removedAsync = ["sleep", "timeout", "SleepOptions", "TimeoutOptions"];
+const removedString = ["words", "capitalize", "truncate", "TruncateOptions"];
 const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
@@ -210,6 +211,7 @@ const removedExportProbes = [
 		...removedObject,
 		...removedFunction,
 		...removedAsync,
+		...removedString,
 	].map(
 		(name) =>
 			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
@@ -241,6 +243,10 @@ const removedExportProbes = [
 	...removedAsync.map(
 		(name) =>
 			`export type { ${name} as Async_${name} } from '${specifier("./async")}'`,
+	),
+	...removedString.map(
+		(name) =>
+			`export type { ${name} as String_${name} } from '${specifier("./string")}'`,
 	),
 	...removedSubpaths.map(
 		(subpath) => `export type * from '${specifier(subpath)}'`,

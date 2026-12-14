@@ -1,4 +1,3 @@
-import { isRegExp, regexpFlags, regexpSource } from "../internal/intrinsics.ts";
 import { isAsciiString, toText } from "../internal/text.ts";
 
 /** Lazy: Intl.Segmenter at module load fails where Intl is incomplete. */
@@ -280,41 +279,8 @@ function fromSegments(s: string): string[] {
 	return out;
 }
 
-/**
- * Splits a string into words. Without `pattern`, it uses `Intl.Segmenter` word boundaries plus
- * identifier case rules: `fooBar` and `HTTPServer` split at case changes, ordinals (`11th`) and
- * plural acronyms (`IDs`) stay whole, digits split from letters, emoji stay whole, and bidi
- * controls separate words. With a `pattern`, every match is a word even when the pattern is not
- * global, and capture groups are ignored; lodash returns only the first match and its groups for a
- * non-global pattern. A `null` pattern is treated as no pattern, whereas lodash matches `'null'`. A
- * `null` or `undefined` input is treated as `''`, and other values are passed through `String`.
- * @param s The string to split.
- * @param pattern A regular expression that matches each word.
- * @throws {TypeError} When `pattern` is neither a `RegExp` nor `null` or `undefined`.
- * @returns The words, in order.
- * @example
- * ```ts
- * words("fooBar_baz qux"); // ["foo", "Bar", "baz", "qux"]
- * words("HTTPServer2xx"); // ["HTTP", "Server", "2", "xx"]
- * words("fred, barney, & pebbles", /[^, ]+/g); // ["fred", "barney", "&", "pebbles"]
- * ```
- */
-export function words(s: unknown, pattern?: RegExp | null): string[] {
+export function splitIdentifierWords(s: unknown): string[] {
 	const text = toText(s);
-	if (pattern != null) {
-		if (!isRegExp(pattern))
-			throw new TypeError("words expects pattern to be a RegExp");
-		const flags = regexpFlags(pattern);
-		return Array.from(
-			text.matchAll(
-				new RegExp(
-					regexpSource(pattern),
-					flags.includes("g") ? flags : `${flags}g`,
-				),
-			),
-			(match) => match[0],
-		);
-	}
 	// On ASCII, the segmenter breaks only where splitRun also splits, so ASCII text skips the
 	// segmenter.
 	return isAsciiString(text) ? splitRun(text, new Map()) : fromSegments(text);

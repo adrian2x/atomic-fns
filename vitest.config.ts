@@ -33,8 +33,6 @@ export default defineConfig({
 				switch (id.slice(sourceDirectory.length)) {
 					case "collections/sorted-map.ts":
 						return injectSortedMapInspection(code);
-					case "string/words.ts":
-						return `${code}\nexport { fromSegments as segmenterWords };\n`;
 				}
 			},
 		},

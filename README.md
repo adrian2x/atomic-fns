@@ -572,37 +572,44 @@ work can continue. Use the timer or operation's options in place of `SleepOption
 
 ## Strings and numbers
 
-### Split and format strings
+### Convert and format strings
 
-`words` in `atomic-fns/string` uses `Intl.Segmenter` with identifier rules. `camelCase`,
-`pascalCase`, `snakeCase`, `kebabCase` and `startCase` build on those words. `capitalize`
-title-cases the first code point and lowercases the rest, keeping separators.
+`atomic-fns/string` exports the case converters `camelCase`, `pascalCase`, `snakeCase`, `kebabCase`
+and `startCase`, plus `deburr` and `slugify`. The case converters split identifiers at separators,
+shifts in case and letter-digit changes, keep whole ordinals (`11th`) and plural acronyms (`IDs`),
+keep emoji and keycaps whole, and drop apostrophes. `deburr` folds Latin accents, and `slugify`
+makes URL slugs with the `lower` option in `SlugifyOptions`.
 
 ```ts
 import {
 	camelCase,
-	capitalize,
 	kebabCase,
+	pascalCase,
+	slugify,
+	snakeCase,
 	startCase,
-	words,
 } from "atomic-fns/string";
 
-words("invoiceID HTTPServer 11th IDs"); // ["invoice", "ID", "HTTP", "Server", "11th", "IDs"]
 camelCase("HTTPServer error"); // "httpServerError"
+pascalCase("equipment class name"); // "EquipmentClassName"
+snakeCase("XMLHttpRequest"); // "xml_http_request"
 kebabCase("invoiceID pending"); // "invoice-id-pending"
 startCase("--invoice-paid--"); // "Invoice Paid"
-capitalize("PENDING"); // "Pending"
-```
-
-`deburr` folds Latin accents, `slugify` makes URL slugs, and `truncate` cuts on grapheme boundaries
-so a character stays with its combining marks.
-
-```ts
-import { slugify, truncate } from "atomic-fns/string";
-
 slugify("Antoine de Saint-Exupéry"); // "antoine-de-saint-exupery"
-truncate("Payment received for invoice 1042", { length: 24 }); // "Payment received for ..."
 ```
+
+For `words`, use `Intl.Segmenter` with `granularity: "word"` and keep segments where `isWordLike`
+is true. Locale word boundaries differ from identifier rules. For regex patterns, add the `g`
+flag if absent and use `text.match(pattern) ?? []` to collect whole matches.
+
+For `capitalize`, take the original first code point with `const [first = ""] = text`. Use
+`first.toUpperCase() + text.toLowerCase().slice(first.toLowerCase().length)` to preserve context
+such as the final sigma in `ΟΣ`. Uppercase and Unicode titlecase can differ.
+
+For `truncate` and `TruncateOptions`, use local `length` and `omission` values. Throw `RangeError`
+unless `length` is a non-negative safe integer. Count graphemes with `Intl.Segmenter` and leave text
+intact when it fits. Otherwise reserve space for the omission, take as many whole graphemes as
+fit and append the omission.
 
 ### Round and format numbers
 

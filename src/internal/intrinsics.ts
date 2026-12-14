@@ -271,14 +271,6 @@ export function isSharedBuffer(
 	);
 }
 
-export function isRegExp(value: unknown): value is RegExp {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		nativeTag(value) === "[object RegExp]"
-	);
-}
-
 export function unbox(value: unknown, mode: "all" | "json" = "all"): unknown {
 	if (
 		value === null ||
