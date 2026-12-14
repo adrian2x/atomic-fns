@@ -50,7 +50,8 @@ groupBy(tickets, (ticket) => ticket.status).closed; // [{ id: 1043, status: "clo
 
 The keys depend on the collection: indices for arrays and typed arrays, positions for strings and
 other iterables, map keys for a `Map`, members for a `Set`, and own enumerable string keys for other
-objects. The helpers skip array holes, read strings by code point, and treat `null`, `undefined` and other primitives as empty.
+objects. The helpers skip array holes, read strings by code point, and treat `null`, `undefined` and
+other primitives as empty.
 
 ```ts
 import { entries, filter, includes, map, size } from "atomic-fns/collections";
@@ -436,7 +437,7 @@ const commands = new Trie(["open", "open-recent", "save"]);
 ```
 
 `FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`. Its array
-shortcut uses indexed presence before switching to own enumerable keys for long stretches of
+shortcut for the local built-in iterator uses indexed presence before switching to own enumerable keys for long stretches of
 holes, adding `undefined` at the first hole. Arrays with a custom iterator follow that iterator.
 
 ```ts
