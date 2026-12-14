@@ -20,17 +20,23 @@ class Node<K, V> {
 	}
 }
 
+function positiveZero<K>(key: K): K {
+	return key === 0 ? (0 as K) : key;
+}
+
 /**
  * An ordered map backed by a splay tree, a self-adjusting binary search tree that moves what you
  * read to the root so recently used keys are quick to reach again. Insertion, lookup and removal
  * take O(log n) amortized time. It has `Map`'s method names, iterates in key order, and treats
- * keys that the comparator considers equal as the same key. `get` and `has` splay with probability
- * 0.5 (a randomized splay tree); `firstKey`, `lastKey`, `lower`, `higher` and iterator re-seeks
- * always splay. With the default comparator, keys are numbers, bigints or strings: `NaN` throws
+ * keys that the comparator considers equal as the same key, keeping the first key and latest
+ * value. It treats `-0` as `+0` for storage and all comparisons. `get` and `has` splay with
+ * probability 0.5 (a randomized splay tree). `firstKey`, `lastKey`, `lower`, `higher` and iterator
+ * re-seeks always splay. With the default comparator, keys are numbers, bigints or strings: `NaN` throws
  * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
- * order them. Returning anything other than a finite number from the comparator throws
- * `TypeError`. A comparator may read the tree's size, but cannot traverse or modify the same
- * tree. Such reentry throws `TypeError`. If the comparator throws, every entry is preserved.
+ * order them. The comparator is called without a receiver. Returning anything other than a finite
+ * number from the comparator throws `TypeError`. A comparator may read the tree's size, but cannot
+ * traverse or modify the same tree. Such reentry throws `TypeError`. If the comparator throws, every
+ * entry is preserved.
  *
  * Iterators capture a structural version; splaying bumps it. A stale iterator re-seeks by splaying
  * the successor of its last yielded key (O(log n) amortized).
@@ -103,6 +109,7 @@ export class SplayTree<K, V = unknown> {
 	 * @returns `this`
 	 */
 	set(key: K, value: V): this {
+		key = positiveZero(key);
 		if (!this.#root) {
 			this.#assertOrderable(key);
 			this.#root = new Node(key, value);
@@ -385,7 +392,7 @@ export class SplayTree<K, V = unknown> {
 	}
 
 	#validateDefaultProbe(key: K): void {
-		if (this.#compareFn === defaultCompare) defaultCompare(key, key);
+		if (this.#compareFn === defaultCompare) this.#cmp(key, key);
 	}
 
 	#assertNotComparing(): void {
@@ -398,7 +405,8 @@ export class SplayTree<K, V = unknown> {
 		this.#comparing = true;
 		let c: number;
 		try {
-			c = this.#compareFn(a, b);
+			const compare = this.#compareFn;
+			c = compare(positiveZero(a), positiveZero(b));
 		} finally {
 			this.#comparing = false;
 		}

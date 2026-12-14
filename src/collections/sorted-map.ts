@@ -124,19 +124,19 @@ export let insertIfAbsent: <K, V>(
  * `Map`'s method names and iterates in key order. It also provides order queries (`firstKey`,
  * `lastKey`, `lower`, `higher`, `floor`, `ceiling`), position queries (`at`, `rank`) and range
  * operations (`range`, `entriesBetween`, `updateRange`, `removeRange`). It clones in O(1) by sharing
- * nodes until either map writes. Keys the comparator considers equal are treated as the
- * same key, and `-0` is stored as `+0`, as in `Map`. With the default comparator, keys are
+ * nodes until either map writes. For equivalent keys the map keeps the latest key and value.
+ * It treats `-0` as `+0` for storage and all comparisons. With the default comparator, keys are
  * numbers, bigints or strings: `NaN` throws `RangeError`, while `null`, `undefined` and other
  * values throw `TypeError`. Pass a comparator to order them.
  *
  * Point queries take O(log n). On an unchanged map, `range` and `entriesBetween` take O(log n + k)
  * for k entries. Mutating ranges take O(k log n) for k visited entries in a nonempty range.
  *
- * The comparator must be pure, return a finite number for every pair, and return 0 when comparing
- * a key with itself. Only the last two rules are checked: a non-finite result or a nonzero
- * self-comparison throws `TypeError` and leaves the map unchanged. Subtracting numbers fails for
- * `Infinity` and `NaN` keys (`Infinity - x` is not finite); the default comparator handles every
- * number except `NaN`.
+ * The comparator is called without a receiver. It must be pure, return a finite number for every
+ * pair, and return 0 when comparing a key with itself. Only the last two rules are checked:
+ * a non-finite result or a nonzero self-comparison throws `TypeError` and leaves the map unchanged.
+ * Subtracting numbers fails for `Infinity` and `NaN` keys (`Infinity - x` is not finite); the
+ * default comparator handles every number except `NaN`.
  *
  * Under a strict total order, modifying the map while iterating never repeats a key: after a
  * structural change, the cursor re-seeks to the key following the last one yielded. Iteration ends
@@ -611,7 +611,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	}
 
 	#cmp(a: K, b: K): number {
-		const r = this.#compareFn(a, b);
+		const compare = this.#compareFn;
+		const r = compare(positiveZero(a), positiveZero(b));
 		if (typeof r !== "number" || !Number.isFinite(r)) {
 			throw new TypeError("comparator must return a finite number");
 		}
@@ -952,8 +953,7 @@ export class SortedMap<K = unknown, V = unknown> {
 	#rangeLimit(from: K, to: K, options?: { limit?: number }): number {
 		assertOptions(options);
 		const limit = resolveLimit(options?.limit);
-		if (limit === 0 && this.#compareFn === defaultCompare)
-			defaultCompare(from, to);
+		if (limit === 0 && this.#compareFn === defaultCompare) this.#cmp(from, to);
 		return limit;
 	}
 

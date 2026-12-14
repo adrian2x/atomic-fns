@@ -74,7 +74,7 @@ describe("SplayTree", () => {
 		},
 	);
 
-	it("passes signed zeros to a custom comparator and keeps both keys", () => {
+	it("stores one positive zero key with the latest value", () => {
 		const tree = new SplayTree(
 			[
 				[-0, "negative"],
@@ -85,13 +85,73 @@ describe("SplayTree", () => {
 					? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
 					: a - b,
 		);
-		expect(tree.get(-0)).toBe("negative");
+		expect(tree.get(-0)).toBe("positive");
 		expect(tree.get(0)).toBe("positive");
-		expect(tree.lower(0)).toEqual([-0, "negative"]);
-		expect(tree.higher(-0)).toEqual([0, "positive"]);
+		expect(tree.firstKey()).toBe(0);
+		expect(tree.size).toBe(1);
+		expect(tree.lower(0)).toBeUndefined();
+		expect(tree.higher(-0)).toBeUndefined();
 		expect(tree.delete(-0)).toBe(true);
 		expect(tree.has(-0)).toBe(false);
-		expect([...tree]).toEqual([[0, "positive"]]);
+		expect([...tree]).toEqual([]);
+	});
+
+	it("normalizes probes and calls a strict comparator without a receiver", () => {
+		function compare(this: undefined, a: number, b: number) {
+			expect(this).toBeUndefined();
+			if (Object.is(a, -0) || Object.is(b, -0))
+				throw new Error("negative zero");
+			return a - b;
+		}
+		const tree = new SplayTree(
+			[
+				[-0, "zero"],
+				[-1, "low"],
+				[1, "high"],
+			],
+			compare,
+		);
+		tree.set(-0, "latest");
+		vi.spyOn(Math, "random")
+			.mockReturnValueOnce(0)
+			.mockReturnValueOnce(SKIP_SPLAY);
+		expect(tree.get(-0)).toBe("latest");
+		expect(tree.has(-0)).toBe(true);
+		expect(tree.lower(-0)).toEqual([-1, "low"]);
+		expect(tree.higher(-0)).toEqual([1, "high"]);
+		const keys = tree.keys();
+		expect(keys.next().value).toBe(-1);
+		tree.splay(-0);
+		expect(keys.next().value).toBe(0);
+		expect(tree.delete(-0)).toBe(true);
+		expect(keys.toArray()).toEqual([1]);
+	});
+
+	it("preserves entries when a normalized zero probe fails comparison", () => {
+		let rejectZero = false;
+		const tree = new SplayTree(
+			[
+				[0, "zero"],
+				[1, "one"],
+			],
+			function (this: undefined, a, b) {
+				expect(this).toBeUndefined();
+				if (Object.is(a, -0) || Object.is(b, -0))
+					throw new Error("negative zero");
+				return rejectZero && a === 0 ? NaN : a - b;
+			},
+		);
+		rejectZero = true;
+		expect(() => tree.delete(-0)).toThrow(
+			"comparator must return a finite number",
+		);
+		expect(() => tree.set(-0, "updated")).toThrow(
+			"comparator must return a finite number",
+		);
+		expect([...tree]).toEqual([
+			[0, "zero"],
+			[1, "one"],
+		]);
 	});
 
 	it("validates default-order probes on an empty tree", () => {

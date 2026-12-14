@@ -176,7 +176,7 @@ describe("SortedMap", () => {
 		expect(snapshot.get(original)).toBe(1);
 	});
 
-	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
+	it("treats signed zeros as one key in probes, iterators and ranges", () => {
 		const t = new SortedMap(
 			[
 				[-1, "low"],
@@ -189,37 +189,137 @@ describe("SortedMap", () => {
 					: a - b,
 		);
 		expect(t.get(0)).toBe("zero");
-		expect(t.get(-0)).toBeUndefined();
-		expect(t.has(-0)).toBe(false);
+		expect(t.get(-0)).toBe("zero");
+		expect(t.has(-0)).toBe(true);
 		expect(t.rank(-0)).toBe(1);
 		expect(t.lower(-0)).toEqual([-1, "low"]);
-		expect(t.floor(-0)).toEqual([-1, "low"]);
+		expect(t.floor(-0)).toEqual([0, "zero"]);
 		expect(t.ceiling(-0)).toEqual([0, "zero"]);
-		expect(t.higher(-0)).toEqual([0, "zero"]);
+		expect(t.higher(-0)).toEqual([1, "high"]);
 		expect([...t.entries(-0)]).toEqual([
 			[0, "zero"],
 			[1, "high"],
 		]);
-		expect([...t.entriesDescending(-0)]).toEqual([[-1, "low"]]);
-		expect(t.entriesBetween(-0, -0, { inclusiveEnd: true })).toEqual([]);
+		expect([...t.entriesDescending(-0)]).toEqual([
+			[0, "zero"],
+			[-1, "low"],
+		]);
+		expect(t.entriesBetween(-0, -0, { inclusiveEnd: true })).toEqual([
+			[0, "zero"],
+		]);
 		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([
 			[0, "zero"],
 		]);
 		expect(
 			t.updateRange(-0, -0, () => ({ replace: "new" }), { inclusiveEnd: true }),
-		).toBe(0);
-		expect(t.removeRange(0, -0, { inclusiveEnd: true })).toBe(0);
-		expect(t.set(-0, "again").delete(-0)).toBe(false);
-		expect(t.get(0)).toBe("again");
+		).toBe(1);
+		expect(t.get(0)).toBe("new");
+		expect(t.removeRange(0, -0, { inclusiveEnd: true })).toBe(1);
+		expect(t.set(-0, "again").delete(-0)).toBe(true);
+		expect(t.get(0)).toBeUndefined();
 	});
 
-	it("keeps an inclusive lower bound that sorts after positive zero", () => {
+	it("includes a zero bound even if the comparator orders negative zero last", () => {
 		const t = new SortedMap([[0, "zero"]], (a, b) =>
 			a === 0 && b === 0
 				? Number(Object.is(a, -0)) - Number(Object.is(b, -0))
 				: a - b,
 		);
-		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([]);
+		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([
+			[0, "zero"],
+		]);
+	});
+
+	it("calls strict comparators with canonical zeros during bulk load, writes and live range iteration", () => {
+		function compare(this: undefined, a: number, b: number): number {
+			expect(this).toBeUndefined();
+			if (Object.is(a, -0) || Object.is(b, -0))
+				throw new Error("negative zero");
+			return a - b;
+		}
+		const t = new SortedMap(
+			[
+				[2, "high"],
+				[-0, "first"],
+				[-2, "low"],
+				[0, "latest"],
+			],
+			compare,
+		);
+		expect(t.size).toBe(3);
+		expect(t.at(1)).toEqual([0, "latest"]);
+		const copy = t.clone();
+		const descending = copy.range(-2, -0, {
+			reverse: true,
+			inclusiveEnd: true,
+		});
+		expect(descending.next().value).toEqual([0, "latest"]);
+		copy.set(-0, "again").set(-1, "new");
+		expect(copy.get(-0)).toBe("again");
+		expect(descending.toArray()).toEqual([
+			[-1, "new"],
+			[-2, "low"],
+		]);
+		expect(t.get(-0)).toBe("latest");
+		expect(t.range(-0, 2, { reverse: true }).toArray()).toEqual([
+			[0, "latest"],
+		]);
+		expect(copy.delete(-0)).toBe(true);
+		expect(copy.rank(-0)).toBe(2);
+	});
+
+	it("validates normalized range comparisons and rolls back a failed removal", () => {
+		let removing = false;
+		const t: SortedMap<number, string> = new SortedMap(
+			[
+				[0, "zero"],
+				[1, "one"],
+				[2, "two"],
+			],
+			function (this: undefined, a, b) {
+				expect(this).toBeUndefined();
+				if (Object.is(a, -0) || Object.is(b, -0))
+					throw new Error("negative zero");
+				return removing && t.size === 2 ? NaN : a - b;
+			},
+		);
+		removing = true;
+		expect(() => t.removeRange(-0, 2)).toThrow(FINITE_ERROR);
+		expect([...t]).toEqual([
+			[0, "zero"],
+			[1, "one"],
+			[2, "two"],
+		]);
+		expect(t.get(-0)).toBe("zero");
+	});
+
+	it("uses an explicitly bound comparator and keeps the latest equivalent key", () => {
+		const order = { direction: -1 };
+		function compare(this: typeof order, a: { id: number }, b: { id: number }) {
+			expect(this).toBe(order);
+			return this.direction * (a.id - b.id);
+		}
+		const first = { id: 2 };
+		const next = { id: 2 };
+		const t = new SortedMap(
+			[
+				[{ id: 1 }, "low"],
+				[first, "first"],
+				[next, "latest"],
+			],
+			compare.bind(order),
+		);
+		expect(t.firstKey()).toBe(next);
+		expect(t.get(first)).toBe("latest");
+		expect(t.get(next)).toBe("latest");
+		const copy = t.clone();
+		copy.set(first, "again");
+		expect(copy.firstKey()).toBe(first);
+		expect(copy.get(first)).toBe("again");
+		expect(copy.get(next)).toBe("again");
+		expect(t.firstKey()).toBe(next);
+		expect(t.get(first)).toBe("latest");
+		expect(t.get(next)).toBe("latest");
 	});
 
 	it("validates default-order range bounds with a zero limit", () => {

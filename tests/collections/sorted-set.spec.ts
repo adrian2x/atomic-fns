@@ -84,18 +84,49 @@ describe("SortedSet", () => {
 		expect([...set]).toEqual([1, 2, 3]);
 	});
 
-	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
+	it("treats signed zeros as one value in probes and bounds", () => {
 		const s = new SortedSet([-0], (a, b) =>
 			a === 0 && b === 0
 				? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
 				: a - b,
 		);
 		expect(s.first()).toBe(0);
-		expect(s.has(-0)).toBe(false);
-		expect(s.valuesBetween(0, -0, { inclusiveEnd: true })).toEqual([]);
+		expect(s.has(-0)).toBe(true);
+		expect(s.valuesBetween(0, -0, { inclusiveEnd: true })).toEqual([0]);
 		expect(s.rank(-0)).toBe(0);
-		expect(s.delete(-0)).toBe(false);
-		expect(s.delete(0)).toBe(true);
+		expect(s.delete(-0)).toBe(true);
+		expect(s.delete(0)).toBe(false);
+	});
+
+	it("validates empty probes and ordered operations with a strict comparator", () => {
+		function compare(this: undefined, a: number, b: number) {
+			expect(this).toBeUndefined();
+			if (Object.is(a, -0) || Object.is(b, -0))
+				throw new Error("negative zero");
+			return a - b;
+		}
+		const empty = new SortedSet([], compare);
+		expect(empty.has(-0)).toBe(false);
+		expect(empty.delete(-0)).toBe(false);
+		expect(empty.rank(-0)).toBe(0);
+		expect(empty.floor(-0)).toBeUndefined();
+		expect(() => empty.add(NaN)).toThrow(
+			"comparator must return a finite number",
+		);
+		expect(empty.size).toBe(0);
+		expect(empty.add(-0).first()).toBe(0);
+
+		const s = new SortedSet([1, -0, -1, 0], compare);
+		expect(s.add(-0).size).toBe(3);
+		expect(s.lower(-0)).toBe(-1);
+		expect(s.higher(-0)).toBe(1);
+		expect(s.floor(-0)).toBe(0);
+		expect(s.ceiling(-0)).toBe(0);
+		expect(s.valuesBetween(-1, -0)).toEqual([-1]);
+		const copy = s.clone();
+		expect(copy.removeRange(-0, 0, { inclusiveEnd: true })).toBe(1);
+		expect(copy.valuesDescending().toArray()).toEqual([1, -1]);
+		expect(s.valuesDescending().toArray()).toEqual([1, 0, -1]);
 	});
 
 	it("validates default-order range bounds with a zero limit", () => {
