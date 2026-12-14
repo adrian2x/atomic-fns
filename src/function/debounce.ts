@@ -1,7 +1,15 @@
 import { timerWait } from "../internal/timer.ts";
 import { assertFunction } from "./shared.ts";
 
-/** A debounced or throttled function with `cancel`, `flush` and `pending`. */
+/**
+ * A debounced or throttled function with `cancel`, `flush` and `pending`.
+ * @example
+ * ```ts
+ * const save: Debounced<(text: string) => void> = debounce(console.log, 100);
+ * save("draft");
+ * save.flush();
+ * ```
+ */
 export interface Debounced<F extends (...args: never[]) => unknown> {
 	/** Schedules a call and returns the result of the last invocation, if any. */
 	(
@@ -16,7 +24,14 @@ export interface Debounced<F extends (...args: never[]) => unknown> {
 	pending(): boolean;
 }
 
-/** Options for {@link debounce}. */
+/**
+ * Options for {@link debounce}.
+ * @example
+ * ```ts
+ * const options: DebounceOptions = { maxWait: 1000 };
+ * const save = debounce(console.log, 100, options);
+ * ```
+ */
 export interface DebounceOptions {
 	/** Invoke on the first call of a burst (default `false`). */
 	leading?: boolean;
@@ -29,7 +44,14 @@ export interface DebounceOptions {
 	maxWait?: number | null;
 }
 
-/** Options for {@link throttle}. */
+/**
+ * Options for {@link throttle}.
+ * @example
+ * ```ts
+ * const options: ThrottleOptions = { leading: false };
+ * const report = throttle(console.log, 100, options);
+ * ```
+ */
 export interface ThrottleOptions {
 	/** Invoke when a window opens (default `true`). */
 	leading?: boolean;
@@ -91,7 +113,7 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		lastCall = undefined;
 		activeCalls++;
 		try {
-			lastResult = fn.apply(call.thisArg, call.args) as ReturnType<F>;
+			lastResult = Reflect.apply(fn, call.thisArg, call.args);
 			return lastResult;
 		} finally {
 			activeCalls--;
@@ -227,8 +249,9 @@ export function throttle<F extends (...args: never[]) => unknown>(
 		startWindow();
 		activeCalls++;
 		try {
-			lastResult = fn.apply(call.thisArg, call.args) as ReturnType<F>;
-			return lastResult;
+			const result: ReturnType<F> = Reflect.apply(fn, call.thisArg, call.args);
+			lastResult = result;
+			return result;
 		} finally {
 			activeCalls--;
 		}

@@ -92,6 +92,12 @@ describe("uniqueId", () => {
 		expect(fresh()).toBe("2");
 	});
 
+	it("counts past safe integer precision from an existing numeric counter", () => {
+		vi.stubGlobal(slot, { counter: Number.MAX_SAFE_INTEGER });
+		expect(uniqueId()).toBe("9007199254740992");
+		expect(uniqueId()).toBe("9007199254740993");
+	});
+
 	it("shares its counter between the root and id exports", async () => {
 		vi.resetModules();
 		const { uniqueId: fromRoot } = await import("../src/index.ts");
@@ -160,6 +166,33 @@ describe("uuidv7", () => {
 		expect(ids.every((id) => V7.test(id))).toBe(true);
 		expect(ids.toSorted()).toEqual(ids);
 		expect(new Set(ids).size).toBe(ids.length);
+	});
+	it("rejects clock overflow without changing the last timestamp or sequence", async () => {
+		const fresh = await freshUuidv7();
+		const max = 2 ** 48 - 1;
+		vi.useFakeTimers({ now: max - 1 });
+		vi.stubGlobal("crypto", constantCrypto(0));
+		const first = fresh();
+		expect(timeOf(first)).toBe(max - 1);
+		vi.setSystemTime(max + 1);
+		vi.stubGlobal("crypto", constantCrypto(0xff));
+		expect(fresh).toThrow(RangeError);
+		vi.setSystemTime(max - 2);
+		vi.stubGlobal("crypto", constantCrypto(0));
+		expect(fresh()).toBe("ffffffff-fffe-7001-8000-000000000000");
+	});
+
+	it("rejects negative initial timestamps and sequence overflow at the last millisecond", async () => {
+		const fresh = await freshUuidv7();
+		vi.useFakeTimers({ now: -1 });
+		vi.stubGlobal("crypto", constantCrypto(0xff));
+		expect(fresh).toThrow(RangeError);
+		vi.setSystemTime(2 ** 48 - 1);
+		expect(fresh()).toBe("ffffffff-ffff-77ff-bfff-ffffffffffff");
+		for (let i = 0; i < 2048; i++) fresh();
+		expect(fresh).toThrow(RangeError);
+		vi.setSystemTime(0);
+		expect(fresh).toThrow(RangeError);
 	});
 });
 

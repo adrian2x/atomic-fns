@@ -142,6 +142,21 @@ describe.each(IMPLEMENTATIONS)("toBase64 through %s", (_, { toBase64 }) => {
 		);
 	});
 
+	it("keeps the existing nullish encoder defaults", () => {
+		expect(toBase64("hi", null as never)).toBe("aGk=");
+		expect(toBase64("hi", { alphabet: null } as never)).toBe("aGk=");
+	});
+
+	it("rejects invalid encoder alphabets without coercion", () => {
+		const toString = vi.fn(() => {
+			throw new RangeError("unexpected");
+		});
+		expect(() => toBase64("hi", { alphabet: { toString } } as never)).toThrow(
+			TypeError,
+		);
+		expect(toString).not.toHaveBeenCalled();
+	});
+
 	it("throws TypeError on data that is neither bytes nor a string", () => {
 		expect(() => toBase64(1 as never)).toThrow(TypeError);
 	});
@@ -181,6 +196,33 @@ describe.each(IMPLEMENTATIONS)(
 			expect(() => fromBase64("aGk=", { alphabet: "hex" as never })).toThrow(
 				TypeError,
 			);
+		});
+
+		it("rejects invalid decoder alphabets without coercion", () => {
+			const toString = vi.fn(() => {
+				throw new RangeError("coerced");
+			});
+			expect(() =>
+				fromBase64("AA", { alphabet: { toString } } as never),
+			).toThrow(TypeError);
+			expect(toString).not.toHaveBeenCalled();
+		});
+
+		it("keeps the published decoder defaults for nullish alphabets and option bags", () => {
+			for (const options of [null, 5, "options", false, { alphabet: null }]) {
+				expect([...fromBase64("aGk=", options as never)]).toEqual([104, 105]);
+			}
+		});
+
+		it("reads a supplied alphabet once and ignores unrelated options", () => {
+			const readAlphabet = vi.fn(() => "base64url");
+			const options = Object.defineProperty(
+				{ lastChunkHandling: "strict" },
+				"alphabet",
+				{ get: readAlphabet },
+			);
+			expect([...fromBase64("-_8", options as never)]).toEqual([251, 255]);
+			expect(readAlphabet).toHaveBeenCalledOnce();
 		});
 	},
 );

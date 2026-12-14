@@ -43,6 +43,20 @@ function blockEventLoop(ms: number): void {
 }
 
 function windowTests(wrap: typeof debounce) {
+	it("invokes a callable with a shadowed apply", () => {
+		const fn = Object.assign(
+			function (this: { base: number }, n: number) {
+				return this.base + n;
+			},
+			{ apply: 0 },
+		);
+		const wrapped = wrap(fn, 10, { leading: true });
+		expect(wrapped.call({ base: 2 }, 3)).toBe(5);
+		wrapped.call({ base: 2 }, 1);
+		expect(wrapped.flush()).toBe(3);
+		wrapped.cancel();
+	});
+
 	it("cancel inside fn lets a reentrant call start fresh", () => {
 		const seen: number[] = [];
 		const wrapped = wrap(

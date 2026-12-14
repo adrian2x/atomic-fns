@@ -27,6 +27,7 @@ export function uuid(): string {
 /** The counter starts from 11 random bits, leaving the 12-bit field headroom to count up (RFC 9562 section 6.2). */
 const SEQUENCE_SEED_MASK = 0x7ff;
 const MAX_SEQUENCE = 0xfff;
+const MAX_TIMESTAMP = 2 ** 48 - 1;
 
 let lastTime = -1;
 let sequence = 0;
@@ -35,10 +36,13 @@ let sequence = 0;
  * A time-ordered (version 7) UUID, per RFC 9562: 48 bits of Unix milliseconds, a 12-bit sequence
  * and 62 random bits, so ids sort by creation time both as strings and as bytes. Ids generated
  * within the same millisecond, or while the clock steps back, increment the sequence from a random
- * starting value so they still sort in the order this process created them. They retain the last
+ * starting value, preserving creation order within one module instance. They retain the last
  * timestamp and borrow the next millisecond when the sequence runs out (RFC 9562 section 6.2), so
- * the timestamp can run ahead of the clock. Throws `TypeError` without Web Crypto.
+ * the timestamp can run ahead of the clock.
  * @returns A lowercase UUID string.
+ * @throws {TypeError} without Web Crypto.
+ * @throws {RangeError} when the effective timestamp is outside the unsigned 48-bit range
+ *   (0 through 2^48 - 1 milliseconds after the Unix epoch).
  * @example
  * ```ts
  * const [a, b] = [uuidv7(), uuidv7()];
@@ -48,17 +52,23 @@ let sequence = 0;
 export function uuidv7(): string {
 	const bytes = randomBytes(16);
 	let time = Date.now();
+	let nextSequence: number;
 	if (time > lastTime) {
-		sequence = ((bytes[6] << 8) | bytes[7]) & SEQUENCE_SEED_MASK;
+		nextSequence = ((bytes[6] << 8) | bytes[7]) & SEQUENCE_SEED_MASK;
 	} else {
 		time = lastTime;
-		sequence++;
-		if (sequence > MAX_SEQUENCE) {
+		nextSequence = sequence + 1;
+		if (nextSequence > MAX_SEQUENCE) {
 			time++;
-			sequence = 0;
+			nextSequence = 0;
 		}
 	}
+	if (time < 0 || time > MAX_TIMESTAMP)
+		throw new RangeError(
+			"UUIDv7 timestamp is outside the unsigned 48-bit range",
+		);
 	lastTime = time;
+	sequence = nextSequence;
 	for (let i = 5; i >= 0; i--) {
 		bytes[i] = time % 256;
 		time = Math.floor(time / 256);

@@ -1,12 +1,26 @@
 import { timerWait } from "../internal/timer.ts";
 
-/** Options for {@link sleep}. */
+/**
+ * Options for {@link sleep}.
+ * @example
+ * ```ts
+ * const options: SleepOptions = { signal: AbortSignal.timeout(1000) };
+ * await sleep(100, options);
+ * ```
+ */
 export interface SleepOptions {
 	/** Rejects the wait with the signal's `reason` when it aborts. */
 	signal?: AbortSignal;
 }
 
-/** Options for {@link timeout}. */
+/**
+ * Options for {@link timeout}.
+ * @example
+ * ```ts
+ * const options: TimeoutOptions = { signal: AbortSignal.timeout(1000) };
+ * await timeout(fetch("/api"), 5000, options);
+ * ```
+ */
 export interface TimeoutOptions {
 	/** Rejects with the signal's `reason` when it aborts before the promise settles. */
 	signal?: AbortSignal;
@@ -31,7 +45,9 @@ export interface TimeoutOptions {
 export function sleep(ms: number, options?: SleepOptions): Promise<void> {
 	return new Promise<void>((resolve, reject) => {
 		const delay = timerWait(ms, "ms");
-		const signal = options?.signal;
+		const source = options?.signal;
+		// Abort propagation to dependent signals does not rely on the input's public event.
+		const signal = source && AbortSignal.any([source]);
 		if (signal?.aborted) {
 			reject(signal.reason);
 			return;
@@ -68,7 +84,7 @@ export function timeout<T>(
 	options?: TimeoutOptions,
 ): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		const signal = options?.signal;
+		let signal: AbortSignal | undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const stopWatching = (): void => {
 			clearTimeout(timer);
@@ -81,6 +97,8 @@ export function timeout<T>(
 		// Subscribe before any early exit so a later rejection of `promise` is always handled.
 		Promise.resolve(promise).finally(stopWatching).then(resolve, reject);
 		const delay = timerWait(ms, "ms");
+		const source = options?.signal;
+		signal = source && AbortSignal.any([source]);
 		if (signal?.aborted) {
 			reject(signal.reason);
 			return;

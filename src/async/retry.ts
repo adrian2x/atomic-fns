@@ -2,7 +2,14 @@ import { assertFunction } from "../function/shared.ts";
 import { timerWait } from "../internal/timer.ts";
 import { sleep } from "./sleep.ts";
 
-/** Options for {@link retry}. */
+/**
+ * Options for {@link retry}.
+ * @example
+ * ```ts
+ * const options: RetryOptions = { retries: 2, minDelay: 50 };
+ * await retry(() => fetch("/api"), options);
+ * ```
+ */
 export interface RetryOptions {
 	/** Retries after the first attempt (default 3); `Infinity` retries until success or abort. */
 	retries?: number;
@@ -12,7 +19,7 @@ export interface RetryOptions {
 	maxDelay?: number;
 	/** Delay multiplier per retry (default 2). */
 	factor?: number;
-	/** Scale each delay by a random factor in [0.5, 1) so callers spread out (default `true`). */
+	/** Scale each delay by a random factor in [0.5, 1], including rounding to 1 (default `true`). */
 	jitter?: boolean;
 	/**
 	 * Stops retrying and rejects with the signal's `reason` when it aborts. A running attempt is
@@ -28,17 +35,19 @@ export interface RetryOptions {
 
 /**
  * Calls `fn` until it succeeds, waiting between attempts with exponential backoff:
- * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled to [0.5, 1) of that value when `jitter`
- * is enabled. `fn` receives the attempt number, starting at 1. After the last retry, or when
- * `shouldRetry` returns `false`, the promise rejects with the error `fn` threw. An aborted `signal`
- * rejects with its `reason` either during a wait or once the running attempt settles (before
- * `shouldRetry` and the next attempt). Delays are checked as in {@link sleep}: negative values
- * clamp to 0.
+ * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled by a factor from 0.5 to 1 when
+ * `jitter` is enabled. Floating-point rounding can reach the upper endpoint. `fn` receives the
+ * attempt number, starting at 1. After the last retry, or when `shouldRetry` returns `false`, the
+ * promise rejects with the error `fn` threw. An aborted `signal` rejects with its `reason` during a
+ * wait or once the running attempt or retry decision settles. Delays are checked as in
+ * {@link sleep}: negative values clamp to 0.
  * @param fn The work to try; may return a value or a promise.
  * @param options Backoff, `signal` and `shouldRetry` options.
  * @returns A promise for the first successful result.
- * @throws {TypeError} when `fn` is not a function, or a delay is not a number.
- * @throws {RangeError} when an option is out of range, or `maxDelay` is less than `minDelay`.
+ * @throws {TypeError} when `fn` or a supplied `shouldRetry` is not a function, or a delay is
+ * not a number.
+ * @throws {RangeError} when `retries` or `factor` is invalid, a delay is out of range, or
+ * `maxDelay` is less than `minDelay`.
  * @example
  * ```ts
  * const data = await retry(() => fetch("/api").then((r) => r.json()), {
@@ -58,11 +67,11 @@ export function retry<T>(
 	if (!retriesValid) {
 		throw new RangeError("retries must be a non-negative integer or Infinity");
 	}
-	const minDelay = timerWait(options.minDelay ?? 100, "minDelay");
+	const { minDelay: min = 100 } = options;
+	const minDelay = timerWait(min, "minDelay");
+	const max = options.maxDelay;
 	const maxDelay =
-		options.maxDelay == null
-			? Math.max(10_000, minDelay)
-			: timerWait(options.maxDelay, "maxDelay");
+		max === undefined ? Math.max(10_000, minDelay) : timerWait(max, "maxDelay");
 	if (maxDelay < minDelay) throw new RangeError("maxDelay must be >= minDelay");
 	const factor = options.factor ?? 2;
 	const factorValid = Number.isFinite(factor) && factor >= 1;
@@ -71,17 +80,30 @@ export function retry<T>(
 	}
 	const jitter = options.jitter ?? true;
 	const { signal, shouldRetry } = options;
+	if (shouldRetry !== undefined) assertFunction(shouldRetry, "shouldRetry");
+
+	const checkAbort = (): void => {
+		if (signal != null) AbortSignal.prototype.throwIfAborted.call(signal);
+	};
 
 	return (async () => {
 		let backoff = minDelay;
 		for (let attempt = 1; ; attempt++) {
-			signal?.throwIfAborted();
+			checkAbort();
 			try {
-				return await fn(attempt);
+				const value = await fn(attempt);
+				checkAbort();
+				return value;
 			} catch (error) {
-				signal?.throwIfAborted();
+				checkAbort();
 				if (attempt > retries) throw error;
-				if (shouldRetry && !(await shouldRetry(error, attempt))) throw error;
+				if (shouldRetry) {
+					try {
+						if (!(await shouldRetry(error, attempt))) throw error;
+					} finally {
+						checkAbort();
+					}
+				}
 				const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
 				await sleep(delay, { signal });
 				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.

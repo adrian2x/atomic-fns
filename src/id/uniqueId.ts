@@ -1,6 +1,6 @@
 const slot = Symbol.for("atomic-fns.uniqueId");
 const realm = globalThis as typeof globalThis & {
-	[slot]?: { counter: number };
+	[slot]?: { counter: number | bigint };
 };
 
 /**
@@ -17,7 +17,7 @@ const realm = globalThis as typeof globalThis & {
  * ```
  */
 export function uniqueId(): string {
-	const state = (realm[slot] ??= { counter: 0 });
-	state.counter++;
+	const state = (realm[slot] ??= { counter: 0n });
+	state.counter = BigInt(state.counter) + 1n;
 	return String(state.counter);
 }
