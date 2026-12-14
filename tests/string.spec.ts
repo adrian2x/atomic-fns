@@ -550,6 +550,15 @@ describe("truncate", () => {
 		expect(truncate("abcdef", { length: 0, omission: "" })).toBe("");
 	});
 
+	it("counts CRLF and combining marks at the cut or in the omission", () => {
+		expect(truncate("a\r\nbc", { length: 3, omission: "" })).toBe("a\r\nb");
+		expect(truncate("abcde", { length: 3, omission: "\r\n" })).toBe("ab\r\n");
+		expect(truncate("abc\u0301", { length: 3 })).toBe("abc\u0301");
+		expect(truncate("abcde", { length: 3, omission: "e\u0301" })).toBe(
+			"abe\u0301",
+		);
+	});
+
 	it("never splits a grapheme", () => {
 		const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
 		expect(truncate(family.repeat(3), { length: 2, omission: "" })).toBe(
