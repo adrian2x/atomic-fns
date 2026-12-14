@@ -25,6 +25,7 @@ export function enumerableKeys(value: object): (string | symbol)[] {
  * so `isEqual` and `hash` exclude them from an error's content.
  */
 export const ERROR_LOCATION_KEYS: ReadonlySet<PropertyKey> = new Set([
+	"stack",
 	"line",
 	"column",
 	"sourceURL",

@@ -271,6 +271,81 @@ describe("isEqual", () => {
 		expect(isEqual(MyArray.from([1]), [1])).toBe(false);
 	});
 
+	it("compares intrinsic Map and Set sizes symmetrically", () => {
+		for (const [full, empty] of [
+			[new Map([[1, 2]]), new Map()],
+			[new Set([1]), new Set()],
+		]) {
+			for (const value of [full, empty])
+				Object.defineProperty(value, "size", { value: 0 });
+			expect(isEqual(full, empty)).toBe(false);
+			expect(isEqual(empty, full)).toBe(false);
+		}
+	});
+
+	it("compares intrinsic view contents despite shadowed lengths", () => {
+		const float = new Float64Array([1]);
+		Object.defineProperty(float, "length", { value: 0 });
+		expect(isEqual(float, new Float64Array([1]))).toBe(true);
+		expect(isEqual(float, new Float64Array())).toBe(false);
+		const byte = new Uint8Array([5]);
+		Object.defineProperty(byte, "byteLength", { value: 0 });
+		expect(isEqual(byte, new Uint8Array([5]))).toBe(true);
+		expect(isEqual(byte, new Uint8Array())).toBe(false);
+	});
+
+	it("distinguishes typed-array element types even with the same prototype", () => {
+		expect(
+			isEqual(
+				new Uint8Array([5]),
+				Object.setPrototypeOf(new Int8Array([5]), Uint8Array.prototype),
+			),
+		).toBe(false);
+	});
+
+	it("compares RegExp content through intrinsic accessors", () => {
+		const pattern = /cat/dgi;
+		const unreadable = {
+			get() {
+				throw new Error("read RegExp override");
+			},
+		};
+		Object.defineProperties(pattern, {
+			source: unreadable,
+			flags: unreadable,
+			ignoreCase: unreadable,
+			[Symbol.toStringTag]: { value: "Map" },
+		});
+		expect(isEqual(pattern, /cat/dgi)).toBe(true);
+		expect(isEqual(pattern, /cat/dg)).toBe(false);
+		expect(isEqual(pattern, /dog/dgi)).toBe(false);
+	});
+
+	it("does not compare records with forged Arguments tags as arrays", () => {
+		for (const fields of [{}, { length: 0 }]) {
+			const first = { ...fields, x: 1, [Symbol.toStringTag]: "Arguments" };
+			const second = { ...fields, x: 2, [Symbol.toStringTag]: "Arguments" };
+			expect(isEqual(first, second)).toBe(false);
+		}
+	});
+
+	it("ignores enumerable stack values on otherwise equal errors", () => {
+		const [a, b] = [new Error("x"), new Error("x")];
+		Object.defineProperty(a, "stack", { value: "left", enumerable: true });
+		Object.defineProperty(b, "stack", {
+			value: "right",
+			enumerable: true,
+			configurable: true,
+		});
+		expect(isEqual(a, b)).toBe(true);
+		Object.defineProperty(b, "stack", {
+			get() {
+				throw new Error("read stack");
+			},
+		});
+		expect(isEqual(a, b)).toBe(true);
+	});
+
 	it("calls no method of the values it compares", () => {
 		const spy = vi.fn(() => true);
 		const odd = {
@@ -444,6 +519,31 @@ describe("isEqualWith", () => {
 			return undefined;
 		});
 		expect(mapKeys).toEqual([undefined, "k"]);
+	});
+
+	it("observes a future sparse index added by the customizer", () => {
+		const a = sparse(302, { 300: 1 });
+		const b = sparse(302, { 300: 1 });
+		expect(
+			isEqualWith(a, b, (_a, _b, key) => {
+				if (key === 300) a[301] = 2;
+				return undefined;
+			}),
+		).toBe(false);
+	});
+
+	it("compares a new sparse index added to both arrays by the customizer", () => {
+		const a = sparse(601, { 300: 1 });
+		const b = sparse(601, { 300: 1 });
+		expect(
+			isEqualWith(a, b, (_a, _b, key) => {
+				if (key === 300) {
+					a[600] = 2;
+					b[600] = 2;
+				}
+				return undefined;
+			}),
+		).toBe(true);
 	});
 
 	it("can call isEqual from the customizer", () => {

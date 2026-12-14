@@ -1,6 +1,8 @@
-import { unbox } from "../internal/kind.ts";
+import { unbox } from "../internal/intrinsics.ts";
 import { assertNotHugeSparse } from "../internal/sparse.ts";
 import { Ancestors, guardDepth } from "../internal/walk.ts";
+
+const isRawJSON = "isRawJSON" in JSON ? JSON.isRawJSON : undefined;
 
 /**
  * The value JSON writes for `holder[key]`, after `toJSON` and unboxing. JSON unboxes numbers,
@@ -14,10 +16,15 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 		typeof value === "bigint"
 	) {
 		const toJSON = (value as { toJSON?: unknown }).toJSON;
-		if (typeof toJSON === "function") value = toJSON.call(value, key);
+		if (typeof toJSON === "function")
+			value = Reflect.apply(toJSON, value, [key]);
 	}
-	if (typeof value !== "object" || value === null) return value;
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return value;
 	const primitive = unbox(value);
+	// JSON coerces number and string wrappers, but reads boolean and bigint slots directly.
+	if (typeof primitive === "number") return +(value as Number);
+	if (typeof primitive === "string") return String(value);
 	return typeof primitive === "symbol" ? value : primitive;
 }
 
@@ -46,6 +53,10 @@ function writeIfSerializable(
 			break;
 		default:
 			return false;
+	}
+	if (typeof isRawJSON === "function" && isRawJSON(value)) {
+		out.push(JSON.stringify(value));
+		return true;
 	}
 	if (path.has(value))
 		throw new TypeError("stableStringify cannot serialize a cyclic structure");
@@ -86,8 +97,9 @@ function writeIfSerializable(
  * `JSON.stringify` with every object's keys sorted, so equal data always produces the same text
  * (for cache keys, signatures and snapshots). Otherwise, it follows `JSON.stringify`. A value's own
  * or inherited `toJSON` is called with its key, following JSON's contract, so Dates serialize to
- * their ISO string and types such as `Decimal` produce their JSON form. Boxed primitives are
- * unboxed; `undefined`, functions and symbols are dropped from objects and become `null` in arrays;
+ * their ISO string and types such as `Decimal` produce their JSON form. Raw JSON is included
+ * verbatim. Number, string, boolean and bigint wrappers serialize as primitive values.
+ * `undefined`, functions and symbols are dropped from objects and become `null` in arrays;
  * and non-finite numbers become `null`. Cycles and bigints throw `TypeError`; nesting past 1000
  * levels and huge sparse arrays throw `RangeError`. As in JSON, a `Map`, a `Set` or a class
  * instance without `toJSON` writes only its own enumerable keys (often `'{}'`), so equal text does

@@ -14,6 +14,8 @@ import {
 } from "../src/internal/kind.ts";
 import {
 	assertNotHugeSparse,
+	growArray,
+	hasArrayIndex,
 	isCanonicalArrayIndex,
 	walkArray,
 	walkArrayIndices,
@@ -172,6 +174,14 @@ describe("RevisitBudget", () => {
 });
 
 describe("sparse arrays", () => {
+	it("grows a sparse array without adding or overwriting indices", () => {
+		const array = [1];
+		growArray(array, 2 ** 32 - 1, 1);
+		expect(array.length).toBe(2 ** 32 - 1);
+		expect(Object.keys(array)).toEqual(["0"]);
+		expect(array[0]).toBe(1);
+	});
+
 	it.each([
 		{
 			length: 4,
@@ -206,6 +216,75 @@ describe("sparse arrays", () => {
 			});
 
 			expect(seen).toStrictEqual(expected);
+		},
+	);
+
+	it("visits sparse proxy indices in numeric order", () => {
+		const arr = new Proxy(sparse(500, { 300: 1, 301: 2, 400: 3 }), {
+			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
+		});
+		const values: unknown[] = [];
+		walkArray(
+			arr,
+			(event) => {
+				if (event.kind === "value") values.push([event.index, event.value]);
+			},
+			hasArrayIndex,
+		);
+		expect(values).toEqual([
+			[300, 1],
+			[301, 2],
+			[400, 3],
+		]);
+	});
+
+	it("enumerates widely spaced indices once in snapshot callers", () => {
+		const array: number[] = [];
+		for (let i = 1; i <= 1000; i++) array[i * 300] = i;
+		let scans = 0;
+		const proxy = new Proxy(array, {
+			ownKeys(target) {
+				scans++;
+				return Reflect.ownKeys(target);
+			},
+		});
+		let seen = 0;
+		walkArrayIndices(
+			proxy,
+			(event) => {
+				if (event.kind === "index") seen++;
+			},
+			{ snapshot: true, present: hasArrayIndex },
+		);
+		expect(seen).toBe(1000);
+		expect(scans).toBe(1);
+	});
+
+	it.each([500, 2 ** 32 - 1])(
+		"live walk observes sparse mutations within its original length %i",
+		(length) => {
+			const arr = sparse(length, { 300: 1, 301: 2, 400: 3 });
+			const result: unknown[] = [];
+			walkArray(
+				arr,
+				(event) => {
+					if (event.kind !== "value") return;
+					if (event.index === 300) {
+						Reflect.deleteProperty(arr, 301);
+						Object.defineProperty(arr, 400, { enumerable: false });
+						arr[302] = 4;
+						arr[length - 1] = 5;
+						if (length === 500) arr[length] = 6;
+					}
+					result.push([event.index, event.value]);
+				},
+				{ snapshot: false, present: hasArrayIndex },
+			);
+			expect(result).toEqual([
+				[300, 1],
+				[302, 4],
+				[length - 1, 5],
+			]);
 		},
 	);
 
@@ -410,6 +489,35 @@ describe("kinds", () => {
 	it("unbox leaves ordinary objects unchanged", () => {
 		const plain = {};
 		expect(unbox(plain)).toBe(plain);
+	});
+
+	it("classifies native slots independently of special tags", () => {
+		for (const [value, kind] of [
+			[new Date(0), "date"],
+			[/a/g, "regexp"],
+			[Object("x"), "boxed"],
+			[new Map(), "map"],
+			[new Set(), "set"],
+			[new ArrayBuffer(1), "buffer"],
+		] as const) {
+			Object.defineProperty(value, Symbol.toStringTag, { value: "Object" });
+			expect(kindOf(value)).toBe(kind);
+		}
+		for (const tag of [
+			"Map",
+			"Set",
+			"ArrayBuffer",
+			"Date",
+			"RegExp",
+			"Number",
+		]) {
+			const impostor = { [Symbol.toStringTag]: tag };
+			expect(kindOf(impostor)).toBe("other");
+			expect(unbox(impostor)).toBe(impostor);
+		}
+		expect(
+			unbox(Object.assign(Object(5), { [Symbol.toStringTag]: "Set" })),
+		).toBe(5);
 	});
 
 	it("bytesOf reads the bytes a view covers", () => {

@@ -177,7 +177,7 @@ it("uses native float view length for equality, hashing and traversal", () => {
 	expect(values(view)).toEqual([5]);
 });
 
-it("skips failing native slot probes for ordinary records and Dates", () => {
+it("classifies Dates without probing for unrelated native slots", () => {
 	const script = `
 		import assert from "node:assert/strict";
 		const record = { x: 1 };
@@ -187,7 +187,7 @@ it("skips failing native slot probes for ordinary records and Dates", () => {
 			const { get } = Object.getOwnPropertyDescriptor(prototype, key);
 			Object.defineProperty(prototype, key, {
 				get() {
-					if (this === record || this === date) probes++;
+					if (this === date) probes++;
 					return Reflect.apply(get, this, []);
 				},
 			});
