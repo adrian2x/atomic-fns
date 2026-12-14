@@ -78,7 +78,7 @@
 		"test:dist": "node scripts/check-dist.ts",
 		"test:consumer": "node scripts/check-consumer.ts",
 		"lint:pkg": "npm exec -- publint --strict && npm exec -- attw --pack . --profile esm-only",
-		"docs:lint": "node scripts/check-docs.ts && node scripts/format-examples.ts",
+		"docs:lint": "node scripts/check-docs.ts --examples && node scripts/format-examples.ts",
 		"jsr": "deno publish --dry-run --allow-dirty --set-version $npm_package_version",
 		"check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build && npm run test:dist && npm run test:consumer && npm run lint:pkg && npm run docs:lint && npm run jsr",
 		"prepublishOnly": "npm run check"

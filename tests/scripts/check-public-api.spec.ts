@@ -3,6 +3,7 @@ import {
 	cpSync,
 	mkdtempSync,
 	mkdirSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -12,11 +13,17 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 const root = join(import.meta.dirname, "../..");
+const { scripts } = JSON.parse(
+	readFileSync(join(root, "package.json"), "utf8"),
+) as {
+	scripts: Record<string, string>;
+};
 
 function fixture(
 	files: Record<string, string>,
 	check: (
 		run: (script: string, ...args: string[]) => SpawnSyncReturns<string>,
+		cwd: string,
 	) => void,
 	entries: Record<string, string> = { ".": "index" },
 ): void {
@@ -24,6 +31,7 @@ function fixture(
 	try {
 		mkdirSync(join(cwd, "src"));
 		mkdirSync(join(cwd, "dist"));
+		mkdirSync(join(cwd, "docs"));
 		cpSync(join(root, "scripts"), join(cwd, "scripts"), { recursive: true });
 		symlinkSync(
 			join(root, "node_modules"),
@@ -36,6 +44,7 @@ function fixture(
 				name: "public-api-fixture",
 				version: "1.0.0",
 				type: "module",
+				scripts: { "docs:lint": scripts["docs:lint"] },
 				files: ["dist"],
 				exports: Object.fromEntries(
 					Object.entries(entries).map(([subpath, file]) => [
@@ -58,12 +67,14 @@ function fixture(
 		);
 		for (const [file, contents] of Object.entries(files))
 			writeFileSync(join(cwd, file), contents);
-		check((script, ...args) =>
-			spawnSync(process.execPath, [`scripts/check-${script}.ts`, ...args], {
-				cwd,
-				encoding: "utf8",
-				env: { ...process.env, CONSUMER_TYPESCRIPT: "" },
-			}),
+		check(
+			(script, ...args) =>
+				spawnSync(process.execPath, [`scripts/check-${script}.ts`, ...args], {
+					cwd,
+					encoding: "utf8",
+					env: { ...process.env, CONSUMER_TYPESCRIPT: "" },
+				}),
+			cwd,
 		);
 	} finally {
 		rmSync(cwd, { force: true, recursive: true });
@@ -189,23 +200,31 @@ export type Empty = number;`,
 	);
 });
 
-test("strict docs checks each rendered alias and a type missing its example", () => {
+test("docs:lint rejects a rendered alias and a type missing their examples", () => {
 	fixture(
 		{
+			"biome.json": readFileSync(join(root, "biome.json"), "utf8"),
+			"README.md": "",
+			"docs/design.md": "",
 			"src/index.ts": `/** @module */
 export { answer, answer as otherName, type Missing } from "./impl.ts";`,
 			"src/impl.ts": `/**
  * The answer.
  * @example
- * answer()
+ * \`\`\`ts
+ * answer();
+ * \`\`\`
  */
 export function answer(): number { return 42 }
 /** A public type. */
 export type Missing = number;`,
 		},
-		(run) => {
+		(run, cwd) => {
 			expect(run("docs").status).toBe(0);
-			const result = run("docs", "--examples");
+			const result = spawnSync("npm", ["run", "docs:lint"], {
+				cwd,
+				encoding: "utf8",
+			});
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain("src/index.ts: otherName");
 			expect(result.stderr).toContain("src/index.ts: Missing");

@@ -161,7 +161,8 @@ buffers and boxed primitives, preserving their prototypes and own enumerable sym
 instances, functions, errors and promises are kept by reference.
 
 `cloneDeep` copies typed arrays and `DataView` instances as fixed-length snapshots, even over
-resizable or growable buffers. It preserves the view's offset and length when readable.
+resizable or growable buffers. It preserves the view's offset and length when readable and within
+the copied buffer's bounds.
 
 ```ts
 import { cloneDeep } from "atomic-fns/object";
@@ -832,7 +833,7 @@ npm run check
 
 `check` runs Biome, type checking, coverage tests (90% lines, statements and functions; 85%
 branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
-the Types Wrong? (`attw`), `deno doc --lint` and a JSR dry run.
+the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage and a JSR dry run.
 
 CI runs the full check on Node 24.22.3, Node 26.13.1 and the latest Node 26. The packed consumer
 runs on TypeScript 6.0.3 and 7.0.2. Runtime smoke checks also cover Deno 2.9.6, Bun, and browser
