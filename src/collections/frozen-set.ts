@@ -1,6 +1,5 @@
 import {
 	forEachArrayElement,
-	isArrayIterator,
 	requireIteratorMethod,
 	withIterator,
 } from "./internal/iterable.ts";
@@ -32,7 +31,7 @@ export class FrozenSet<T> extends Set<T> {
 		super();
 		if (iterable == null) return;
 		const method = requireIteratorMethod<T>(iterable);
-		if (Array.isArray(iterable) && isArrayIterator(method)) {
+		if (Array.isArray(iterable) && method === Array.prototype.values) {
 			forEachArrayElement(iterable as T[], (x) => {
 				super.add(x);
 			});
