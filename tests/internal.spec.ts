@@ -254,14 +254,14 @@ describe("sparse arrays", () => {
 			(event) => {
 				if (event.kind === "index") seen++;
 			},
-			{ snapshot: true, present: hasArrayIndex },
+			hasArrayIndex,
 		);
 		expect(seen).toBe(1000);
 		expect(scans).toBe(1);
 	});
 
 	it.each([500, 2 ** 32 - 1])(
-		"live walk observes sparse mutations within its original length %i",
+		"sparse snapshot skips deletions and additions within length %i",
 		(length) => {
 			const arr = sparse(length, { 300: 1, 301: 2, 400: 3 });
 			const result: unknown[] = [];
@@ -271,19 +271,18 @@ describe("sparse arrays", () => {
 					if (event.kind !== "value") return;
 					if (event.index === 300) {
 						Reflect.deleteProperty(arr, 301);
-						Object.defineProperty(arr, 400, { enumerable: false });
+						arr[400] = 9;
 						arr[302] = 4;
 						arr[length - 1] = 5;
 						if (length === 500) arr[length] = 6;
 					}
 					result.push([event.index, event.value]);
 				},
-				{ snapshot: false, present: hasArrayIndex },
+				hasArrayIndex,
 			);
 			expect(result).toEqual([
 				[300, 1],
-				[302, 4],
-				[length - 1, 5],
+				[400, 9],
 			]);
 		},
 	);

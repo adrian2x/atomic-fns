@@ -41,8 +41,6 @@ type ArrayIndexWalkEvent =
 export interface WalkOptions {
 	/** Number of leading indices already visited, all present. */
 	readonly start?: number;
-	/** Reuse the sparse key list when new indices added during the walk need not be visited. */
-	readonly snapshot?: boolean;
 	/** Presence before the sparse switch. Sparse keys are always own and enumerable. */
 	readonly present?: IndexPresence;
 }
@@ -63,70 +61,46 @@ const HOLE_BUDGET_BEFORE_KEYS = 256;
  * use the configured presence predicate, which defaults to own enumerable indices. Once the
  * hole count reaches {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements seen so far, the walk
  * switches to own enumerable indices and skips long gaps using `Object.keys`.
- * The walk takes one sparse snapshot by default. Visitors that can add indices can opt into
- * fresh enumeration at later gaps, within the original length. Holes are reported as a single
- * `holeRun` event (`end` exclusive). Return `false` from `visit` to stop.
+ * Capture the remaining keys once and visit them in numeric order. Recheck presence before
+ * each saved index is visited. Skip deleted indices and ignore additions after the snapshot.
+ * Report holes as runs with an exclusive end. Return false from the visitor to stop.
  */
 export function walkArrayIndices(
 	arr: readonly unknown[],
 	visit: IndexVisitor,
 	options: WalkOptions | IndexPresence = {},
 ): void {
-	const {
-		start = 0,
-		snapshot = true,
-		present = isEnumerable,
-	} = typeof options === "function" ? { present: options } : options;
+	const { start = 0, present = isEnumerable } =
+		typeof options === "function" ? { present: options } : options;
 	const len = arr.length;
 	let i = start;
 	let elements = start;
 	let holes = 0;
-	let hasIndex = present;
-	let sparseKeys: Set<number> | undefined;
-	let refreshKeys = false;
 	while (i < len) {
-		if (hasIndex(arr, i)) {
-			if (visit({ kind: "index", index: i }, hasIndex) === false) return;
-			refreshKeys = true;
+		if (present(arr, i)) {
+			if (visit({ kind: "index", index: i }, present) === false) return;
 			i++;
 			elements++;
 			continue;
 		}
 		const holeStart = i;
 		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
-		while (i < len && holes < holeLimit && !hasIndex(arr, i)) {
+		while (i < len && holes < holeLimit && !present(arr, i)) {
 			i++;
 			holes++;
 		}
-		const switchToKeys = holes >= holeLimit && i < len;
-		if (switchToKeys) {
-			const rest = arrayIndicesBetween(arr, i, len);
-			if (snapshot) {
-				walkSnapshot(arr, rest, holeStart, len, visit);
-				return;
-			}
-			sparseKeys = new Set(rest);
-			refreshKeys = false;
-			hasIndex = hasLiveSparseIndex;
-			i = len;
-			for (const index of sparseKeys) i = Math.min(i, index);
-			holes = 0;
-			elements = 0;
-		}
-		if (
-			visit({ kind: "holeRun", start: holeStart, end: i }, hasIndex) === false
-		)
+		if (holes >= holeLimit && i < len) {
+			walkSnapshot(
+				arr,
+				arrayIndicesBetween(arr, i, len),
+				holeStart,
+				len,
+				visit,
+			);
 			return;
-	}
-
-	function hasLiveSparseIndex(array: readonly unknown[], index: number) {
-		if (!isEnumerable(array, index)) return false;
-		if (refreshKeys && !sparseKeys?.has(index)) {
-			// A visitor can add an index without creating a gap large enough to rescan.
-			sparseKeys = new Set(arrayIndicesBetween(array, index, len));
-			refreshKeys = false;
 		}
-		return sparseKeys?.has(index) ?? false;
+		if (visit({ kind: "holeRun", start: holeStart, end: i }, present) === false)
+			return;
 	}
 }
 
@@ -140,20 +114,21 @@ function walkSnapshot(
 	let cursor = start;
 	for (const index of Array.from(indices).sort((a, b) => a - b)) {
 		if (!isEnumerable(arr, index)) continue;
-		if (
-			index > cursor &&
-			visit({ kind: "holeRun", start: cursor, end: index }, isEnumerable) ===
+		if (index > cursor) {
+			if (
+				visit({ kind: "holeRun", start: cursor, end: index }, isEnumerable) ===
 				false
-		)
-			return;
+			)
+				return;
+			cursor = index;
+			if (!isEnumerable(arr, index)) continue;
+		}
 		if (visit({ kind: "index", index }, isEnumerable) === false) return;
 		cursor = index + 1;
 	}
 	if (cursor < end)
 		visit({ kind: "holeRun", start: cursor, end }, isEnumerable);
 }
-
-const LIVE_INDEX_SCAN_SLACK = 1024;
 
 /**
  * One side of a paired walk with its own hole budget, as in {@link walkArrayIndices}.
@@ -166,7 +141,6 @@ class ArrayIndexCursor {
 	#elements: number;
 	#keys: number[] | undefined;
 	#offset = 0;
-	#dirty = false;
 
 	constructor(array: readonly unknown[], end: number, start: number) {
 		this.#array = array;
@@ -178,15 +152,13 @@ class ArrayIndexCursor {
 		return this.#keys !== undefined;
 	}
 
-	#refresh(from: number): void {
+	#takeSnapshot(from: number): void {
 		this.#keys = Array.from(
 			arrayIndicesBetween(this.#array, from, this.#end),
 		).sort((a, b) => a - b);
-		this.#offset = 0;
-		this.#dirty = false;
 	}
 
-	#nextListed(from: number): number {
+	next(from: number): number {
 		const keys = this.#keys;
 		if (keys === undefined) return this.#end;
 		while (this.#offset < keys.length && keys[this.#offset] < from) {
@@ -205,34 +177,18 @@ class ArrayIndexCursor {
 				this.#holes++;
 				return false;
 			}
-			this.#refresh(index);
+			this.#takeSnapshot(index);
 		}
-		const listed = this.#nextListed(index) === index;
-		if ((!listed && !this.#dirty) || !isEnumerable(this.#array, index))
-			return false;
-		if (listed) return true;
-		// An enumerable index missing from the list may have just been added.
-		this.#refresh(index);
-		return this.#nextListed(index) === index;
-	}
-
-	afterComparison(): void {
-		if (this.sparse) this.#dirty = true;
-	}
-
-	next(from: number): number {
-		const listed = this.#nextListed(from);
-		if (!this.#dirty) return listed;
-		// Scan short gaps in place. Across long gaps, re-enumerate to find new indices
-		// without walking up to the array length. Scale the scan with the remaining keys.
-		const remaining = (this.#keys?.length ?? 0) - this.#offset;
-		if (listed - from <= LIVE_INDEX_SCAN_SLACK + remaining) return from;
-		this.#refresh(from);
-		return this.#nextListed(from);
+		return this.next(index) === index && isEnumerable(this.#array, index);
 	}
 }
 
-/** Compare the observed union in order, within the length captured before reading elements. */
+/**
+ * Compare indices selected by either side in numeric order within the original length.
+ * Each side snapshots its remaining keys once it switches to sparse traversal. Recheck saved indices for
+ * presence before comparison and let the caller read values at that point. Each side
+ * ignores indices added after its snapshot.
+ */
 export function everyArrayIndexPair(
 	a: readonly unknown[],
 	b: readonly unknown[],
@@ -248,8 +204,6 @@ export function everyArrayIndexPair(
 		const hasRight = right.has(i);
 		if (hasLeft || hasRight) {
 			if (!test(i, hasLeft, hasRight)) return false;
-			left.afterComparison();
-			right.afterComparison();
 			i++;
 		} else {
 			i++;
@@ -261,7 +215,7 @@ export function everyArrayIndexPair(
 	return true;
 }
 
-/** Like {@link walkArrayIndices}, also providing the value at each index. */
+/** Like {@link walkArrayIndices}, reading the value at visit time and skipping deleted sparse indices. */
 export function walkArray(
 	arr: readonly unknown[],
 	visit: (event: ArrayWalkEvent) => false | undefined,

@@ -18,14 +18,15 @@ import { isPlainObject } from "../is/isPlainObject.ts";
 
 export { isMap, isSet, unbox } from "./intrinsics.ts";
 
-/** An `arguments` object, from any realm. */
+/**
+ * Identify arguments by their object tag, including across realms.
+ * A custom Symbol.toStringTag of "Arguments" can spoof this classification.
+ */
 export function isArguments(x: unknown): x is IArguments {
 	return (
 		typeof x === "object" &&
 		x !== null &&
-		Object.prototype.toString.call(x) === "[object Arguments]" &&
-		typeof (x as { [Symbol.toStringTag]?: unknown })[Symbol.toStringTag] !==
-			"string"
+		Object.prototype.toString.call(x) === "[object Arguments]"
 	);
 }
 
@@ -73,7 +74,12 @@ export function contentKindOf(value: object): ContentKind {
 	// Ordinary records and Dates skip failing native slot probes.
 	const tag = untaggedObjectTag(value);
 	if (tag === "[object Date]") return "date";
-	if (tag === "[object Object]" && Object.getPrototypeOf(value) !== null && isPlainObject(value)) return "plain";
+	if (
+		tag === "[object Object]" &&
+		Object.getPrototypeOf(value) !== null &&
+		isPlainObject(value)
+	)
+		return "plain";
 	// Native slots survive prototype changes and take precedence over a property tag.
 	if (isDate(value)) return "date";
 	if (isMap(value)) return "map";

@@ -1,5 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
+import { hash } from "../src/hash/hash.ts";
 import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { isEqual, isEqualWith, omit } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
@@ -284,8 +285,8 @@ describe("isEqual", () => {
 		expect(isEqual(args(1), { 0: 1 })).toBe(false);
 	});
 
-	it.each([undefined, 1])(
-		"compares genuine arguments with an inert tag %s",
+	it.each([undefined, 1, "Arguments"])(
+		"compares and hashes genuine arguments with tag %s",
 		(tag) => {
 			const args = function (..._rest: unknown[]) {
 				// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
@@ -295,6 +296,7 @@ describe("isEqual", () => {
 				Object.defineProperty(args(entry), Symbol.toStringTag, { value: tag });
 			expect(isEqual(tagged(1), tagged(1))).toBe(true);
 			expect(isEqual(tagged(1), args(1))).toBe(true);
+			expect(hash(tagged(1))).toBe(hash(args(1)));
 			expect(isEqual(tagged(1), tagged(2))).toBe(false);
 		},
 	);
@@ -357,12 +359,11 @@ describe("isEqual", () => {
 		expect(isEqual(pattern, /dog/dgi)).toBe(false);
 	});
 
-	it("does not compare records with forged Arguments tags as arrays", () => {
-		for (const fields of [{}, { length: 0 }]) {
-			const first = { ...fields, x: 1, [Symbol.toStringTag]: "Arguments" };
-			const second = { ...fields, x: 2, [Symbol.toStringTag]: "Arguments" };
-			expect(isEqual(first, second)).toBe(false);
-		}
+	it("classifies records tagged Arguments by their indexed contents", () => {
+		const first = { 0: 1, length: 1, x: 1, [Symbol.toStringTag]: "Arguments" };
+		const second = { ...first, x: 2 };
+		expect(isEqual(first, second)).toBe(true);
+		expect(hash(first)).toBe(hash(second));
 	});
 
 	it("ignores enumerable stack values on otherwise equal errors", () => {
@@ -557,29 +558,23 @@ describe("isEqualWith", () => {
 		expect(mapKeys).toEqual([undefined, "k"]);
 	});
 
-	it("observes a future sparse index added by the customizer", () => {
-		const a = sparse(4_000_000_001, { 300: 1, 4e9: 3 });
-		const b = sparse(4_000_000_001, { 300: 1, 4e9: 3 });
+	it("ignores added sparse indices, skips deleted indices and reads current values", () => {
+		const a = sparse(4_000_000_001, { 300: 1, 301: 2, 4e9: 3 });
+		const b = sparse(4_000_000_001, { 300: 1, 301: 2, 4e9: 4 });
+		const seen: unknown[] = [];
 		expect(
 			isEqualWith(a, b, (_a, _b, key) => {
-				if (key === 300) a[2e9] = 2;
-				return undefined;
-			}),
-		).toBe(false);
-	});
-
-	it("compares a new sparse index added to both arrays by the customizer", () => {
-		const a = sparse(601, { 300: 1 });
-		const b = sparse(601, { 300: 1 });
-		expect(
-			isEqualWith(a, b, (_a, _b, key) => {
+				seen.push(key);
 				if (key === 300) {
-					a[600] = 2;
-					b[600] = 2;
+					Reflect.deleteProperty(a, "301");
+					Reflect.deleteProperty(b, "301");
+					a[2e9] = 2;
+					b[4e9] = 3;
 				}
 				return undefined;
 			}),
 		).toBe(true);
+		expect(seen).toEqual([undefined, 300, 4e9]);
 	});
 
 	it("ignores indices appended past the original sparse array length", () => {
@@ -596,8 +591,8 @@ describe("isEqualWith", () => {
 		).toBe(true);
 	});
 
-	it("visits right-only sparse indices before later edits to the left", () => {
-		const a = Array(302);
+	it("visits right-only sparse indices before reading later keys on the left", () => {
+		const a = sparse(302, { 301: 0 });
 		const b = sparse(302, { 300: undefined, 301: 2 });
 		const seen: unknown[] = [];
 		expect(
@@ -611,8 +606,8 @@ describe("isEqualWith", () => {
 	});
 
 	it("enumerates widely spaced indices once with a no-op customizer", () => {
-		const a = Array(60_001);
-		for (let i = 0; i < a.length; i += 600) a[i] = 1;
+		const a: number[] = [];
+		for (let i = 1; i <= 1000; i++) a[i * 1500] = i;
 		let scans = 0;
 		const b = new Proxy(a, {
 			ownKeys(target) {
