@@ -10,13 +10,13 @@ import {
 	SharedBuffer,
 	sharedArrayBufferGrowable,
 	sharedArrayBufferMaxByteLength,
+	typedArrayElementCount,
 	typedArrayName,
 	viewBuffer,
-	viewByteLength,
 	viewByteOffset,
 } from "../internal/intrinsics.ts";
 import { isEnumerable } from "../internal/keys.ts";
-import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
+import { kindOf, readBytes, unbox } from "../internal/kind.ts";
 import {
 	ArrayIndexCursor,
 	growArray,
@@ -27,6 +27,8 @@ import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 interface Copies extends Map<object, unknown> {
 	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
 	buffers?: Map<ArrayBufferLike, ArrayBufferLike>;
+	/** Entry bounds of views their backing metadata may refer to again. */
+	pendingViews?: Map<ArrayBufferView, PendingView>;
 }
 
 const dateTime = Date.prototype.getTime;
@@ -71,6 +73,8 @@ interface CloneFrame {
 interface PendingView {
 	readonly src: ArrayBufferView;
 	readonly name: string | undefined;
+	readonly byteOffset: number;
+	readonly byteLength: number;
 }
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
@@ -207,8 +211,8 @@ function completedFrame(
 }
 
 function copyBufferBytes(src: ArrayBufferLike): ArrayBufferLike {
-	const bytes = bytesOf(src);
-	const length = bytes.length;
+	const bytes = readBytes(src);
+	const length = typedArrayElementCount(bytes);
 	let out: ArrayBuffer | SharedArrayBuffer;
 	if (SharedBuffer !== undefined && isSharedBuffer(src)) {
 		out = new SharedBuffer(
@@ -248,6 +252,8 @@ function openBuffer(
 	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
 	const tag = nativeTag(src);
 	if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+		if (view !== undefined)
+			(copies.pendingViews ??= new Map()).set(view.src, view);
 		return registerFrame(
 			src,
 			out,
@@ -265,7 +271,7 @@ function openBuffer(
 }
 
 function openView(
-	{ src, name }: PendingView,
+	{ src, name, byteOffset, byteLength }: PendingView,
 	buffer: ArrayBufferLike,
 	copies: Copies,
 	parent: CloneFrame | undefined,
@@ -273,29 +279,17 @@ function openView(
 	// The buffer's own keys can lead back to this view, in which case it has already been copied.
 	const known = copies.get(src) as object | undefined;
 	if (known !== undefined) return completedFrame(known, parent);
-	let offset = 0;
-	let byteLength = 0;
-	try {
-		const byteOffset = viewByteOffset(src);
-		const available = new Uint8Array(buffer).byteLength - byteOffset;
-		if (available >= 0) {
-			byteLength = Math.min(viewByteLength(src), available);
-			offset = byteOffset;
-		}
-	} catch {
-		// Detached or out-of-bounds DataViews have no readable offset or length.
-	}
+	copies.pendingViews?.delete(src);
+	const available = typedArrayElementCount(new Uint8Array(buffer)) - byteOffset;
+	const offset = available < 0 ? 0 : byteOffset;
+	const length = Math.max(0, Math.min(byteLength, available));
 	let out: ArrayBufferView;
 	if (name === undefined) {
-		out = new DataView(buffer, offset, byteLength);
+		out = new DataView(buffer, offset, length);
 	} else {
 		const ctor = VIEW_CONSTRUCTORS.get(name);
 		if (ctor === undefined) throw new TypeError(`cannot copy a ${name}`);
-		out = new ctor(
-			buffer,
-			offset,
-			Math.floor(byteLength / ctor.BYTES_PER_ELEMENT),
-		);
+		out = new ctor(buffer, offset, Math.floor(length / ctor.BYTES_PER_ELEMENT));
 	}
 	return registerFrame(src, withPrototype(out, src), copies, parent, "symbols");
 }
@@ -358,10 +352,15 @@ function openFrame(
 				return openBuffer(src as ArrayBufferLike, copies, parent);
 			case "view": {
 				const view = src as ArrayBufferView;
-				const name = typedArrayName(view);
-				return openBuffer(viewBuffer(view), copies, parent, {
+				const pending = copies.pendingViews?.get(view);
+				if (pending !== undefined)
+					return openBuffer(viewBuffer(view), copies, parent, pending);
+				const bytes = readBytes(view);
+				return openBuffer(viewBuffer(bytes), copies, parent, {
 					src: view,
-					name,
+					name: typedArrayName(view),
+					byteOffset: viewByteOffset(bytes),
+					byteLength: typedArrayElementCount(bytes),
 				});
 			}
 			case "boxed": {
@@ -437,12 +436,11 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * their prototype (so subclasses stay subclasses) and their own enumerable symbol keys. All of
  * these except typed arrays, `DataView`, and `String` wrappers also keep their own enumerable
  * string keys. Arrays copy own enumerable indices and keep other positions as holes. `Map` keys
- * keep their identity, while values are copied. Subclass copies receive only the prototype: the constructor does not run, so the copy has
- * none of its private fields. A resizable or growable buffer remains so, and a detached buffer
- * copies as an empty buffer. Views are fixed-length snapshots of their readable offsets and
- * lengths, including views that originally tracked buffer growth. View lengths are bounded by the
- * copied buffer length. Views with inaccessible offsets, or offsets past the copied buffer,
- * copy as empty views at offset zero.
+ * keep their identity, while values are copied. Subclass copies receive only the prototype: the
+ * constructor does not run, so the copy has none of its private fields. A resizable or growable
+ * buffer remains so. Views are fixed-length snapshots of their offsets and lengths at entry,
+ * including views that originally tracked buffer growth. View lengths are bounded by the copied
+ * buffer length. An offset past the copied buffer yields an empty view at offset zero.
  *
  * Other objects, including ordinary class instances, functions, errors and promises, are kept
  * by reference to preserve their identity and any private state. Objects are copied once, so shared
@@ -451,7 +449,8 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * @param value The value to copy.
  * @returns The copy.
  * @throws {RangeError} if nesting exceeds 1000 levels.
- * @throws {TypeError} for a typed array kind with no constructor in this runtime.
+ * @throws {TypeError} when reading detached storage or a DataView with inaccessible bounds,
+ * or for a typed array kind with no constructor in this runtime.
  * @example
  * ```ts
  * const src = { when: new Date(0), tags: new Set(["a"]), list: [{ id: 1 }] };

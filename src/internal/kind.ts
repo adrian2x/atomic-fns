@@ -88,12 +88,19 @@ export function contentKindOf(
 	return isArguments(value) ? "arguments" : "other";
 }
 
-/** The bytes of a buffer or view; a detached or out-of-bounds buffer or view has none. */
+/** Reads storage bytes, throwing if the backing is detached or the view bounds are inaccessible. */
+export function readBytes(
+	value: ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
+): Uint8Array {
+	return ArrayBuffer.isView(value) ? viewBytes(value) : new Uint8Array(value);
+}
+
+/** Storage bytes for hashing, treating unreadable storage as empty. */
 export function bytesOf(
 	value: ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
 ): Uint8Array {
 	try {
-		return ArrayBuffer.isView(value) ? viewBytes(value) : new Uint8Array(value);
+		return readBytes(value);
 	} catch {
 		return new Uint8Array(0);
 	}

@@ -19,10 +19,10 @@ import {
 	isEnumerable,
 } from "../internal/keys.ts";
 import {
-	bytesOf,
 	type ContentKind,
 	contentKindOf,
 	isFloatView,
+	readBytes,
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
@@ -142,17 +142,22 @@ class Session {
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	const length = typedArrayElementCount(a);
+	if (length !== typedArrayElementCount(b)) return false;
+	for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false;
 	return true;
 }
 
 function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
 	if (typedArrayName(a) !== typedArrayName(b)) return false;
-	if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b));
+	if (!isFloatView(a)) return bytesEqual(readBytes(a), readBytes(b));
 	const other = b as Float64Array;
 	const length = typedArrayElementCount(a);
-	if (length !== typedArrayElementCount(other)) return false;
+	const otherLength = typedArrayElementCount(other);
+	// A detached typed array reports zero elements, just like an attached empty one.
+	if (length === 0) readBytes(a);
+	if (otherLength === 0) readBytes(other);
+	if (length !== otherLength) return false;
 	for (let i = 0; i < length; i++)
 		if (!sameValueZero(a[i], other[i])) return false;
 	return true;
@@ -395,7 +400,10 @@ function compareContent(
 		case "regexp":
 			return regExpsEqual(a as RegExp, b as RegExp);
 		case "buffer":
-			return bytesEqual(bytesOf(a as ArrayBuffer), bytesOf(b as ArrayBuffer));
+			return bytesEqual(
+				readBytes(a as ArrayBuffer),
+				readBytes(b as ArrayBuffer),
+			);
 		case "view":
 			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
 		case "array":
@@ -524,10 +532,13 @@ function equalValues(a: unknown, b: unknown, session: Session): boolean {
  * types.
  *
  * Cycles and shared objects are compared once each. Nesting past 1000 levels, or more than 2^24
- * objects in one comparison, throws `RangeError`.
+ * objects in one comparison, throws `RangeError`. Identical references compare equal before
+ * reading their contents.
  * @param a Any value.
  * @param b Any value.
  * @returns Whether `a` and `b` are structurally equal.
+ * @throws {TypeError} when comparing the content of detached storage or a DataView with
+ * inaccessible bounds.
  * @example
  * ```ts
  * class Point {
@@ -563,6 +574,8 @@ export function isEqual(a: unknown, b: unknown): boolean {
  * @param b Any value.
  * @param customizer Decides a pair, or returns `undefined` to fall through.
  * @returns Whether `a` and `b` are equal under `customizer`.
+ * @throws {TypeError} when a deferred pair requires reading detached storage or a DataView with
+ * inaccessible bounds.
  * @example
  * ```ts
  * class Point {

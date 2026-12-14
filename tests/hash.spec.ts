@@ -421,7 +421,7 @@ describe("hash", () => {
 	it("never throws on a view over a detached buffer", () => {
 		const floats = new Float64Array([1, 2]);
 		structuredClone(floats.buffer, { transfer: [floats.buffer] });
-		expect(isEqual(floats, new Float64Array(0))).toBe(true);
+		expect(() => isEqual(floats, new Float64Array(0))).toThrow(TypeError);
 		expect(hash(floats)).toBe(hash(new Float64Array(0)));
 	});
 

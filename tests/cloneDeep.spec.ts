@@ -176,18 +176,13 @@ describe("cloneDeep", () => {
 		expect(new Uint8Array(copy)[0]).toBe(3);
 	});
 
-	it("copies a detached buffer and its views as empty", () => {
+	it("rejects detached buffers and views nested in a record", () => {
 		const buffer = new ArrayBuffer(4);
 		const bytes = new Uint8Array(buffer);
 		const view = new DataView(buffer, 1, 2);
 		buffer.transfer();
-		const copy = cloneDeep({ buffer, bytes, view });
-		expect(copy.buffer.byteLength).toBe(0);
-		expect(copy.bytes).toBeInstanceOf(Uint8Array);
-		expect(copy.bytes.length).toBe(0);
-		expect(copy.view).toBeInstanceOf(DataView);
-		expect(copy.view.byteLength).toBe(0);
-		expect(copy.view.buffer).toBe(copy.buffer);
+		for (const value of [buffer, bytes, view])
+			expect(() => cloneDeep({ value })).toThrow(TypeError);
 	});
 
 	it("copies a buffer whose constructor would build a different one", () => {
@@ -492,7 +487,7 @@ describe("cloneDeep native state", () => {
 		expect(buffer.byteLength).toBe(4);
 	});
 
-	it("snapshots readable view geometry and uses empty views for inaccessible offsets", () => {
+	it("snapshots readable bounds and rejects inaccessible DataView offsets", () => {
 		const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
 		const tracking = new Uint16Array(buffer, 2);
 		const fixed = new DataView(buffer, 2, 2);
@@ -500,13 +495,13 @@ describe("cloneDeep native state", () => {
 		const outOfBoundsBytes = new Uint16Array(buffer, 6, 1);
 		const outOfBoundsView = new DataView(buffer, 6, 1);
 		buffer.resize(4);
+		expect(() => cloneDeep({ buffer, outOfBoundsView })).toThrow(TypeError);
 		const copy = cloneDeep({
 			buffer,
 			tracking,
 			fixed,
 			empty,
 			outOfBoundsBytes,
-			outOfBoundsView,
 		});
 		copy.buffer.resize(16);
 		for (const view of [
@@ -514,7 +509,6 @@ describe("cloneDeep native state", () => {
 			copy.fixed,
 			copy.empty,
 			copy.outOfBoundsBytes,
-			copy.outOfBoundsView,
 		]) {
 			expect(view.buffer).toBe(copy.buffer);
 		}
@@ -524,10 +518,6 @@ describe("cloneDeep native state", () => {
 		expect([
 			copy.outOfBoundsBytes.byteOffset,
 			copy.outOfBoundsBytes.length,
-		]).toEqual([0, 0]);
-		expect([
-			copy.outOfBoundsView.byteOffset,
-			copy.outOfBoundsView.byteLength,
 		]).toEqual([0, 0]);
 		expect(buffer.byteLength).toBe(4);
 	});
