@@ -6,6 +6,55 @@ import { d, seededRandom } from "./helpers.ts";
 
 const MAX_INPUT_LENGTH = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 32;
 
+describe("fresh arithmetic results", () => {
+	it("returns isolated base Decimals from shortcuts and calculations", () => {
+		const annotation = Symbol("annotation");
+		class Annotated extends Decimal {
+			[annotation] = "operand";
+		}
+		const zero = new Annotated("-0");
+		const value = new Annotated("1.25");
+		const cases = [
+			["add to zero", zero.add(value), "1.25"],
+			["add zero", value.add(zero), "1.25"],
+			["add two zeros", zero.add(zero), "0"],
+			["add primitive to zero", zero.add("1.25"), "1.25"],
+			["add", value.add(value), "2.5"],
+			["subtract from zero", zero.subtract(value), "-1.25"],
+			["subtract zero", value.subtract(zero), "1.25"],
+			["subtract two zeros", zero.subtract(zero), "0"],
+			["subtract", value.subtract(value), "0"],
+			["multiply", value.multiply(value), "1.5625"],
+			["divide zero", zero.divide(value, { precision: 1 }), "0"],
+			["divide", value.divide(value), "1"],
+			["remainder", value.remainder(value), "0"],
+			["negate", value.negate(), "-1.25"],
+			["negate zero", zero.negate(), "0"],
+			["abs of a positive", value.abs(), "1.25"],
+			["abs of zero", zero.abs(), "0"],
+			["abs of a negative", new Annotated("-1.25").abs(), "1.25"],
+			["unchanged round", value.round(2, "floor"), "1.25"],
+			["unchanged round of zero", zero.round(), "0"],
+			["round", value.round(1, "halfEven"), "1.2"],
+			["sqrt of zero", zero.sqrt({ precision: 1 }), "0"],
+			["sqrt", new Annotated("6.25").sqrt({ precision: 2 }), "2.5"],
+		] as const;
+		const seen = new Set<Decimal>([zero, value]);
+		for (const [operation, result, expected] of cases) {
+			expect.soft(seen.has(result), operation).toBe(false);
+			seen.add(result);
+			expect
+				.soft(Object.getPrototypeOf(result), operation)
+				.toBe(Decimal.prototype);
+			expect.soft(Reflect.ownKeys(result), operation).toEqual([]);
+			expect.soft(result.toString(), operation).toBe(expected);
+			Object.assign(result, { [annotation]: operation });
+		}
+		expect(zero[annotation]).toBe("operand");
+		expect(value[annotation]).toBe("operand");
+	});
+});
+
 describe("construction", () => {
 	it("counts coefficient digits on both sides of the 64-bit boundary", () => {
 		for (const value of [2n ** 64n - 1n, 2n ** 64n, 2n ** 64n + 1n]) {

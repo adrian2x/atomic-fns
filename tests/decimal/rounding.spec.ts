@@ -449,8 +449,41 @@ describe("toFixed", () => {
 		expect(d("3").toFixed(2)).toBe("3.00");
 		expect(d("0.1").toFixed(3)).toBe("0.100");
 		expect(d("1e21").toFixed(1)).toBe(`1${"0".repeat(21)}.0`);
-		expect(d("-0.4").toFixed()).toBe("0");
+		expect(d("-0.4").toFixed()).toBe("-0");
 		expect(d("2.5").toFixed(0, "halfEven")).toBe("2");
+	});
+
+	it("preserves the sign of a negative input that rounds to zero", () => {
+		expect(d("-0.004").toFixed(2)).toBe("-0.00");
+		expect(d("-0.006").toFixed(2)).toBe("-0.01");
+		expect(d("0.004").toFixed(2)).toBe("0.00");
+		expect(d("-0").toFixed(2)).toBe("0.00");
+		expect(d(-0).toFixed()).toBe("0");
+	});
+
+	it.each([
+		["ceil", "-0"],
+		["floor", "-1"],
+		["expand", "-1"],
+		["trunc", "-0"],
+		["halfCeil", "-0"],
+		["halfFloor", "-1"],
+		["halfExpand", "-1"],
+		["halfTrunc", "-0"],
+		["halfEven", "-0"],
+	] as const)("formats a negative tie in %s mode", (mode, expected) => {
+		const value = d("-0.5");
+		expect(value.toFixed(0, mode)).toBe(expected);
+		const rounded = value.round(0, mode);
+		expect(rounded.toString()).toBe(expected === "-0" ? "0" : expected);
+		expect(rounded.toNumber()).toBe(expected === "-0" ? 0 : -1);
+	});
+
+	it("keeps the fixed sign and scale at the precision limit", () => {
+		const digits = Decimal.MAX_PRECISION;
+		const value = d(`-1e-${String(digits)}`);
+		expect(value.toFixed(digits - 1)).toBe(`-0.${"0".repeat(digits - 1)}`);
+		expect(value.toFixed(digits)).toBe(`-0.${"0".repeat(digits - 1)}1`);
 	});
 
 	it("refuses digits out of range", () => {

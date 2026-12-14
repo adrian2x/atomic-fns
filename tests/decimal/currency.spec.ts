@@ -16,6 +16,57 @@ const formatEnUS = (
 	}).format(value);
 
 describe("Currency", () => {
+	it("isolates arithmetic results and their amounts from both operands", () => {
+		const annotation = Symbol("annotation");
+		class AnnotatedDecimal extends Decimal {
+			[annotation] = "amount";
+		}
+		class AnnotatedCurrency extends Currency {
+			[annotation] = "currency";
+		}
+		const zero = new AnnotatedCurrency(new AnnotatedDecimal("-0"), "USD");
+		const price = new AnnotatedCurrency(new AnnotatedDecimal("1.25"), "USD");
+		const cases = [
+			["add to zero", zero.add(price), "1.25 USD"],
+			["add zero", price.add(zero), "1.25 USD"],
+			["subtract from zero", zero.subtract(price), "-1.25 USD"],
+			["subtract zero", price.subtract(zero), "1.25 USD"],
+			["multiply", price.multiply(price.amount), "1.5625 USD"],
+			["divide zero", zero.divide(price.amount), "0 USD"],
+			["abs", price.abs(), "1.25 USD"],
+			["negate", price.negate(), "-1.25 USD"],
+			["unchanged round", price.round(), "1.25 USD"],
+			["round to zero", new Currency("-0.004", "USD").round(), "0 USD"],
+		] as const;
+		const seen = new Set<Currency | Decimal>([
+			zero,
+			price,
+			zero.amount,
+			price.amount,
+		]);
+		for (const [operation, result, expected] of cases) {
+			expect.soft(seen.has(result), operation).toBe(false);
+			seen.add(result);
+			expect.soft(seen.has(result.amount), operation).toBe(false);
+			seen.add(result.amount);
+			expect
+				.soft(Object.getPrototypeOf(result), operation)
+				.toBe(Currency.prototype);
+			expect
+				.soft(Object.getPrototypeOf(result.amount), operation)
+				.toBe(Decimal.prototype);
+			expect.soft(Reflect.ownKeys(result), operation).toEqual([]);
+			expect.soft(Reflect.ownKeys(result.amount), operation).toEqual([]);
+			expect.soft(result.toString(), operation).toBe(expected);
+			Object.assign(result, { [annotation]: operation });
+			Object.assign(result.amount, { [annotation]: operation });
+		}
+		expect(zero[annotation]).toBe("currency");
+		expect(price[annotation]).toBe("currency");
+		expect(Reflect.get(zero.amount, annotation)).toBe("amount");
+		expect(Reflect.get(price.amount, annotation)).toBe("amount");
+	});
+
 	it("compares stored currency codes despite a subclass override", () => {
 		class Overridden extends Currency {
 			override compare(): -1 | 0 | 1 {

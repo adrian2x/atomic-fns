@@ -88,6 +88,9 @@ function assertCurrency(value: unknown): asserts value is Currency {
  * Amount proposal does. Arithmetic and ordering with another currency throw `RangeError`; nothing
  * converts between currencies.
  *
+ * Arithmetic and rounding return a fresh base Currency with a fresh base Decimal amount.
+ * Neither carries over operand annotations.
+ *
  * @example
  * ```ts
  * const price = new Currency("19.99", "USD");
