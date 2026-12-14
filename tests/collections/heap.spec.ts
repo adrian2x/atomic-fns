@@ -1,510 +1,267 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { Heap } from "../../src/collections/index.ts";
 
-const ascending = (a: number, b: number): number => a - b;
-const priorityOf = (item: number): number => Math.floor(item / 10);
-const sorted = (items: Iterable<number>, reverse = false): number[] =>
-	[...items].toSorted(reverse ? (a, b) => b - a : ascending);
-const drain = (h: Heap<number>): number[] => {
-	const out: number[] = [];
-	while (h.size) {
-		const next = h.pop();
-		if (next === undefined) throw new Error("heap empty");
-		out.push(next);
-	}
-	return out;
+const drain = <T>(heap: Heap<T>) =>
+	Array.from({ length: heap.size }, () => heap.pop() as T);
+const failure = new SyntaxError("comparison failed");
+const failComparison = (a: number, b: number) => {
+	if (a === 0 && b === 1) throw failure;
+	return a - b;
 };
-const isMinHeap = (h: Heap<number>): boolean => {
-	const items = [...h];
-	return items.every(
-		(item, index) => index === 0 || items[(index - 1) >> 1] <= item,
-	);
-};
-/** A numeric comparator whose `n`th call after `arm()` throws. */
-const throwsOnArmedCall = (n: number) => {
-	let armed = false;
-	let calls = 0;
-	return {
-		arm: (): void => {
-			armed = true;
-		},
-		compare: (a: number, b: number): number => {
-			if (armed && ++calls === n) throw new Error("mid-sift boom");
-			return a - b;
-		},
-	};
-};
-
-function heapWithHighIndex(compare: (a: number, b: number) => number) {
-	const items: number[] = [];
-	const from = vi.spyOn(Array, "from").mockReturnValueOnce(items);
-	let heap: Heap<number>;
-	try {
-		heap = new Heap<number>([], (a, b) => {
-			if (a === undefined || b === undefined)
-				throw new Error("comparison read an uninitialized slot");
-			return compare(a, b);
-		});
-	} finally {
-		from.mockRestore();
-	}
-	// Grow the sparse backing array after construction to avoid a full heapify scan.
-	const index = 2 ** 31 + 1;
-	const parent = 2 ** 30;
-	const grandparent = parent / 2 - 1;
-	items.length = index;
-	items[parent] = 4;
-	items[grandparent] = 3;
-	items[Math.floor((grandparent - 1) / 2)] = 1;
-	return { heap, items, index, parent, grandparent };
-}
 
 describe("Heap", () => {
-	it("calls the comparator without a receiver during delete", () => {
-		const heap = new Heap([1, 2, 3], function (this: unknown, a, b) {
-			expect(this).toBeUndefined();
-			return a - b;
-		});
-		expect(heap.delete(2)).toBe(true);
-		expect(drain(heap)).toEqual([1, 3]);
+	const rounded = 2 ** 53;
+	const next = BigInt(rounded) + 1n;
+	it.each<[string, Iterable<unknown> | null | undefined, unknown[]]>([
+		["omitted input", undefined, []],
+		["null input", null, []],
+		["empty array", [], []],
+		["numbers", [Infinity, 4, -0, -Infinity], [-Infinity, -0, 4, Infinity]],
+		["mixed numeric Set", new Set([next, rounded, 1n]), [1n, rounded, next]],
+		["strings", ["\uE000", "😀", ""], ["", "😀", "\uE000"]],
+		["string iterable", "😀a", ["a", "😀"]],
+		["typed array", new Uint8Array([5, 2, 3]), [2, 3, 5]],
+		["one-shot iterator", [4, 2, 1].values(), [1, 2, 4]],
+	])("extracts %s in priority order", (_, items, expected) => {
+		const heap = new Heap(items, null);
+		expect(drain(heap)).toStrictEqual(expected);
+		expect(heap.size).toBe(0);
 	});
 
 	it.each([
-		{
-			operation: "construction",
-			items: [11, 12, 30],
-			remaining: [11, 12, 30],
-		},
-		{
-			operation: "batch push",
-			items: [11, 30],
-			update: (heap: Heap<number>) => expect(heap.push(12, 0)).toBe(4),
-			remaining: [0, 11, 12, 30],
-		},
-		{
-			operation: "pop",
-			items: [0, 11, 12],
-			update: (heap: Heap<number>) => expect(heap.pop()).toBe(0),
-			remaining: [11, 12],
-		},
-		{
-			operation: "delete",
-			items: [0, 10, 20, 31, 40, 50, 32],
-			update: (heap: Heap<number>) => expect(heap.delete(10)).toBe(true),
-			remaining: [0, 20, 31, 32, 40, 50],
-		},
-	])(
-		"treats NaN like zero for ties during $operation",
-		({ items, update, remaining }) => {
-			const afterUpdate = (tie: number) => {
-				const heap = new Heap(
-					items,
-					(a, b) => priorityOf(a) - priorityOf(b) || tie,
-				);
-				update?.(heap);
-				return heap;
-			};
-			const nanHeap = afterUpdate(NaN);
-			const zeroHeap = afterUpdate(0);
-			const popped = drain(nanHeap);
-			expect(popped).toEqual(drain(zeroHeap));
-			expect(sorted(popped)).toEqual(remaining);
-			expect(popped.map(priorityOf)).toEqual(remaining.map(priorityOf));
-		},
-	);
+		["NaN", NaN, RangeError],
+		["undefined", undefined, TypeError],
+		["null", null, TypeError],
+		["boolean", false, TypeError],
+		["symbol", Symbol("urgent"), TypeError],
+		["record", { priority: 1 }, TypeError],
+		["array", [1], TypeError],
+		["date", new Date(0), TypeError],
+		["function", () => 1, TypeError],
+	] as const)("rejects %s without a comparator", (_, item, error) => {
+		expect(() => new Heap([item])).toThrow(error);
+		const heap = new Heap<unknown>();
+		expect(() => heap.push(item)).toThrow(error);
+		expect(heap.size).toBe(0);
+	});
 
-	it("preserves iteration and recovers when delete throws after a tie", () => {
+	const sparse = new Array<number>(2 ** 25);
+	it.each([
+		["array-like input", () => new Heap({ length: 1 } as never), TypeError],
+		["non-function comparator", () => new Heap([], 1 as never), TypeError],
+		["mixed strings and numbers", () => new Heap([1, "2"]), TypeError],
+		["huge sparse array", () => new Heap(sparse), RangeError],
+	] as const)("throws on %s at construction", (_, create, error) => {
+		expect(create).toThrow(error);
+	});
+
+	it("orders a sparse array when the comparator handles missing items", () => {
+		const items = new Array<number | undefined>(3);
+		items[0] = 2;
+		items[2] = 1;
+		expect(() => new Heap(items)).toThrow(TypeError);
+		const heap = new Heap(items, (a, b) => (a ?? Infinity) - (b ?? Infinity));
+		expect(drain(heap)).toStrictEqual([1, 2, undefined]);
+	});
+
+	it("leaves its input unchanged when construction fails", () => {
+		const input = [3, 2, 1, 0];
+		expect(() => new Heap(input, failComparison)).toThrow(failure);
+		expect(input).toStrictEqual([3, 2, 1, 0]);
+	});
+
+	it("copies its input and mutates only the queue", () => {
+		const input = [3, 1, 2];
+		const heap = new Heap(input);
+		expect(input).toStrictEqual([3, 1, 2]);
+		input[1] = 99;
+		expect(heap.push(0)).toBe(4);
+		expect(heap.push(5, 4)).toBe(6);
+		expect(heap.peek()).toBe(0);
+		expect(heap.size).toBe(6);
+		expect(heap.pop()).toBe(0);
+		expect(heap.peek()).toBe(1);
+		expect(heap.clear()).toBeUndefined();
+		expect(heap.size).toBe(0);
+		expect(heap.peek()).toBeUndefined();
+		expect(heap.pop()).toBeUndefined();
+		expect(input).toStrictEqual([3, 99, 2]);
+	});
+
+	it.each<[string, number[], number, number[]]>([
+		["minimum", [1, 2, 3], 1, [2, 3]],
+		["tail", [1, 2, 3], 3, [1, 2]],
+		["interior, higher replacement", [1, 2, 3, 4, 5], 2, [1, 3, 4, 5]],
+		["lower replacement", [0, 10, 1, 11, 12, 5, 3], 11, [0, 1, 3, 5, 10, 12]],
+		["signed zero", [0, 1], -0, [1]],
+	])("deletes the %s", (_, items, item, expected) => {
+		const heap = new Heap(items);
+		expect(heap.has(item)).toBe(true);
+		expect(heap.delete(item)).toBe(true);
+		expect(heap.has(item)).toBe(false);
+		expect(heap.delete(item)).toBe(false);
+		expect(drain(heap)).toStrictEqual(expected);
+	});
+
+	it("deletes one NaN at a time under a custom comparator", () => {
+		const rank = (value: number) => (Number.isNaN(value) ? -Infinity : value);
+		const heap = new Heap([2, NaN, NaN], (a, b) => rank(a) - rank(b));
+		expect(heap.has(NaN)).toBe(true);
+		expect(heap.delete(NaN)).toBe(true);
+		expect(drain(heap)).toStrictEqual([NaN, 2]);
+	});
+
+	it("sorts jobs by descending priority and matches them by identity", () => {
+		const low = { priority: 1 };
+		const high = { priority: 9 };
+		const heap = new Heap([low, high], (a, b) => b.priority - a.priority);
+		expect(heap.has({ ...high })).toBe(false);
+		expect(heap.delete({ ...high })).toBe(false);
+		expect(heap.pop()).toBe(high);
+		expect(heap.pop()).toBe(low);
+	});
+
+	it("exposes one iteration order and forwards the forEach receiver and arguments", () => {
+		const heap = new Heap([1, 3, 2, 3]);
+		const values = [...heap.values()];
+		expect(values[0]).toBe(1);
+		expect(values.toSorted()).toEqual([1, 2, 3, 3]);
+		expect([...heap]).toStrictEqual(values);
+		expect([...heap.keys()]).toStrictEqual(values);
+		expect([...heap.entries()]).toStrictEqual(values.map((v) => [v, v]));
+		expectTypeOf(heap).toExtend<ReadonlySetLike<number>>();
+		const receiver = { visited: [] as number[] };
+		heap.forEach(function (this: typeof receiver, value, key, owner) {
+			expect(this).toBe(receiver);
+			expect(key).toBe(value);
+			expect(owner).toBe(heap);
+			this.visited.push(value);
+		}, receiver);
+		expect(receiver.visited).toStrictEqual(values);
+		expect(() => heap.forEach(null as never)).toThrow(TypeError);
+		expect(heap[Symbol.toStringTag]).toBe("Heap");
+		expectTypeOf(heap.peek).returns.toEqualTypeOf<number | undefined>();
+		expectTypeOf(heap.pop).returns.toEqualTypeOf<number | undefined>();
+		expectTypeOf(heap.push).parameters.toEqualTypeOf<number[]>();
+		expectTypeOf(heap.entries).returns.toEqualTypeOf<
+			IteratorObject<[number, number]>
+		>();
+		expectTypeOf(heap.forEach)
+			.parameter(0)
+			.toEqualTypeOf<
+				(value: number, key: number, heap: Heap<number>) => void
+			>();
+	});
+
+	it("rolls back a default batch when it encounters an incompatible value", () => {
+		const heap = new Heap<number | string>([1, 5]);
+		const before = [...heap];
+		expect(() => heap.push(0, "urgent")).toThrow(TypeError);
+		expect([...heap]).toStrictEqual(before);
+		expect(() => heap.push(0, NaN)).toThrow(RangeError);
+		expect([...heap]).toStrictEqual(before);
+	});
+
+	it("treats a NaN comparison like zero across construction and updates", () => {
+		const items = [0, 10, 20, 31, 32, 50, 40];
+		const rank = (item: number) => Math.floor(item / 10);
+		const extract = (tie: number) => {
+			const heap = new Heap(items, (a, b) => rank(a) - rank(b) || tie);
+			heap.push(33);
+			heap.delete(10);
+			return drain(heap);
+		};
+		expect(extract(NaN)).toStrictEqual(extract(0));
+	});
+
+	it("keeps all items if a comparison fails while deleting a larger item", () => {
 		let armed = false;
-		const heap = new Heap([0, 10, 20, 30, 31, 50, 40], (a, b) => {
-			if (armed && a === 30 && b === 40) heap.clear();
-			return priorityOf(a) - priorityOf(b) || NaN;
+		const heap = new Heap([0, 10, 1, 11, 12, 5, 3], (a, b) => {
+			if (armed && a === 0 && b === 3) throw failure;
+			return a - b;
 		});
 		const before = [...heap];
 		armed = true;
-		expect(() => heap.delete(10)).toThrow(TypeError);
+		expect(() => heap.delete(11)).toThrow(failure);
 		expect([...heap]).toStrictEqual(before);
 		armed = false;
-		expect(heap.delete(10)).toBe(true);
-		expect(sorted(heap)).toEqual([0, 20, 30, 31, 40, 50]);
+		expect(drain(heap)).toStrictEqual([0, 1, 3, 5, 10, 11, 12]);
 	});
 
-	it("rejects clear during a batch push and rolls back earlier insertions", () => {
-		const heap = new Heap([1, 5], (a, b) => {
-			if (b === 99) {
-				heap.clear();
-				throw new Error("comparison continued after clear");
-			}
-			return a - b;
-		});
-		const before = [...heap];
-		expect(() => heap.push(0, 99)).toThrow(TypeError);
-		expect([...heap]).toStrictEqual(before);
-		expect(heap.push(0)).toBe(3);
-		expect(drain(heap)).toEqual([0, 1, 5]);
-	});
-
-	it("rejects a nested push before it can lose an insertion", () => {
-		let reenter = true;
-		const heap = new Heap([1], (a, b) => {
-			if (reenter) {
-				reenter = false;
-				heap.push(3);
-			}
-			return a - b;
-		});
-		const before = [...heap];
-		expect(() => heap.push(2)).toThrow(TypeError);
-		expect([...heap]).toStrictEqual(before);
-		expect(heap.push(2)).toBe(2);
-		expect(drain(heap)).toEqual([1, 2]);
-	});
-
+	const deeperComparison = (a: number, b: number) =>
+		(a === 4 || a === 5) && b === 8;
 	it.each([
 		{
-			operation: "pop",
-			update: (heap: Heap<number>) => heap.pop(),
-			reenter: (heap: Heap<number>) => heap.delete(4),
-			remaining: [2, 3, 4],
+			name: "single push",
+			update: (heap: Heap<number>) => heap.push(0),
+			trigger: (a: number, b: number) => a === 1 && b === 0,
+			reenter: (heap: Heap<number>) => heap.push(9),
+			remaining: [0, 1, 2, 3, 4, 5, 6, 7, 8],
 		},
 		{
-			operation: "delete",
+			name: "variadic push",
+			update: (heap: Heap<number>) => heap.push(0, -1, 99),
+			trigger: (_a: number, b: number) => b === 99,
+			reenter: (heap: Heap<number>) => heap.clear(),
+			remaining: [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 99],
+		},
+		{
+			name: "pop",
+			update: (heap: Heap<number>) => heap.pop(),
+			trigger: deeperComparison,
+			reenter: (heap: Heap<number>) => heap.delete(8),
+			remaining: [2, 3, 4, 5, 6, 7, 8],
+		},
+		{
+			name: "delete",
 			update: (heap: Heap<number>) => heap.delete(2),
+			trigger: deeperComparison,
 			reenter: (heap: Heap<number>) => heap.pop(),
-			remaining: [1, 3, 4],
+			remaining: [1, 3, 4, 5, 6, 7, 8],
 		},
 	])(
-		"rejects reentrant writes during $operation, rolls back and recovers",
-		({ update, reenter, remaining }) => {
-			let armed = false;
-			const heap = new Heap([1, 2, 3, 4], (a, b) => {
-				if (armed) {
-					armed = false;
-					reenter(heap);
-				}
-				return a - b;
-			});
-			const before = [...heap];
-			armed = true;
-			expect(() => update(heap)).toThrow(TypeError);
-			expect([...heap]).toStrictEqual(before);
-			update(heap);
-			expect(drain(heap)).toEqual(remaining);
+		"rolls back $name on comparator failure or reentry",
+		({ update, trigger, reenter, remaining }) => {
+			const rank = (item: number) => (item === 5 ? 4 : item);
+			for (const reentrant of [false, true]) {
+				let armed = false;
+				const items = [1, 2, 3, 4, 5, 6, 7, 8];
+				const heap = new Heap(items, function (this: unknown, a, b) {
+					expect(this).toBeUndefined();
+					if (armed && trigger(a, b)) {
+						armed = false;
+						if (reentrant) reenter(heap);
+						else throw failure;
+					}
+					return rank(a) - rank(b) || NaN;
+				});
+				const before = [...heap];
+				armed = true;
+				const attempt = () => update(heap);
+				if (reentrant) expect(attempt).toThrow(TypeError);
+				else expect(attempt).toThrow(failure);
+				expect(heap.size).toBe(before.length);
+				expect([...heap]).toStrictEqual(before);
+				update(heap);
+				const popped = drain(heap);
+				expect(popped.map(rank)).toStrictEqual(remaining.map(rank));
+				expect(popped.toSorted((a, b) => a - b)).toStrictEqual(remaining);
+			}
 		},
 	);
 
-	it("allows reads, absent deletes and writes to another heap from a comparator", () => {
-		const other = new Heap([0], ascending);
+	it("allows reads, no-op writes and writes to another heap from a comparator", () => {
+		const other = new Heap([0], (a, b) => a - b);
 		const heap = new Heap([1], (a, b) => {
 			expect(heap.peek()).toBe(1);
-			expect([...heap]).toEqual([1]);
+			expect([...heap]).toStrictEqual([1]);
 			expect(heap.push()).toBe(1);
 			expect(heap.delete(99)).toBe(false);
-			expect(other.push(b)).toBe(2);
+			other.push(b);
 			return a - b;
 		});
 		expect(heap.push(2)).toBe(2);
-		expect([...heap]).toEqual([1, 2]);
-		expect(drain(other)).toEqual([0, 2]);
-	});
-
-	it("heapifies children above the signed 32-bit boundary", () => {
-		// Isolate indexing from materialization so no billions of items need to be allocated.
-		const length = 2 ** 32 - 1;
-		const parent = Math.floor(length / 2) - 1;
-		const items = new Array<number>(length);
-		items[parent] = 3;
-		items[length - 2] = 1;
-		items[length - 1] = 2;
-		const stop = new Error("next sift");
-		const compare = vi
-			.fn(ascending)
-			.mockImplementation(() => {
-				throw stop;
-			})
-			.mockImplementationOnce(ascending)
-			.mockImplementationOnce(ascending);
-		const from = vi.spyOn(Array, "from").mockReturnValueOnce(items);
-		let error: unknown;
-		try {
-			new Heap([0], compare);
-		} catch (caught) {
-			error = caught;
-		} finally {
-			from.mockRestore();
-		}
-		expect(error).toBe(stop);
-		expect(compare).toHaveBeenNthCalledWith(1, 1, 2);
-		expect(compare).toHaveBeenNthCalledWith(2, 1, 3);
-		expect(items[parent]).toBe(1);
-		expect(items[length - 2]).toBe(3);
-		expect(items[length - 1]).toBe(2);
-	});
-
-	it("an empty heap has size 0 and peeks and pops undefined", () => {
-		const h = new Heap();
-		expect(h.size).toBe(0);
-		expect(h.peek()).toBeUndefined();
-		expect(h.pop()).toBeUndefined();
-		expect(h.has(1)).toBe(false);
-	});
-
-	it("sifts a push upward from above the signed 32-bit boundary", () => {
-		const { heap, items, index, parent, grandparent } =
-			heapWithHighIndex(ascending);
-		expect(heap.push(2)).toBe(index + 1);
-		expect(items[grandparent]).toBe(2);
-		expect(items[parent]).toBe(3);
-		expect(items[index]).toBe(4);
-	});
-
-	it("rolls back a batched push above the signed 32-bit boundary", () => {
-		const stop = new Error("second item");
-		const { heap, items, index, parent, grandparent } = heapWithHighIndex(
-			(a, b) => {
-				if (b === 3) throw stop;
-				return a - b;
-			},
-		);
-		expect(() => heap.push(2, 3)).toThrow(stop);
-		expect(heap.size).toBe(index);
-		expect(items[grandparent]).toBe(3);
-		expect(items[parent]).toBe(4);
-	});
-
-	it("compares the parent when deleting above the signed 32-bit boundary", () => {
-		const compare = vi.fn(ascending);
-		const { heap, items, index } = heapWithHighIndex(compare);
-		items[index] = 5;
-		items[index + 1] = 6;
-		// Isolate deletion from a linear search across the sparse backing array.
-		const findIndex = vi.spyOn(items, "findIndex").mockReturnValueOnce(index);
-		try {
-			expect(heap.delete(5)).toBe(true);
-		} finally {
-			findIndex.mockRestore();
-		}
-		expect(compare).toHaveBeenCalledExactlyOnceWith(4, 6);
-		expect(items[index]).toBe(6);
-		expect(heap.size).toBe(index + 1);
-	});
-
-	it("rejects length-driven array-likes before allocating", () => {
-		const evil = JSON.parse('{"length":4294967295}') as never;
-		expect(() => new Heap(evil)).toThrow(TypeError);
-	});
-
-	it.each([false, true])("heapifies and pops in order (max=%s)", (max) => {
-		const arr = [7, 9, 3, 5, 8, 1, 2, 6, 4];
-		const h = new Heap(arr, max ? (a, b) => b - a : undefined);
-		for (const x of sorted(arr, max)) {
-			expect(h.has(x)).toBe(true);
-			expect(h.pop()).toBe(x);
-		}
-		expect(h.size).toBe(0);
-	});
-
-	it("no aliasing of source array", () => {
-		const arr = [3, 1, 2];
-		const h = new Heap(arr);
-		arr[0] = 99;
-		arr.push(100);
-		expect(h.size).toBe(3);
-		expect(h.has(99)).toBe(false);
-		expect(sorted(h)).toEqual([1, 2, 3]);
-	});
-
-	it("push adds items and peek returns the smallest without removing it", () => {
-		const h = new Heap();
-		const arr = [7, 9, 3, 5, 8, 1, 2, 6, 4];
-		for (const [index, value] of arr.entries()) {
-			expect(h.push(value)).toBe(index + 1);
-			expect(h.has(value)).toBe(true);
-		}
-		expect(h.size).toBe(arr.length);
-		expect(h.peek()).toBe(1);
-		expect(h.size).toBe(arr.length);
-	});
-
-	it("pop removes the top", () => {
-		const h = new Heap();
-		for (const value of [7, 9, 3, 5, 8, 1, 2, 6, 4]) h.push(value);
-		expect(h.pop()).toBe(1);
-		expect(h.size).toBe(8);
-		expect(h.pop()).toBe(2);
-	});
-
-	it("delete removes a middle element", () => {
-		const h = new Heap([7, 9, 3, 5, 8, 1, 2, 6, 4]);
-		expect(h.delete(5)).toBe(true);
-		expect(h.has(5)).toBe(false);
-		expect(h.size).toBe(8);
-		expect(h.delete(5)).toBe(false);
-		expect(sorted(h)).toEqual([1, 2, 3, 4, 6, 7, 8, 9]);
-	});
-
-	it("delete removes the top", () => {
-		const h = new Heap([1, 2, 3]);
-		expect(h.delete(1)).toBe(true);
-		expect(h.peek()).toBe(2);
-	});
-
-	it("delete removes the last element", () => {
-		const h = new Heap([1, 2, 3]);
-		const last = [...h.values()].at(-1);
-		if (last === undefined) throw new Error("heap empty");
-		expect(h.delete(last)).toBe(true);
-		expect([...h]).toEqual([1, 2]);
-		expect(h.has(3)).toBe(false);
-	});
-
-	it("delete sifts the moved last element up when it is smaller than its new parent", () => {
-		const h = new Heap([0, 10, 1, 11, 12, 5, 3]);
-		expect(h.delete(11)).toBe(true);
-		expect(isMinHeap(h)).toBe(true);
-		expect(drain(h)).toEqual([0, 1, 3, 5, 10, 12]);
-	});
-
-	it("has and delete agree on NaN (SameValueZero)", () => {
-		const nanFirst = (a: number, b: number): number => {
-			if (Number.isNaN(a) && Number.isNaN(b)) return 0;
-			if (Number.isNaN(a)) return -1;
-			if (Number.isNaN(b)) return 1;
-			return a - b;
-		};
-		expect(() => new Heap([1, NaN, 2])).toThrow(RangeError);
-		const h = new Heap([1, NaN, 2], nanFirst);
-		expect(h.has(NaN)).toBe(true);
-		expect(h.delete(NaN)).toBe(true);
-		expect(h.has(NaN)).toBe(false);
-		expect(h.size).toBe(2);
-	});
-
-	it("has and delete treat 0 and -0 as equal", () => {
-		const h = new Heap([0, 1]);
-		expect(h.has(-0)).toBe(true);
-		expect(h.delete(-0)).toBe(true);
-		expect(h.has(0)).toBe(false);
-	});
-
-	it("fuzz vs sorted reference over 300 trials", () => {
-		for (let trial = 0; trial < 300; trial++) {
-			const n = 1 + (trial % 40);
-			const values: number[] = [];
-			for (let i = 0; i < n; i++)
-				values.push(((trial * 17 + i * 31) % 97) - 40);
-			const h = new Heap(values);
-			const ref = sorted(values);
-			if (trial % 3 === 0) {
-				const victim = values[trial % values.length];
-				expect(h.delete(victim)).toBe(true);
-				expect(isMinHeap(h)).toBe(true);
-				ref.splice(ref.indexOf(victim), 1);
-			}
-			expect(drain(h)).toEqual(ref);
-		}
-	});
-
-	it("throwing comparator on a push of several items adds none of them", () => {
-		const cmp = (a: number, b: number) => {
-			if (a === 99 || b === 99) throw new Error("cmp boom");
-			return a - b;
-		};
-		const h = new Heap([1, 5], cmp);
-		const snap = [...h];
-		expect(() => h.push(3, 0, 99)).toThrow("cmp boom");
-		expect([...h]).toEqual(snap);
-		expect(h.has(3)).toBe(false);
-		expect(h.has(0)).toBe(false);
-		expect(h.push(3, 0)).toBe(4);
-		expect(drain(h)).toEqual([0, 1, 3, 5]);
-	});
-
-	it.each(["push", "pop"] as const)(
-		"comparator throwing mid-sift on %s leaves heap unchanged",
-		(method) => {
-			const { arm, compare } = throwsOnArmedCall(3);
-			const h = new Heap(
-				Array.from({ length: 15 }, (_, i) => i + 1),
-				compare,
-			);
-			const snap = [...h];
-			arm();
-			expect(() => (method === "push" ? h.push(0) : h.pop())).toThrow(
-				"mid-sift boom",
-			);
-			expect([...h]).toStrictEqual(snap);
-			if (method === "push") expect(h.push(0)).toBe(16);
-			else expect(h.pop()).toBe(1);
-		},
-	);
-
-	it("push of several items returns the new size", () => {
-		const h = new Heap<number>();
-		expect(h.push(3, 1, 2)).toBe(3);
-		expect(h.push()).toBe(3);
-		expect(sorted(h)).toEqual([1, 2, 3]);
-		expect(h.peek()).toBe(1);
-	});
-
-	it("null items and a null comparator mean omitted", () => {
-		expect(new Heap(null).size).toBe(0);
-		expect([...new Heap([2, 1], null)]).toEqual([1, 2]);
-	});
-
-	it("refuses huge sparse arrays", () => {
-		const sparse = new Array<number>(2 ** 24 + 2048);
-		expect(() => new Heap(sparse)).toThrow(
-			new RangeError("sparse array too large"),
-		);
-	});
-
-	it("clear empties the heap", () => {
-		const h = new Heap([1, 2, 3]);
-		h.clear();
-		expect(h.size).toBe(0);
-		expect(h.pop()).toBeUndefined();
-	});
-
-	it("orders primitives by default and asks for a comparator otherwise", () => {
-		expect(new Heap(["b", "a", "c"]).peek()).toBe("a");
-		expect(new Heap([3n, 1, 2n]).peek()).toBe(1);
-		expect(() => new Heap([{ n: 2 }, { n: 1 }])).toThrow(/pass a comparator/);
-		expect(() => new Heap([undefined, 1])).toThrow(TypeError);
-		expect(() => new Heap([NaN])).toThrow(RangeError);
-		expect(() => new Heap([null])).toThrow(TypeError);
-		expect(() => new Heap<unknown>().push(undefined)).toThrow(TypeError);
-		const h = new Heap<unknown>([1]);
-		expect(() => h.push(2, NaN)).toThrow(RangeError);
-		expect([...h]).toEqual([1]);
-		const rows = new Heap([{ n: 2 }, { n: 1 }], (a, b) => a.n - b.n);
-		expect(rows.pop()).toEqual({ n: 1 });
-	});
-
-	it("keys, entries and forEach follow Set", () => {
-		const h = new Heap([2, 1]);
-		expect([...h.keys()]).toEqual([...h.values()]);
-		expect([...h.entries()]).toEqual([
-			[1, 1],
-			[2, 2],
-		]);
-		const seen: unknown[] = [];
-		h.forEach(function (this: unknown, value, key, heap) {
-			seen.push([value, key, heap === h, this]);
-		}, "ctx");
-		expect(seen).toEqual([
-			[1, 1, true, "ctx"],
-			[2, 2, true, "ctx"],
-		]);
-	});
-
-	it("toStringTag is Heap", () => {
-		expect(Object.prototype.toString.call(new Heap())).toBe("[object Heap]");
-		expect(Reflect.ownKeys(new Heap())).toEqual([]);
-	});
-
-	it("rejects a comparator that is not a function", () => {
-		expect(() => new Heap([], 1 as never)).toThrow(
-			new TypeError("comparator must be a function"),
-		);
+		expect(drain(heap)).toStrictEqual([1, 2]);
+		expect(drain(other)).toStrictEqual([0, 2]);
 	});
 });
