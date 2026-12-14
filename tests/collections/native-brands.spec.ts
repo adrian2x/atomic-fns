@@ -354,3 +354,42 @@ it("reads bytes from a foreign buffer subclass with its own tag", () => {
 	expect(copy[0]).toBe(7);
 	expect(copy.buffer).not.toBe(shared);
 });
+
+it("recognizes a foreign Map subclass whose class defines its own tag", () => {
+	const make = runInNewContext(
+		'class R extends Map { get [Symbol.toStringTag]() { return "R"; } }; (entries) => new R(entries)',
+	) as (entries: [number, number][]) => Map<number, number>;
+	const first = make([[1, 2]]);
+	expect(isEqual(first, make([[1, 2]]))).toBe(true);
+	expect(isEqual(first, make([[1, 3]]))).toBe(false);
+	expect(hash(first)).toBe(hash(make([[1, 2]])));
+	const copy = cloneDeep(first);
+	expect(copy).not.toBe(first);
+	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+});
+
+it("finds a native slot behind a long same-realm prototype chain", () => {
+	let proto: object = Map.prototype;
+	for (let i = 0; i < 1000; i++) proto = Object.create(proto) as object;
+	const map = Object.setPrototypeOf(new Map([[1, 2]]), proto) as Map<
+		number,
+		number
+	>;
+	const copy = cloneDeep(map);
+	expect(copy).not.toBe(map);
+	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+});
+
+it("treats records and module namespaces with their own tag as records", () => {
+	const record = { a: 1, [Symbol.toStringTag]: "Record" };
+	expect(entries(record)).toEqual([["a", 1]]);
+	expect(cloneDeep(record)).toBe(record);
+	const namespace = Object.freeze(
+		Object.create(null, {
+			x: { value: 1, enumerable: true },
+			[Symbol.toStringTag]: { value: "Module" },
+		}),
+	) as object;
+	expect(entries(namespace)).toEqual([["x", 1]]);
+	expect(size(namespace)).toBe(1);
+});

@@ -189,10 +189,16 @@ const nativePrototypes = new Map<object, string>([
 if (SharedBuffer !== undefined)
 	nativePrototypes.set(SharedBuffer.prototype, "[object SharedArrayBuffer]");
 
-// The first native prototype on the chain, so a subclass with its own tag is still found.
-function inheritedKind(value: object): string | undefined {
+/**
+ * The native kind a same-realm chain can hold: the first native prototype on it, or `null` when
+ * it reaches `Object.prototype` or starts at `null` first. `undefined` means the chain is foreign
+ * or could not be walked, so any kind is possible.
+ */
+function localKind(value: object): string | null | undefined {
 	let proto = Object.getPrototypeOf(value) as object | null;
+	if (proto === null) return null;
 	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
+		if (proto === Object.prototype) return null;
 		const tag = nativePrototypes.get(proto);
 		if (tag !== undefined) return tag;
 		proto = Object.getPrototypeOf(proto) as object | null;
@@ -202,33 +208,28 @@ function inheritedKind(value: object): string | undefined {
 
 function taggedKind(value: object): string | null {
 	let hint;
-	let ownTag = true;
 	try {
-		ownTag = Object.hasOwn(value, Symbol.toStringTag);
 		hint = tagHint(value);
 	} catch {
 		// A proxy can deny prototype or descriptor inspection.
 	}
-	if (ownTag || (hint !== undefined && slotTags.includes(hint))) {
-		if (hint !== undefined && hasSlot(value, hint)) return hint;
-		// A tag set on the instance itself, or naming the wrong native kind, is forged, so every
-		// kind is probed.
-		for (const tag of slotTags) {
-			if (tag !== hint && hasSlot(value, tag)) return tag;
-		}
-		return null;
-	}
-	// An inherited tag naming no native kind (a class's own, URL, Promise) only hides a native
-	// slot in a subclass.
-	let inherited;
+	if (hint !== undefined && slotTags.includes(hint) && hasSlot(value, hint))
+		return hint;
+	let local;
 	try {
-		inherited = inheritedKind(value);
+		local = localKind(value);
 	} catch {
 		// A proxy can deny prototype inspection.
 	}
-	return inherited !== undefined && hasSlot(value, inherited)
-		? inherited
-		: null;
+	// A same-realm object can only hold the slot its chain inherits, whatever its tag says.
+	if (local !== undefined)
+		return local !== null && local !== hint && hasSlot(value, local)
+			? local
+			: null;
+	for (const tag of slotTags) {
+		if (tag !== hint && hasSlot(value, tag)) return tag;
+	}
+	return null;
 }
 
 function untaggedObjectTag(value: object): string | undefined {
