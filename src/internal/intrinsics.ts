@@ -147,31 +147,28 @@ export function hasSlot(value: object, tag: string): boolean {
 	}
 }
 
+// A proxy can return a fresh prototype on every lookup.
 const MAX_TAG_HOPS = 1000;
 
-// Inspect data properties without invoking a user-defined tag getter.
-function tagHint(value: object): string | undefined {
-	let proto: object | null = Object.hasOwn(value, Symbol.toStringTag)
-		? value
-		: (Object.getPrototypeOf(value) as object | null);
-	let seen: Set<object> | undefined;
-	// A proxy can return a fresh prototype on every lookup, which the cycle check never catches.
-	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
+// undefined continues the search. An accessor or denied lookup ends it without reading the tag.
+function tagHint(value: object): string | null | undefined {
+	try {
 		const descriptor = Object.getOwnPropertyDescriptor(
-			proto,
+			value,
 			Symbol.toStringTag,
 		);
-		if (descriptor !== undefined) {
-			const tag: unknown = descriptor.value;
-			if (tag === "Map") return "[object Map]";
-			if (tag === "Set") return "[object Set]";
-			return typeof tag === "string" ? `[object ${tag}]` : undefined;
-		}
-		if (seen?.has(proto)) break;
-		(seen ??= new Set()).add(proto);
-		proto = Object.getPrototypeOf(proto) as object | null;
+		if (descriptor === undefined) return undefined;
+		const tag: unknown = descriptor.value;
+		if (tag === "Map") return "[object Map]";
+		if (tag === "Set") return "[object Set]";
+		return typeof tag === "string" ? `[object ${tag}]` : null;
+	} catch {
+		return null;
 	}
-	return undefined;
+}
+
+function matchesTagHint(value: object, hint: string): boolean {
+	return slotTags.includes(hint) && hasSlot(value, hint);
 }
 
 const nativePrototypes = new Map<object, string>([
@@ -189,39 +186,40 @@ const nativePrototypes = new Map<object, string>([
 if (SharedBuffer !== undefined)
 	nativePrototypes.set(SharedBuffer.prototype, "[object SharedArrayBuffer]");
 
-/**
- * The native kind a same-realm chain can hold: the first native prototype on it, or `null` when
- * it reaches `Object.prototype` or starts at `null` first. `undefined` means the chain is foreign
- * or could not be walked, so any kind is possible.
- */
-function localKind(value: object): string | null | undefined {
-	let proto = Object.getPrototypeOf(value) as object | null;
-	if (proto === null) return null;
-	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
-		if (proto === Object.prototype) return null;
-		const tag = nativePrototypes.get(proto);
-		if (tag !== undefined) return tag;
-		proto = Object.getPrototypeOf(proto) as object | null;
-	}
-	return undefined;
-}
-
 function taggedKind(value: object): string | null {
-	let hint;
+	let hint = tagHint(value);
+	if (typeof hint === "string" && matchesTagHint(value, hint)) return hint;
+
+	let local: string | null | undefined;
 	try {
-		hint = tagHint(value);
-	} catch {
-		// A proxy can deny prototype or descriptor inspection.
-	}
-	if (hint !== undefined && slotTags.includes(hint) && hasSlot(value, hint))
-		return hint;
-	let local;
-	try {
-		local = localKind(value);
+		const direct = Object.getPrototypeOf(value) as object | null;
+		if (direct === null) return null;
+		let proto = direct;
+		let seen: Set<object> | undefined;
+		for (let hops = 0; hops < MAX_TAG_HOPS && proto !== value; hops++) {
+			if (hint === undefined) {
+				hint = tagHint(proto);
+				if (typeof hint === "string" && matchesTagHint(value, hint))
+					return hint;
+				if (hint === undefined) (seen ??= new Set()).add(proto);
+			}
+			if (local === undefined)
+				local = proto === Object.prototype ? null : nativePrototypes.get(proto);
+			if (local !== undefined && hint !== undefined) break;
+
+			const parent = Object.getPrototypeOf(proto) as object | null;
+			if (parent === null) {
+				// A deeper foreign root may sit beneath a native prototype.
+				if (proto === direct && local === undefined) return null;
+				break;
+			}
+			if (parent === direct || seen?.has(parent)) break;
+			proto = parent;
+		}
 	} catch {
 		// A proxy can deny prototype inspection.
 	}
-	// A same-realm object can only hold the slot its chain inherits, whatever its tag says.
+	// A prototype match still needs a slot check.
 	if (local !== undefined)
 		return local !== null && local !== hint && hasSlot(value, local)
 			? local
