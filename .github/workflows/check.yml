@@ -62,7 +62,6 @@ jobs:
       - run: npm run build
       - run: node tests/scripts/runtime-smoke.mjs
       - name: Verify Deno 2.9.6
-        continue-on-error: true
         run: node_modules/.bin/deno run tests/scripts/runtime-smoke.mjs
       - continue-on-error: true
         uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2

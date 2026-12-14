@@ -19,7 +19,11 @@ function equal(actual, expected) {
 
 equal(toHex(fromBase64(toBase64("hi"))), "6869");
 equal(toHex(fromHex("A0ff")), "a0ff");
-equal(cloneDeep(new Float16Array([1.5]))[0], 1.5);
+const float16 = new Float16Array([1.5]);
+const clonedFloat16 = cloneDeep(float16);
+if (clonedFloat16 === float16)
+	throw new Error("Float16Array clone aliases the input");
+equal(clonedFloat16[0], 1.5);
 equal(
 	new SortedMap([[1, 2]])
 		.values()

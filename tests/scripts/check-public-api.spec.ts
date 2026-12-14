@@ -130,6 +130,24 @@ test("packed consumer rejects a type missing only from a subpath", () => {
 	);
 });
 
+test("packed consumer accepts an intact namespace", () => {
+	fixture(
+		{
+			"src/index.ts":
+				"export namespace NS { export type Member = 1; export const value = 2; }",
+			"dist/index.js": "export const NS = { value: 2 };",
+			"dist/index.d.ts":
+				"export declare namespace NS { export type Member = 1; export const value: 2; }",
+		},
+		(run) => {
+			const result = run("consumer");
+			expect(result.status, result.stdout + result.stderr).toBe(0);
+			expect(result.stdout).toContain("ok tsconfig.node.json");
+			expect(result.stdout).toContain("ok tsconfig.browser.json");
+		},
+	);
+});
+
 test.each([
 	["NS", "export declare const NS: { value: number };"],
 	["Member", "export declare namespace NS { const value: number; }"],
