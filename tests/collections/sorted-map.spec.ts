@@ -1,3 +1,4 @@
+import { deepStrictEqual } from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
 import { injectSortedMapInspection } from "../../vitest.config.ts";
@@ -1312,13 +1313,13 @@ describe("SortedMap", () => {
 				expect(map.removeRange(lo, hi, { inclusiveEnd })).toBe(
 					before.length - expected.length,
 				);
-				expect([...map]).toEqual(expected);
+				deepStrictEqual([...map], expected);
 				const rank = expected.findIndex(([key]) => key >= lo);
 				expect(map.rank(lo)).toBe(rank < 0 ? expected.length : rank);
 				expect(map.at(map.rank(lo))).toEqual(
 					rank < 0 ? undefined : expected[rank],
 				);
-				expect([...snapshot]).toEqual(before);
+				deepStrictEqual([...snapshot], before);
 				checkSortedMap(map);
 				checkSortedMap(snapshot);
 			}
