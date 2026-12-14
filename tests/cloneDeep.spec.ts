@@ -1,6 +1,5 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { cloneDeep, isEqual } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
@@ -329,15 +328,6 @@ describe("cloneDeep", () => {
 	it("counts nesting, not objects visited", () => {
 		const wide = Array.from({ length: 2000 }, (_, i) => ({ i }));
 		expect(cloneDeep(wide)).toEqual(wide);
-	});
-
-	it("turns an engine stack overflow into the depth error", () => {
-		const overflowing = {
-			get a(): never {
-				throw new RangeError("Maximum call stack size exceeded");
-			},
-		};
-		expect(() => cloneDeep(overflowing)).toThrow(new RangeError(DEPTH_ERROR));
 	});
 });
 

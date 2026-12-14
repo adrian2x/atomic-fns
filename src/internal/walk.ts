@@ -4,17 +4,17 @@
  */
 
 /** Maximum nesting depth a walk follows before throwing. */
-export const MAX_DEPTH = 1000;
+const MAX_DEPTH = 1000;
 
 /** Message for the `RangeError` thrown when a walk exceeds {@link MAX_DEPTH}. */
-export const DEPTH_ERROR = `nesting deeper than ${String(MAX_DEPTH)} levels`;
+const DEPTH_ERROR = `nesting deeper than ${String(MAX_DEPTH)} levels`;
 
 /** Shared across all running walks, so a walk that re-enters another continues counting. */
 let depth = 0;
 
 /**
  * Go one level deeper. Throws `RangeError` past {@link MAX_DEPTH}. Pair with {@link exitDepth} in a
- * `finally` block at the recursion site.
+ * `finally` block at the call frame.
  */
 export function enterDepth(): void {
 	if (depth >= MAX_DEPTH) throw new RangeError(DEPTH_ERROR);
@@ -26,28 +26,15 @@ export function exitDepth(): void {
 	depth--;
 }
 
-function isStackOverflow(e: unknown): boolean {
-	if (!(e instanceof Error)) return false;
-	if (e instanceof RangeError)
-		return e.message.includes("Maximum call stack size exceeded");
-	return e.name === "InternalError" && e.message.includes("too much recursion");
-}
-
 /**
- * Run the outermost call of a walk. If an engine stack overflow occurs inside it (which a deep walk
- * can still hit on a small stack), it is converted into the same `RangeError` that
- * {@link enterDepth} throws, and the depth count is reset. A call made while another walk is
- * already running (such as a customizer that calls `isEqual`) runs `fn` directly.
+ * Run a walk and restore the shared depth on exit, even when it throws.
  */
 export function guardDepth<T>(fn: () => T): T {
-	if (depth !== 0) return fn();
+	const savedDepth = depth;
 	try {
 		return fn();
-	} catch (e) {
-		if (isStackOverflow(e)) throw new RangeError(DEPTH_ERROR, { cause: e });
-		throw e;
 	} finally {
-		depth = 0;
+		depth = savedDepth;
 	}
 }
 

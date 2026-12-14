@@ -1,11 +1,8 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { hash } from "../src/hash/index.ts";
-import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { isEqual, isEqualWith, omit } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
-
-const overflow = () => new RangeError("Maximum call stack size exceeded");
 
 class Point {
 	x: number;
@@ -494,18 +491,6 @@ describe("isEqual", () => {
 		);
 		expect(isEqual(nest(5), nest(5))).toBe(true);
 	});
-
-	it("turns an engine stack overflow into the depth RangeError", () => {
-		const deep = {
-			get a(): never {
-				throw overflow();
-			},
-		};
-		expect(() => isEqual([deep], [{ a: 1 }])).toThrow(
-			new RangeError(DEPTH_ERROR),
-		);
-		expect(isEqual(nest(1000), nest(1000))).toBe(true);
-	});
 });
 
 describe("isEqualWith", () => {
@@ -667,17 +652,6 @@ describe("isEqualWith", () => {
 		expect(isEqualWith([new Point(1, 2)], [new Point(1, 2)], nested)).toBe(
 			true,
 		);
-	});
-
-	it("turns an engine stack overflow in the customizer into the depth RangeError", () => {
-		const customizer = (a: unknown) => {
-			if (a === "deep") throw overflow();
-			return undefined;
-		};
-		expect(() => isEqualWith([["deep"]], [["deep"]], customizer)).toThrow(
-			new RangeError(DEPTH_ERROR),
-		);
-		expect(isEqualWith(nest(1000), nest(1000), () => undefined)).toBe(true);
 	});
 
 	it("needs a function", () => {

@@ -11,7 +11,7 @@ import * as root from "../../dist/index.js";
 import * as stringExports from "../../dist/string/index.js";
 import { isPlainObject } from "../../dist/object/index.js";
 
-const { cloneDeep, hash, SortedMap } = root;
+const { cloneDeep, hash, isEqual, SortedMap, stableStringify } = root;
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
 const removedArray = [
 	"zip",
@@ -73,6 +73,15 @@ const removedRandom = ["random", "randomInt"];
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
 		throw new Error(`Expected ${expected}, received ${actual}`);
+}
+
+function thrownBy(run) {
+	try {
+		run();
+	} catch (error) {
+		return error;
+	}
+	throw new Error("Expected the walk to throw");
 }
 
 for (const [entry, exports, removed] of [
@@ -144,4 +153,80 @@ for (const name of ["sample", "sampleSize", "shuffle"]) {
 equal(root.isPlainObject, isPlainObject);
 equal(isPlainObject(Object.create(null)), true);
 equal(isPlainObject([]), false);
+
+for (const array of [false, true]) {
+	const key = array ? 0 : "a";
+	const wrap = (value) => (array ? [value] : { a: value });
+	const empty = () => (array ? [] : {});
+	function nest(value, depth) {
+		for (let i = 0; i < depth; i++) value = wrap(value);
+		return value;
+	}
+	function descend(value, depth) {
+		for (let i = 0; i < depth; i++) value = value[key];
+		return value;
+	}
+	const hashTail = Object.defineProperty(wrap(0), key, {
+		get() {
+			throw new Error("hash read beyond eight levels");
+		},
+	});
+	const boundedHash = hash(nest(hashTail, 8));
+	for (const depth of [1000, 1001]) {
+		const value = nest(1, depth);
+		const same = nest(1, depth);
+		const different = nest(2, depth);
+		const compare = (run) =>
+			run(value, same) === true && run(value, different) === false;
+		const cloneLeaf = () => {
+			const copy = cloneDeep(value);
+			equal(copy === value, false);
+			return descend(copy, depth);
+		};
+		const path = array ? "[0]".repeat(depth) : Array(depth).fill(key).join(".");
+		const json = array
+			? `${"[".repeat(depth)}1${"]".repeat(depth)}`
+			: `${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`;
+		equal(hash(value), boundedHash);
+		for (const [run, expected] of [
+			[cloneLeaf, 1],
+			[() => compare(isEqual), true],
+			[() => compare((a, b) => root.isEqualWith(a, b, () => undefined)), true],
+			[() => compare(root.isMatch), true],
+			[() => descend(root.merge(empty(), value), depth), 1],
+			[() => descend(root.defaultsDeep(empty(), value), depth), 1],
+			[() => root.flattenObject(value)[path], 1],
+			[() => stableStringify(value), json],
+			[
+				() => {
+					const source = nest(array ? [1, 2] : { a: 1, keep: 2 }, depth - 1);
+					const result = root.omit(source, [Array(depth).fill(key)]);
+					const tail = descend(result, depth - 1);
+					return !Object.hasOwn(tail, key) && tail[array ? 1 : "keep"] === 2;
+				},
+				true,
+			],
+		]) {
+			if (depth === 1000) equal(run(), expected);
+			else {
+				const error = thrownBy(run);
+				equal(error instanceof RangeError, true);
+				equal(error.message, "nesting deeper than 1000 levels");
+				equal("cause" in error, false);
+			}
+		}
+	}
+}
+
+const callerError = new RangeError("Maximum call stack size exceeded");
+const invalid = {
+	toJSON() {
+		throw callerError;
+	},
+};
+equal(
+	thrownBy(() => stableStringify([invalid])),
+	callerError,
+);
+
 console.log("Runtime smoke passed");
