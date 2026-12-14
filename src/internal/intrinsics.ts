@@ -117,7 +117,7 @@ const slotTags = [
 	"[object Symbol]",
 ];
 
-function hasSlot(value: object, tag: string): boolean {
+export function hasSlot(value: object, tag: string): boolean {
 	try {
 		switch (tag) {
 			case "[object Date]":
@@ -147,13 +147,16 @@ function hasSlot(value: object, tag: string): boolean {
 	}
 }
 
+const MAX_TAG_HOPS = 1000;
+
 // Inspect data properties without invoking a user-defined tag getter.
 function tagHint(value: object): string | undefined {
 	let proto: object | null = Object.hasOwn(value, Symbol.toStringTag)
 		? value
 		: (Object.getPrototypeOf(value) as object | null);
 	let seen: Set<object> | undefined;
-	while (proto !== null) {
+	// A proxy can return a fresh prototype on every lookup, which the cycle check never catches.
+	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
 		const descriptor = Object.getOwnPropertyDescriptor(
 			proto,
 			Symbol.toStringTag,
@@ -186,13 +189,14 @@ function taggedKind(value: object): string | null {
 }
 
 function untaggedObjectTag(value: object): string | undefined {
+	let tagged: boolean;
 	try {
-		if (!(Symbol.toStringTag in value))
-			return Object.prototype.toString.call(value);
+		tagged = Symbol.toStringTag in value;
 	} catch {
 		// A proxy can deny tag inspection.
+		return undefined;
 	}
-	return undefined;
+	return tagged ? undefined : Object.prototype.toString.call(value);
 }
 
 export function nativeTag(value: object): string | null {

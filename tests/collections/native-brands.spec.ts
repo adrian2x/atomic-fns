@@ -10,6 +10,8 @@ import {
 	isEmpty,
 	isEqual,
 	size,
+	stableStringify,
+	toHex,
 	values,
 } from "../../src/index.ts";
 
@@ -275,4 +277,43 @@ it("copies a tagless buffer met before its view as a record and keeps the view b
 	expect(() =>
 		SharedArrayBuffer.prototype.slice.call(copy.view.buffer, 0),
 	).not.toThrow();
+});
+
+it("stops walking a proxy chain that returns a fresh prototype on every lookup", () => {
+	const make = (): object =>
+		new Proxy({ x: 1 }, { has: () => true, getPrototypeOf: () => make() });
+	expect(entries(make())).toEqual([["x", 1]]);
+});
+
+it("propagates an error thrown while reading an untagged object's tag", () => {
+	const record = new Proxy(
+		{ x: 1 },
+		{
+			get(target, key, receiver) {
+				if (key === Symbol.toStringTag) throw new Error("tag");
+				return Reflect.get(target, key, receiver);
+			},
+		},
+	);
+	expect(() => stableStringify(record)).toThrow("tag");
+});
+
+it("reads the bytes of an untagged buffer passed straight to toHex", () => {
+	expect(toHex(Object.setPrototypeOf(Uint8Array.of(9).buffer, null))).toBe(
+		"09",
+	);
+});
+
+it("defines cloned array elements past a proxy prototype without its traps", () => {
+	const source = Object.setPrototypeOf(
+		[1],
+		new Proxy([], { has: () => false, set: () => true }),
+	) as number[];
+	const copy = cloneDeep(source);
+	expect(Object.getOwnPropertyDescriptor(copy, 0)).toEqual({
+		value: 1,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
 });

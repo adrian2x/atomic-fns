@@ -60,7 +60,14 @@ if (typeof Float16Array === "function") {
 type StringKeys = "all" | "non-index" | "none";
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
-	if (!(key in out)) {
+	const proto: unknown = Object.getPrototypeOf(out);
+	// Only an ordinary prototype chain lets `in` rule out setters without running proxy traps.
+	if (
+		(proto === null ||
+			proto === Object.prototype ||
+			proto === Array.prototype) &&
+		!(key in out)
+	) {
 		(out as Record<PropertyKey, unknown>)[key] = value;
 		return;
 	}

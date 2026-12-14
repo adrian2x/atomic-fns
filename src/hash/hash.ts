@@ -239,22 +239,16 @@ class Unfolding {
 	#array(value: unknown[], below: number, tag: number): number {
 		let sum = 0;
 		const length = value.length;
-		const addIndex = (index: number) => {
-			const item = value[index];
-			if (item !== undefined)
-				sum = addUnordered(sum, finish(mix(index, this.of(item, below))));
-		};
-		let index = 0;
-		while (index < length && index in value) addIndex(index++);
-		if (index < length) {
-			walkArrayIndices(
-				value,
-				(event) => {
-					if (event.kind === "index") addIndex(event.index);
-				},
-				{ start: index, present: hasArrayIndex },
-			);
-		}
+		walkArrayIndices(
+			value,
+			(ev) => {
+				if (ev.kind !== "index") return;
+				const item = value[ev.index];
+				if (item !== undefined)
+					sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
+			},
+			hasArrayIndex,
+		);
 		return mix(mix(tag, length), sum);
 	}
 
