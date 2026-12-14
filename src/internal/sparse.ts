@@ -223,39 +223,6 @@ export class ArrayIndexCursor {
 	}
 }
 
-/**
- * Compare indices selected by either side in numeric order within the original length.
- * Each side snapshots its remaining keys once it switches to sparse traversal. Recheck saved indices for
- * presence before comparison and let the caller read values at that point. Each side
- * ignores indices added after its snapshot.
- */
-export function everyArrayIndexPair(
-	a: ArrayLike<unknown>,
-	b: ArrayLike<unknown>,
-	end: number,
-	test: (index: number, left: boolean, right: boolean) => boolean,
-): boolean {
-	const left = new ArrayIndexCursor(a, end);
-	const right = new ArrayIndexCursor(b, end);
-	let i = 0;
-	while (i < end) {
-		const hasLeft = left.has(i);
-		const hasRight = right.has(i);
-		if (hasLeft || hasRight) {
-			if (!test(i, hasLeft, hasRight)) return false;
-			i++;
-		} else {
-			i++;
-			if (i < end && left.sparse && right.sparse) {
-				const [leftNext, rightNext] = [left.next(i), right.next(i)];
-				// biome-ignore lint/complexity/useMathMinMax: Math.min throws on a BigInt length, which an arguments object can hold
-				i = leftNext < rightNext ? leftNext : rightNext;
-			}
-		}
-	}
-	return true;
-}
-
 /** Like {@link walkArrayIndices}, reading the value at visit time and skipping deleted sparse indices. */
 export function walkArray(
 	arr: readonly unknown[],
