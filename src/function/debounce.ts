@@ -126,7 +126,9 @@ function watchAbort(source: AbortSignal | undefined, cancel: () => void) {
  * infinite or greater than 2147483647 throw `RangeError`; non-number waits throw `TypeError`. A
  * `maxWait` less than `wait` is raised to `wait`. Idle windows use `performance.now()` (faked by
  * default in Vitest 5 and Jest) and keep no timer when `wait > 0`. Held trailing calls use timers;
- * `wait === 0` keeps a timer until the next macrotask.
+ * `wait === 0` keeps a timer until the next macrotask. When both delays resolve to zero in
+ * trailing-only mode, the first call schedules a single timer and later calls only replace
+ * the held arguments and receiver.
  * Aborting `signal` drops pending work and permanently disables the wrapper. An invocation already
  * running can finish. After abort, `pending()` is false and calls and `flush()` return the last
  * completed result or `undefined`.
@@ -155,8 +157,8 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		options?.maxWait == null
 			? undefined
 			: Math.max(timerWait(options.maxWait, "maxWait"), delay);
-	// Only timers run the held call, and only with `trailing`: without it, maxWait bounds nothing.
-	const maxDelay = trailing ? maxWait : undefined;
+	const anchorZeroTimer = !leading && trailing && maxWait === 0;
+	const maxDelay = trailing && !anchorZeroTimer ? maxWait : undefined;
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let maxTimer: ReturnType<typeof setTimeout> | undefined;
@@ -208,6 +210,10 @@ export function debounce<F extends (...args: never[]) => unknown>(
 		...args: Parameters<F>
 	): ReturnType<F> | undefined {
 		if (abort?.isAborted()) return lastResult;
+		if (anchorZeroTimer && timer !== undefined) {
+			lastCall = { thisArg: this, args };
+			return lastResult;
+		}
 		const now = performance.now();
 		const startsBurst =
 			timer === undefined &&
