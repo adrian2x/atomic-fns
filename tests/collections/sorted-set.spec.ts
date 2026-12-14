@@ -84,18 +84,39 @@ describe("SortedSet", () => {
 		expect([...set]).toEqual([1, 2, 3]);
 	});
 
-	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
-		const s = new SortedSet([-0], (a, b) =>
-			a === 0 && b === 0
-				? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
-				: a - b,
-		);
-		expect(s.first()).toBe(0);
-		expect(s.has(-0)).toBe(false);
-		expect(s.valuesBetween(0, -0, { inclusiveEnd: true })).toEqual([]);
-		expect(s.rank(-0)).toBe(0);
-		expect(s.delete(-0)).toBe(false);
-		expect(s.delete(0)).toBe(true);
+	it.each([
+		["first", -1],
+		["last", 1],
+	] as const)(
+		"normalizes signed zero when the comparator sorts it %s",
+		(_, order) => {
+			const s = new SortedSet(
+				[-1, -0, 1],
+				(a, b) =>
+					a - b ||
+					order * (Number(Object.is(a, -0)) - Number(Object.is(b, -0))),
+			);
+			expect(s.at(1)).toBe(0);
+			expect(s.has(-0)).toBe(true);
+			expect(s.rank(-0)).toBe(1);
+			expect(s.floor(-0)).toBe(0);
+			expect(s.valuesBetween(-0, 0, { inclusiveEnd: true })).toEqual([0]);
+			expect(s.removeRange(0, -0, { inclusiveEnd: true })).toBe(1);
+			s.add(-0);
+			expect(s.delete(-0)).toBe(true);
+			expect([...s]).toEqual([-1, 1]);
+		},
+	);
+
+	it("preserves values when the comparator rejects a normalized range bound", () => {
+		const failure = new Error("zero bound rejected");
+		const s = new SortedSet([1, 2], (a, b) => {
+			if (Object.is(a, 0) || Object.is(b, 0)) throw failure;
+			return a - b;
+		});
+		expect(() => s.removeRange(-0, 2)).toThrow(failure);
+		expect([...s]).toEqual([1, 2]);
+		expect(s.size).toBe(2);
 	});
 
 	it("validates default-order range bounds with a zero limit", () => {
@@ -274,7 +295,10 @@ describe("SortedSet", () => {
 	});
 
 	it("keeps the first of two values the comparator calls equal", () => {
-		const byId = (a: { id: number }, b: { id: number }): number => a.id - b.id;
+		function byId(this: undefined, a: { id: number }, b: { id: number }) {
+			expect(this).toBeUndefined();
+			return a.id - b.id;
+		}
 		const first = { id: 1, tag: "first" };
 		const s = new SortedSet([first, { id: 1, tag: "second" }], byId);
 		expect(s.first()).toBe(first);

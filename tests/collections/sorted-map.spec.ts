@@ -176,50 +176,96 @@ describe("SortedMap", () => {
 		expect(snapshot.get(original)).toBe(1);
 	});
 
-	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
-		const t = new SortedMap(
-			[
-				[-1, "low"],
-				[-0, "zero"],
+	it.each([
+		["first", -1],
+		["last", 1],
+	] as const)(
+		"normalizes signed zero when the comparator sorts it %s",
+		(_, order) => {
+			const t = new SortedMap(
+				[
+					[-1, "low"],
+					[-0, "zero"],
+					[1, "high"],
+				],
+				(a, b) =>
+					a - b ||
+					order * (Number(Object.is(a, -0)) - Number(Object.is(b, -0))),
+			);
+			expect(t.at(1)?.[0]).toBe(0);
+			expect(t.get(-0)).toBe("zero");
+			expect(t.has(-0)).toBe(true);
+			expect(t.rank(-0)).toBe(1);
+			expect(t.lower(-0)).toEqual([-1, "low"]);
+			expect(t.floor(-0)).toEqual([0, "zero"]);
+			expect(t.ceiling(-0)).toEqual([0, "zero"]);
+			expect(t.higher(-0)).toEqual([1, "high"]);
+			expect([...t.entries(-0)]).toEqual([
+				[0, "zero"],
 				[1, "high"],
-			],
-			(a, b) =>
-				a === 0 && b === 0
-					? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
-					: a - b,
-		);
-		expect(t.get(0)).toBe("zero");
-		expect(t.get(-0)).toBeUndefined();
-		expect(t.has(-0)).toBe(false);
-		expect(t.rank(-0)).toBe(1);
-		expect(t.lower(-0)).toEqual([-1, "low"]);
-		expect(t.floor(-0)).toEqual([-1, "low"]);
-		expect(t.ceiling(-0)).toEqual([0, "zero"]);
-		expect(t.higher(-0)).toEqual([0, "zero"]);
-		expect([...t.entries(-0)]).toEqual([
-			[0, "zero"],
-			[1, "high"],
-		]);
-		expect([...t.entriesDescending(-0)]).toEqual([[-1, "low"]]);
-		expect(t.entriesBetween(-0, -0, { inclusiveEnd: true })).toEqual([]);
-		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([
-			[0, "zero"],
-		]);
-		expect(
-			t.updateRange(-0, -0, () => ({ replace: "new" }), { inclusiveEnd: true }),
-		).toBe(0);
-		expect(t.removeRange(0, -0, { inclusiveEnd: true })).toBe(0);
-		expect(t.set(-0, "again").delete(-0)).toBe(false);
-		expect(t.get(0)).toBe("again");
-	});
+			]);
+			expect([...t.entriesDescending(-0)]).toEqual([
+				[0, "zero"],
+				[-1, "low"],
+			]);
+			expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([
+				[0, "zero"],
+			]);
+			expect(
+				t.range(0, -0, { inclusiveEnd: true, reverse: true }).toArray(),
+			).toEqual([[0, "zero"]]);
+			expect(
+				t.updateRange(-0, -0, () => ({ replace: "new" }), {
+					inclusiveEnd: true,
+				}),
+			).toBe(1);
+			expect(t.get(0)).toBe("new");
+			expect(t.removeRange(0, -0, { inclusiveEnd: true })).toBe(1);
+			expect(t.set(-0, "again").delete(-0)).toBe(true);
+			expect(t.has(0)).toBe(false);
+		},
+	);
 
-	it("keeps an inclusive lower bound that sorts after positive zero", () => {
-		const t = new SortedMap([[0, "zero"]], (a, b) =>
-			a === 0 && b === 0
-				? Number(Object.is(a, -0)) - Number(Object.is(b, -0))
-				: a - b,
-		);
-		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([]);
+	it.each([undefined, { direction: -1 }])(
+		"uses the comparator receiver %j and stores the latest equivalent entry",
+		(receiver) => {
+			function compare(
+				this: typeof receiver,
+				a: { id: number },
+				b: { id: number },
+			) {
+				expect(this).toBe(receiver);
+				return (this?.direction ?? 1) * (a.id - b.id);
+			}
+			const first = { id: 1 };
+			const latest = { id: 1 };
+			const t = new SortedMap(
+				[
+					[first, "first"],
+					[{ id: 2 }, "other"],
+					[latest, "latest"],
+				],
+				receiver ? compare.bind(receiver) : compare,
+			);
+			expect(t.size).toBe(2);
+			expect(t.at(receiver ? -1 : 0)?.[0]).toBe(latest);
+			expect(t.get(first)).toBe("latest");
+		},
+	);
+
+	it("preserves entries when the comparator rejects a normalized range bound", () => {
+		const failure = new Error("zero bound rejected");
+		const entries = [
+			[1, "one"],
+			[2, "two"],
+		] as const;
+		const t = new SortedMap<number, string>(entries, (a, b) => {
+			if (Object.is(a, 0) || Object.is(b, 0)) throw failure;
+			return a - b;
+		});
+		expect(() => t.removeRange(-0, 2)).toThrow(failure);
+		expect([...t]).toEqual(entries);
+		expect(t.size).toBe(2);
 	});
 
 	it("validates default-order range bounds with a zero limit", () => {

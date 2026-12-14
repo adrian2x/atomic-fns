@@ -74,25 +74,50 @@ describe("SplayTree", () => {
 		},
 	);
 
-	it("passes signed zeros to a custom comparator and keeps both keys", () => {
-		const tree = new SplayTree(
-			[
-				[-0, "negative"],
-				[0, "positive"],
+	it.each([
+		{ name: "empty", entries: [] },
+		{
+			name: "populated",
+			entries: [
+				[-1, "low"],
+				[1, "high"],
 			],
-			(a, b) =>
-				a === 0 && b === 0
-					? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
-					: a - b,
+		},
+	] as const)("normalizes signed zero in a $name tree", ({ entries }) => {
+		const tree = new SplayTree<number, string>(
+			entries,
+			(a, b) => a - b || Number(Object.is(b, -0)) - Number(Object.is(a, -0)),
 		);
-		expect(tree.get(-0)).toBe("negative");
-		expect(tree.get(0)).toBe("positive");
-		expect(tree.lower(0)).toEqual([-0, "negative"]);
-		expect(tree.higher(-0)).toEqual([0, "positive"]);
+		tree.set(-0, "first").set(0, "latest");
+		expect([...tree.keys()].find((key) => key === 0)).toBe(0);
+		expect(tree.size).toBe(entries.length + 1);
+		expect(tree.get(-0)).toBe("latest");
+		expect(tree.lower(-0)).toEqual(entries[0]);
+		expect(tree.higher(-0)).toEqual(entries[1]);
 		expect(tree.delete(-0)).toBe(true);
-		expect(tree.has(-0)).toBe(false);
-		expect([...tree]).toEqual([[0, "positive"]]);
+		expect([...tree]).toEqual(entries);
 	});
+
+	it.each([
+		["set", (tree: SplayTree<number, string>) => tree.set(-0, "zero")],
+		["delete", (tree: SplayTree<number, string>) => tree.delete(-0)],
+	] as const)(
+		"preserves entries when the comparator rejects signed zero during %s",
+		(_, write) => {
+			const failure = new Error("zero key rejected");
+			const entries = [
+				[1, "one"],
+				[2, "two"],
+			] as const;
+			const tree = new SplayTree<number, string>(entries, (a, b) => {
+				if (Object.is(a, 0) || Object.is(b, 0)) throw failure;
+				return a - b;
+			});
+			expect(() => write(tree)).toThrow(failure);
+			expect([...tree]).toEqual(entries);
+			expect(tree.size).toBe(2);
+		},
+	);
 
 	it("validates default-order probes on an empty tree", () => {
 		const tree = new SplayTree<unknown>();
@@ -225,13 +250,23 @@ describe("SplayTree", () => {
 		expect(tree.size).toBe(0);
 	});
 
-	it("delete finds a key by the comparator, not by identity", () => {
+	it("keeps the first equivalent key and deletes by comparator equality", () => {
 		interface Id {
 			id: number;
 		}
-		const tree = new SplayTree<Id, string>(undefined, (a, b) => a.id - b.id);
-		tree.set({ id: 1 }, "a");
+		const tree = new SplayTree<Id, string>(
+			undefined,
+			function (this: undefined, a, b) {
+				expect(this).toBeUndefined();
+				return a.id - b.id;
+			},
+		);
+		const first = { id: 1 };
+		tree.set(first, "a");
+		tree.set({ id: 1 }, "updated");
 		tree.set({ id: 2 }, "b");
+		expect(tree.firstKey()).toBe(first);
+		expect(tree.get({ id: 1 })).toBe("updated");
 		expect(tree.delete({ id: 1 })).toBe(true);
 		expect(tree.size).toBe(1);
 		expect(tree.has({ id: 1 })).toBe(false);

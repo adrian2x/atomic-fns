@@ -8,12 +8,13 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
  * in O(log n), and range queries in O(log n + k) for k values. `clone` takes O(1) and `removeRange`
  * takes O(k log n) for k values removed in a nonempty range. Calling `add` with a value that the
- * comparator treats as equal keeps the value already in the set. As in `Set`, `-0` is stored as
- * `+0`. With the default comparator, values are numbers, bigints or strings: `NaN` throws
- * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
- * order them.
+ * comparator treats as equal keeps the value already in the set. The set treats `-0` as `+0` for
+ * storage and all comparisons. With the default comparator, values are numbers, bigints or
+ * strings: `NaN` throws `RangeError`, and `null`, `undefined` and other values throw `TypeError`.
+ * Pass a comparator to order them.
  *
- * The comparator must return finite numbers and return 0 when a value is compared with itself.
+ * The comparator is called without a receiver. It must return finite numbers and return 0 when
+ * a value is compared with itself.
  * On an empty set, point lookups validate the probe by comparing it with itself. Ordered lookups
  * also apply when native `Set` methods call this set's `has` method. For example,
  * `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws `TypeError`.
@@ -132,7 +133,8 @@ export class SortedSet<T = unknown> {
 	/**
 	 * The values in `[from, to)` (or `[from, to]` with `inclusiveEnd`), in order.
 	 * @param options `inclusiveEnd` includes `to` (default false); `limit` caps how many values are
-	 * collected (a non-negative integer or `Infinity`, the default).
+	 * collected (a non-negative integer or `Infinity`, the default). With a zero limit, only
+	 * the default comparator validates the bounds.
 	 * @throws {TypeError} when `options` is neither `undefined` nor an object, `limit` is not a
 	 * number, or the comparator cannot order `from` or `to`.
 	 * @throws {RangeError} when `limit` is a number but not a non-negative integer or `Infinity`.
