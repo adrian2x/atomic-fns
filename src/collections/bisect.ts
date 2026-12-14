@@ -10,7 +10,8 @@ function searchBounds(
 	hi: number | undefined,
 ): number {
 	if (!Number.isInteger(lo)) throw new TypeError("lo must be an integer");
-	if (lo < 0) throw new RangeError("lo must be non-negative");
+	if (lo < 0 || lo > Number.MAX_SAFE_INTEGER)
+		throw new RangeError("lo must be a non-negative safe integer");
 	const length = array.length;
 	if (!Number.isInteger(length))
 		throw new TypeError("array length must be an integer");
@@ -54,13 +55,12 @@ function search<T>(
  * @param value The value to locate.
  * @param compareFn Comparator the array is sorted by. Defaults to the primitive order (numbers,
  * bigints and strings).
- * @param lo First index to search, a non-negative integer. Defaults to 0.
+ * @param lo First index to search, a non-negative safe integer. Defaults to 0.
  * @param hi End of the search (exclusive): an integer or ±Infinity, clamped to the length.
  * Defaults to the length.
  * @throws {TypeError} when `lo`, `hi` or the length of `array` is not an integer (`hi` may also be
  * ±Infinity).
- * @throws {RangeError} when `lo` is negative or the length of `array` is not a non-negative safe
- * integer.
+ * @throws {RangeError} when `lo` or the array length is outside the non-negative safe integer range.
  * @example
  * ```ts
  * bisectLeft([1, 2, 2, 3], 2); // 1
@@ -91,13 +91,12 @@ export function bisectLeft<T>(
  * @param value The value to locate.
  * @param compareFn Comparator the array is sorted by. Defaults to the primitive order (numbers,
  * bigints and strings).
- * @param lo First index to search, a non-negative integer. Defaults to 0.
+ * @param lo First index to search, a non-negative safe integer. Defaults to 0.
  * @param hi End of the search (exclusive): an integer or ±Infinity, clamped to the length.
  * Defaults to the length.
  * @throws {TypeError} when `lo`, `hi` or the length of `array` is not an integer (`hi` may also be
  * ±Infinity).
- * @throws {RangeError} when `lo` is negative or the length of `array` is not a non-negative safe
- * integer.
+ * @throws {RangeError} when `lo` or the array length is outside the non-negative safe integer range.
  * @example
  * ```ts
  * bisectRight([1, 2, 2, 3], 2); // 3
@@ -128,13 +127,12 @@ export function bisectRight<T>(
  * @param value The value to find.
  * @param compareFn Comparator the array is sorted by; 0 means found. Defaults to the primitive
  * order.
- * @param lo First index to search, a non-negative integer. Defaults to 0.
+ * @param lo First index to search, a non-negative safe integer. Defaults to 0.
  * @param hi End of the search (exclusive): an integer or ±Infinity, clamped to the length.
  * Defaults to the length.
  * @throws {TypeError} when `lo`, `hi` or the length of `array` is not an integer (`hi` may also be
  * ±Infinity).
- * @throws {RangeError} when `lo` is negative or the length of `array` is not a non-negative safe
- * integer.
+ * @throws {RangeError} when `lo` or the array length is outside the non-negative safe integer range.
  * @example
  * ```ts
  * binarySearch([1, 3, 5], 3); // 1
