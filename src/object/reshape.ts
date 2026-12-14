@@ -2,13 +2,19 @@ import { isPlainObject } from "../is/isPlainObject.ts";
 import { isCanonicalArrayIndex } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
-import { writeKey } from "./parsePath.ts";
-import { isObjectOrFunction } from "./path.ts";
+import { assertPathLength, writeKey } from "./parsePath.ts";
+import { isObjectOrFunction, reachesPrototype } from "./path.ts";
 
 const FLATTEN_BUDGET = 250_000;
 const MAX_KEY_CHARS = 2 ** 27;
 
-/** Options for {@link flattenObject}. */
+/**
+ * Options for {@link flattenObject}.
+ * @example
+ * ```ts
+ * const options: FlattenOptions = { delimiter: "/" };
+ * ```
+ */
 export interface FlattenOptions {
 	/**
 	 * Delimiter used to join nested object keys (defaults to `'.'`). Array indices are written as
@@ -36,10 +42,12 @@ interface Frame {
  * @returns A new plain object.
  * @throws {TypeError} when `delimiter` is not a non-empty string or `obj` is not a plain object or
  * array; on a cycle; when a key is empty or contains the delimiter, `[`, or `]` (since its path
- * would read as another); or when two paths flatten to the same key (a multi-character delimiter
+ * would read as another); when a default-delimited segment is inaccessible to {@link get};
+ * or when two paths flatten to the same key (a multi-character delimiter
  * can join different keys identically), which is the same unrepresentable-key case.
  * @throws {RangeError} when nesting exceeds 1000 levels, when repeated shared objects exceed 250000
- * units of work, or when total output key length exceeds 2^27 characters.
+ * units of work, when a default-delimited path exceeds 2^20 characters, or when total output key
+ * length exceeds 2^27 characters.
  * @example
  * ```ts
  * flattenObject({ a: { b: 1, c: [2, { d: 3 }] } }); // { "a.b": 1, "a.c[0]": 2, "a.c[1].d": 3 }
@@ -67,6 +75,7 @@ export function flattenObject(
 		const stack: Frame[] = [];
 		let chars = 0;
 		const emit = (key: string, value: unknown): void => {
+			if (delimiter === ".") assertPathLength(key);
 			chars += key.length;
 			if (chars > MAX_KEY_CHARS)
 				throw new RangeError(
@@ -100,7 +109,8 @@ export function flattenObject(
 					(key === "" ||
 						key.includes(delimiter) ||
 						key.includes("[") ||
-						key.includes("]"))
+						key.includes("]") ||
+						(delimiter === "." && reachesPrototype(frame.obj, key)))
 				) {
 					throw new TypeError(
 						`flattenObject cannot represent the key ${truncateForError(key)}`,

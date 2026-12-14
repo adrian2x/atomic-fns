@@ -1,6 +1,8 @@
 import vm from "node:vm";
 import { describe, expect, expectTypeOf, it, test, vi } from "vitest";
 import {
+	cloneDeep,
+	defaultsDeep,
 	flattenObject,
 	get,
 	has,
@@ -8,6 +10,8 @@ import {
 	isEqualWith,
 	mapKeys,
 	mapValues,
+	matches,
+	merge,
 	omit,
 	omitBy,
 	pick,
@@ -18,6 +22,99 @@ import {
 import { sparse } from "./sparse.ts";
 
 const context = vm.createContext();
+
+it("pick uses an array when any selected child is an index", () => {
+	const src = { xs: Object.assign([1], { extra: 2 }) };
+	for (const paths of [
+		["xs.extra", "xs[0]"],
+		["xs[0]", "xs.extra"],
+	]) {
+		const copy = pick(src, paths);
+		expect(Array.isArray(copy.xs)).toBe(true);
+		expect(copy.xs?.[0]).toBe(1);
+		expect(copy.xs?.extra).toBe(2);
+	}
+	expect(Array.isArray(pick(src, ["xs.extra", "xs[4]"]).xs)).toBe(false);
+});
+
+it("flattenObject rejects prototype-reaching accessors without reading them", () => {
+	const src = Object.defineProperty({}, "constructor", {
+		enumerable: true,
+		get() {
+			throw new Error("read inaccessible accessor");
+		},
+	});
+	expect(() => flattenObject({ nested: src })).toThrow(TypeError);
+	const data = { constructor: { ["__proto__"]: 1 } };
+	expect(flattenObject(data)).toEqual({
+		"constructor.__proto__": get(data, "constructor.__proto__"),
+	});
+});
+
+it("flattenObject reads a special getter with a custom delimiter", () => {
+	const source = {
+		nested: {
+			get constructor() {
+				return 2;
+			},
+		},
+	};
+	expect(flattenObject(source, { delimiter: "/" })).toEqual({
+		"nested/constructor": 2,
+	});
+});
+
+it("flattenObject bounds each default path by the reader's limit", () => {
+	const key = "a".repeat(2 ** 20 - 2);
+	const src = { [key]: { x: 1, yz: 2 } };
+	expect(get(src, `${key}.x`)).toBe(1);
+	expect(() => flattenObject(src)).toThrow(RangeError);
+	expect(flattenObject(src, { delimiter: "/" })[`${key}/yz`]).toBe(2);
+});
+
+it("keeps sparse results small regardless of array length or path order", () => {
+	const index = 2 ** 22 - 1;
+	const source: number[] = [];
+	source[index] = 1;
+	const indexPath = `source[${String(index)}]`;
+	const gc = globalThis.gc;
+	if (!gc) throw new Error("this test requires --expose-gc");
+	gc();
+	const before = process.memoryUsage().heapUsed;
+	const copies = [
+		merge<{ source?: number[] }>({}, { source }).source,
+		defaultsDeep<{ source?: number[] }>({}, { source }).source,
+		cloneDeep(source),
+		omit(source, []),
+		pick({ source }, ["source.length", indexPath]).source,
+		pick({ source }, [indexPath, "source.length"]).source,
+	];
+	gc();
+	expect(process.memoryUsage().heapUsed - before).toBeLessThan(8 * 1024 ** 2);
+	for (const copy of copies) {
+		expect(copy?.length).toBe(index + 1);
+		expect(Object.keys(copy ?? {})).toEqual([String(index)]);
+		expect(copy?.[index]).toBe(1);
+	}
+});
+
+it("walks 950 nested singleton arrays within the depth limit", () => {
+	let value: unknown = 1;
+	for (let depth = 0; depth < 950; depth++) value = [value];
+	for (const result of [
+		merge([], value),
+		defaultsDeep([], value),
+		cloneDeep(value),
+	]) {
+		let copy = result;
+		for (let depth = 0; depth < 950; depth++) {
+			expect(Array.isArray(copy)).toBe(true);
+			copy = (copy as unknown[])[0];
+		}
+		expect(copy).toBe(1);
+	}
+	expect(matches(value)(value)).toBe(true);
+});
 
 describe("path syntax", () => {
 	it("splits dots, index brackets and quoted brackets", () => {
@@ -1018,7 +1115,7 @@ describe("flattenObject", () => {
 		const longKey = "x".repeat(2 ** 20);
 		let chain: object = { leaf: 1 };
 		for (let i = 0; i < 130; i++) chain = { [longKey]: chain };
-		expect(() => flattenObject(chain)).toThrow(
+		expect(() => flattenObject(chain, { delimiter: "/" })).toThrow(
 			/output keys exceed 134217728 characters/,
 		);
 	});

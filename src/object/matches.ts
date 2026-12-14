@@ -3,6 +3,7 @@ import { enumerableKeys } from "../internal/keys.ts";
 import { walkArray } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { isEqual } from "./isEqual.ts";
+import { isObjectOrFunction } from "./path.ts";
 
 /** Steps a single call may take before throwing, so no input can keep it running for long. */
 const MAX_MATCH_STEPS = 2 ** 25;
@@ -110,7 +111,7 @@ function settle(
 	if (remember(state, shape, target, entry)) tentative.push(entry);
 }
 
-/** Match a plain-object or array `shape` against an object `target` below the top level. */
+/** Match a plain-object or array shape against an object target. */
 function matchPair(target: object, shape: object, state: MatchState): boolean {
 	const known = state.answers.get(shape)?.get(target);
 	if (known !== undefined) {
@@ -135,12 +136,7 @@ function matchPair(target: object, shape: object, state: MatchState): boolean {
 	try {
 		ok = Array.isArray(shape)
 			? matchArray(target as unknown[], shape, state)
-			: matchObject(
-					target,
-					shape as Record<PropertyKey, unknown>,
-					state,
-					"nested",
-				);
+			: matchObject(target, shape as Record<PropertyKey, unknown>, state);
 	} finally {
 		exitDepth();
 		partners.delete(target);
@@ -240,17 +236,17 @@ function matchArray(
 	walkArray(target, (event) => {
 		if (event.kind !== "value") return;
 		step(state);
-		if (isObject(event.value)) {
-			if (wantedShapes.length > 0) candidates.push(event.value);
-			return;
-		}
 		const count = wantedValues.get(event.value);
 		if (count !== undefined && count > 0) {
 			wantedValues.set(event.value, count - 1);
 			unmet--;
+		} else if (wantedShapes.length > 0 && isObjectOrFunction(event.value)) {
+			candidates.push(event.value);
 		}
 	});
 	if (unmet > 0 || wantedShapes.length > candidates.length) return false;
+	if (wantedShapes.length === 1 && candidates.length === 1)
+		return matchValue(candidates[0], wantedShapes[0], state, "nested");
 	return canPlaceAll(candidates, wantedShapes, state);
 }
 
@@ -258,11 +254,9 @@ function matchObject(
 	target: unknown,
 	source: Record<PropertyKey, unknown>,
 	state: MatchState,
-	level: MatchLevel,
 ): boolean {
 	const keys = enumerableKeys(source);
 	if (target === null || target === undefined) return keys.length === 0;
-	if (level === "nested" && Array.isArray(target)) return false;
 	const base = Object(target) as Record<PropertyKey, unknown>;
 	for (const key of keys) {
 		const wanted = source[key];
@@ -285,28 +279,20 @@ function matchValue(
 	const isArray = Array.isArray(source);
 	if (!isArray && !isPlainObject(source)) return isEqual(target, source);
 	if (isArray && !Array.isArray(target)) return false;
-	if (level === "top") {
-		enterDepth();
-		try {
-			return isArray
-				? matchArray(target as unknown[], source, state)
-				: matchObject(
-						target,
-						source as Record<PropertyKey, unknown>,
-						state,
-						"top",
-					);
-		} finally {
-			exitDepth();
-		}
+	if (isObjectOrFunction(target))
+		return matchPair(target, source as object, state);
+	if (level === "nested") return false;
+	enterDepth();
+	try {
+		return matchObject(target, source as Record<PropertyKey, unknown>, state);
+	} finally {
+		exitDepth();
 	}
-	if (!isObject(target)) return false;
-	return matchPair(target, source as object, state);
 }
 
 /**
  * Returns true when `obj` deeply has every key of `source` with an {@link isEqual} value, as
- * lodash's `isMatch` checks. A plain object in `source` matches an object that has at least all own
+ * lodash's `isMatch` checks. A plain object in `source` matches an object or function that has at least all own
  * enumerable keys of that source object (including symbols), and a key whose source value is
  * `undefined` must be present with the value `undefined`. An array in `source` matches an array
  * with a match for each of its elements, using each element of `obj` at most once, so arrays match

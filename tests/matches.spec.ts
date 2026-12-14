@@ -15,7 +15,7 @@ describe("isMatch", () => {
 		expect(isMatch([1, 2], [1, 1])).toBe(false);
 		expect(isMatch([1, 1], [1, 1])).toBe(true);
 		expect(isMatch({ a: { 0: 1 } }, { a: [1] })).toBe(false);
-		expect(isMatch({ a: [] }, { a: {} })).toBe(false);
+		expect(isMatch({ a: [] }, { a: {} })).toBe(true);
 	});
 
 	it("matches arrays in any order when element shapes overlap", () => {
@@ -86,6 +86,31 @@ describe("isMatch", () => {
 		expect(isMatch({ s: "abc" }, { s: { length: 3 } })).toBe(false);
 		expect(isMatch(null, {})).toBe(true);
 		expect(isMatch(null, { a: 1 })).toBe(false);
+	});
+
+	it("evaluates the root pair only once when it is revisited", () => {
+		const source: { self?: object } = {};
+		source.self = source;
+		let reads = 0;
+		const target = {
+			get self() {
+				if (++reads > 1) throw new Error("second read");
+				return this;
+			},
+		};
+		expect(matches(source)(target)).toBe(true);
+		expect(reads).toBe(1);
+	});
+
+	it("matches a ring of 1000 objects at the depth limit", () => {
+		const ring = () => {
+			const root: { next?: object } = {};
+			let at = root;
+			for (let i = 1; i < 1000; i++) at = at.next = {};
+			at.next = root;
+			return root;
+		};
+		expect(matches(ring())(ring())).toBe(true);
 	});
 
 	it("assumes a cycle matches and still checks the rest of it", () => {
@@ -202,4 +227,13 @@ describe("matches", () => {
 			users[1],
 		]);
 	});
+});
+
+it("matches nested object patterns against arrays and functions", () => {
+	const callable = Object.assign(() => 0, { enabled: true });
+	expect(isMatch({ x: [1] }, { x: { 0: 1 } })).toBe(true);
+	expect(isMatch({ x: callable }, { x: { enabled: true } })).toBe(true);
+	expect(isMatch({ x: [callable] }, { x: [{ enabled: true }] })).toBe(true);
+	expect(isMatch({ x: callable }, { x: [] })).toBe(false);
+	expect(isMatch({ x: [1] }, { x: { 1: undefined } })).toBe(false);
 });

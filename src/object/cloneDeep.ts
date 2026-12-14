@@ -2,40 +2,44 @@ import {
 	arrayBufferMaxByteLength,
 	arrayBufferResizable,
 	isSharedArrayBuffer,
+	mapEntries,
+	regexpFlags,
+	regexpSource,
+	setValues,
 	SharedBuffer,
 	sharedArrayBufferGrowable,
 	sharedArrayBufferMaxByteLength,
+	typedArrayName,
 	viewBuffer,
 	viewByteLength,
 	viewByteOffset,
 } from "../internal/intrinsics.ts";
 import { isEnumerable } from "../internal/keys.ts";
+import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
 import {
-	bytesOf,
-	kindOf,
-	typedArrayLength,
-	typedArrayName,
-	unbox,
-} from "../internal/kind.ts";
-import { isCanonicalArrayIndex, walkArray } from "../internal/sparse.ts";
+	growArray,
+	isCanonicalArrayIndex,
+	walkArrayIndices,
+} from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 type Copies = Map<object, unknown>;
 
 const dateTime = Date.prototype.getTime;
-const mapEntries = Map.prototype.entries;
 const mapSet = Map.prototype.set;
-const setValues = Set.prototype.values;
 const setAdd = Set.prototype.add;
 
-type ViewConstructor = new (
-	buffer: ArrayBufferLike,
-	offset: number,
-	length: number,
-) => ArrayBufferView;
+interface TypedArrayConstructor {
+	new (
+		buffer: ArrayBufferLike,
+		offset: number,
+		length: number,
+	): ArrayBufferView;
+	readonly BYTES_PER_ELEMENT: number;
+}
 
 /** This realm's typed array constructors by `[[TypedArrayName]]`. */
-const VIEW_CONSTRUCTORS = new Map<string, ViewConstructor>([
+const VIEW_CONSTRUCTORS = new Map<string, TypedArrayConstructor>([
 	["Int8Array", Int8Array],
 	["Uint8Array", Uint8Array],
 	["Uint8ClampedArray", Uint8ClampedArray],
@@ -100,10 +104,7 @@ function finish<T extends object>(
 	return out;
 }
 
-function cloneBuffer(
-	src: ArrayBuffer | SharedArrayBuffer,
-	copies: Copies,
-): ArrayBufferLike {
+function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	const known = copies.get(src);
 	if (known !== undefined) return known as ArrayBufferLike;
 	const bytes = bytesOf(src);
@@ -124,120 +125,132 @@ function cloneBuffer(
 				: undefined,
 		);
 	}
+	// Shared memory can grow between allocation and copying.
 	new Uint8Array(out).set(bytes.subarray(0, length));
 	return finish(src, withPrototype(out, src), copies, "all");
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 	const name = typedArrayName(src);
-	const isDataView = name === undefined;
 	const buffer = cloneBuffer(viewBuffer(src), copies);
 	// The buffer's own keys can lead back to this view, in which case it has already been copied.
 	const known = copies.get(src);
 	if (known !== undefined) return known;
 	let offset = 0;
-	let length = 0;
+	let byteLength = 0;
 	try {
 		const byteOffset = viewByteOffset(src);
-		length = isDataView ? viewByteLength(src) : (typedArrayLength(src) ?? 0);
-		offset = byteOffset;
+		const available = new Uint8Array(buffer).byteLength - byteOffset;
+		if (available >= 0) {
+			byteLength = Math.min(viewByteLength(src), available);
+			offset = byteOffset;
+		}
 	} catch {
 		// Detached or out-of-bounds DataViews have no readable offset or length.
 	}
-	const ctor = isDataView
-		? (DataView as unknown as ViewConstructor)
-		: VIEW_CONSTRUCTORS.get(name);
-	if (ctor === undefined)
-		throw new TypeError(`cannot copy a ${name ?? "view"}`);
-	return finish(
-		src,
-		withPrototype(new ctor(buffer, offset, length), src),
-		copies,
-		"none",
-	);
-}
-
-function cloneObject(src: object, copies: Copies): unknown {
-	switch (kindOf(src)) {
-		case "plain":
-			return finish(
-				src,
-				Object.create(Object.getPrototypeOf(src) as object | null),
-				copies,
-				"all",
-			);
-		case "array": {
-			const list = src as unknown[];
-			const out = withPrototype([] as unknown[], src);
-			copies.set(src, out);
-			out.length = list.length;
-			walkArray(list, (event) => {
-				if (event.kind === "value")
-					out[event.index] = cloneValue(event.value, copies);
-			});
-			copyKeys(src, out, copies, "non-index");
-			return out;
-		}
-		case "map": {
-			const out = withPrototype(new Map<unknown, unknown>(), src);
-			copies.set(src, out);
-			for (const [key, value] of mapEntries.call(src) as MapIterator<
-				[unknown, unknown]
-			>) {
-				mapSet.call(out, key, cloneValue(value, copies));
-			}
-			copyKeys(src, out, copies, "all");
-			return out;
-		}
-		case "set": {
-			const out = withPrototype(new Set<unknown>(), src);
-			copies.set(src, out);
-			for (const value of setValues.call(src) as SetIterator<unknown>) {
-				setAdd.call(out, cloneValue(value, copies));
-			}
-			copyKeys(src, out, copies, "all");
-			return out;
-		}
-		case "date":
-			return finish(
-				src,
-				withPrototype(new Date(dateTime.call(src)), src),
-				copies,
-				"all",
-			);
-		case "regexp": {
-			const re = src as RegExp;
-			const out = withPrototype(new RegExp(re.source, re.flags), src);
-			out.lastIndex = re.lastIndex;
-			return finish(src, out, copies, "all");
-		}
-		case "buffer":
-			return cloneBuffer(src as ArrayBuffer | SharedArrayBuffer, copies);
-		case "view":
-			return cloneView(src as ArrayBufferView, copies);
-		case "boxed": {
-			const primitive = unbox(src);
-			const out = withPrototype(Object(primitive) as object, src);
-			// A String wrapper lists one index key per character; only its symbol keys are copied.
-			return finish(
-				src,
-				out,
-				copies,
-				typeof primitive === "string" ? "none" : "all",
-			);
-		}
-		default:
-			return src;
+	let out: ArrayBufferView;
+	if (name === undefined) {
+		out = new DataView(buffer, offset, byteLength);
+	} else {
+		const ctor = VIEW_CONSTRUCTORS.get(name);
+		if (ctor === undefined) throw new TypeError(`cannot copy a ${name}`);
+		out = new ctor(
+			buffer,
+			offset,
+			Math.floor(byteLength / ctor.BYTES_PER_ELEMENT),
+		);
 	}
+	return finish(src, withPrototype(out, src), copies, "none");
 }
 
 function cloneValue(value: unknown, copies: Copies): unknown {
 	if (value === null || typeof value !== "object") return value;
 	const known = copies.get(value);
 	if (known !== undefined) return known;
+	const src = value;
 	enterDepth();
 	try {
-		return cloneObject(value, copies);
+		switch (kindOf(src)) {
+			case "plain":
+				return finish(
+					src,
+					Object.create(Object.getPrototypeOf(src) as object | null),
+					copies,
+					"all",
+				);
+			case "array": {
+				const list = src as unknown[];
+				const out = withPrototype([] as unknown[], src);
+				copies.set(src, out);
+				const length = list.length;
+				walkArrayIndices(list, (event) => {
+					if (event.kind === "index")
+						defineValue(
+							out,
+							event.index,
+							cloneValue(list[event.index], copies),
+						);
+				});
+				if (out.length < length)
+					growArray(out, length, Object.keys(out).length);
+				copyKeys(src, out, copies, "non-index");
+				return out;
+			}
+			case "map": {
+				const out = withPrototype(new Map<unknown, unknown>(), src);
+				copies.set(src, out);
+				for (const [key, value] of mapEntries.call(src) as MapIterator<
+					[unknown, unknown]
+				>) {
+					mapSet.call(out, key, cloneValue(value, copies));
+				}
+				copyKeys(src, out, copies, "all");
+				return out;
+			}
+			case "set": {
+				const out = withPrototype(new Set<unknown>(), src);
+				copies.set(src, out);
+				for (const value of setValues.call(src) as SetIterator<unknown>) {
+					setAdd.call(out, cloneValue(value, copies));
+				}
+				copyKeys(src, out, copies, "all");
+				return out;
+			}
+			case "date":
+				return finish(
+					src,
+					withPrototype(new Date(dateTime.call(src)), src),
+					copies,
+					"all",
+				);
+			case "regexp": {
+				const re = src as RegExp;
+				const out = withPrototype(
+					new RegExp(regexpSource(re), regexpFlags(re)),
+					src,
+				);
+				copies.set(src, out);
+				out.lastIndex = cloneValue(re.lastIndex, copies) as number;
+				return finish(src, out, copies, "all");
+			}
+			case "buffer":
+				return cloneBuffer(src as ArrayBuffer | SharedArrayBuffer, copies);
+			case "view":
+				return cloneView(src as ArrayBufferView, copies);
+			case "boxed": {
+				const primitive = unbox(src);
+				const out = withPrototype(Object(primitive) as object, src);
+				// A String wrapper lists one index key per character; only its symbol keys are copied.
+				return finish(
+					src,
+					out,
+					copies,
+					typeof primitive === "string" ? "none" : "all",
+				);
+			}
+			default:
+				return src;
+		}
 	} finally {
 		exitDepth();
 	}
@@ -248,15 +261,17 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`, and boxed primitives are copied with
  * their prototype (so subclasses stay subclasses) and their own enumerable symbol keys. All of
  * these except typed arrays, `DataView`, and `String` wrappers also keep their own enumerable
- * string keys, and arrays keep their holes. `Map` keys keep their identity, while values are
- * copied. Subclass copies receive only the prototype: the constructor does not run, so the copy has
+ * string keys. Arrays copy own enumerable indices and keep other positions as holes. `Map` keys
+ * keep their identity, while values are copied. Subclass copies receive only the prototype: the constructor does not run, so the copy has
  * none of its private fields. A resizable or growable buffer remains so, and a detached buffer
- * copies as an empty buffer.
+ * copies as an empty buffer. Views are fixed-length snapshots of their readable offsets and
+ * lengths, including views that originally tracked buffer growth. View lengths are bounded by the
+ * copied buffer length. Views with inaccessible offsets, or offsets past the copied buffer,
+ * copy as empty views at offset zero.
  *
- * Class instances, functions, errors, promises, and all other objects are kept by reference:
- * `structuredClone` throws on them, and copying their fields would produce an object without its
- * private state and invariants. An object reached more than once is copied only once, so shared
- * references and cycles stay shared and cyclic in the copy, and views over the same buffer share a
+ * Other objects, including ordinary class instances, functions, errors and promises, are kept
+ * by reference to preserve their identity and any private state. Objects are copied once, so shared
+ * references and cycles stay shared and cyclic, and views over the same buffer share a
  * single copied buffer.
  * @param value The value to copy.
  * @returns The copy.
