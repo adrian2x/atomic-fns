@@ -34,7 +34,8 @@ export interface MemoizeCache<K, V> {
  * ```
  */
 export type Memoized<F extends (...args: never[]) => unknown> = ((
-	this: ThisParameterType<F>,
+	// A union of callbacks needs a receiver that works with every member.
+	this: [F] extends [(this: infer R, ...args: never[]) => unknown] ? R : never,
 	...args: Parameters<F>
 ) => ReturnType<F>) & {
 	/** The store that lookups read; assign another `Map`-like store to replace it. */
@@ -58,14 +59,17 @@ export type Memoized<F extends (...args: never[]) => unknown> = ((
  */
 export function memoize<F extends (...args: never[]) => unknown>(
 	fn: F,
-	resolver?: (...args: Parameters<F>) => unknown,
+	resolver?: (
+		this: ThisParameterType<Memoized<F>>,
+		...args: Parameters<F>
+	) => unknown,
 ): Memoized<F> {
 	assertFunction(fn, "fn");
 	if (resolver != null) assertFunction(resolver, "resolver");
 	const cache: MemoizeCache<unknown, ReturnType<F>> = new Map();
 	const memoized: Memoized<F> = Object.assign(
 		function (
-			this: ThisParameterType<F>,
+			this: ThisParameterType<Memoized<F>>,
 			...args: Parameters<F>
 		): ReturnType<F> {
 			const key = resolver ? Reflect.apply(resolver, this, args) : args[0];

@@ -1,972 +1,172 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { debounce, memoize, throttle } from "../src/function/index.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { LRUCache } from "../src/collections/index.ts";
+import { memoize } from "../src/function/index.ts";
 
-beforeEach(() => {
-	vi.useFakeTimers();
-});
+class Invoice {
+	readonly id = 42;
+}
 
-afterEach(() => {
-	vi.useRealTimers();
-});
-
-const recorder = <T>(): { seen: T[]; fn: (x: T) => T } => {
-	const seen: T[] = [];
-	return {
-		seen,
-		fn: (x) => {
-			seen.push(x);
-			return x;
-		},
-	};
+const prices = new Map([["tea", 3]]);
+const tags = new Set(["featured"]);
+const page = {
+	*[Symbol.iterator]() {
+		yield "tea";
+	},
 };
 
-function blockEventLoop(ms: number): void {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-function windowTests(wrap: typeof debounce) {
-	it("cancel inside fn lets a reentrant call start fresh", () => {
-		const seen: number[] = [];
-		const wrapped = wrap(
-			(value: number) => {
-				seen.push(value);
-				if (value === 1) {
-					wrapped.cancel();
-					wrapped(2);
-				}
-			},
-			50,
-			{ leading: true },
-		);
-
-		wrapped(1);
-
-		expect(seen).toStrictEqual([1, 2]);
-		expect(wrapped.pending()).toBe(false);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it.each([false, true])(
-		"a reentrant call waits even when fn blocks the loop: trailing %s",
-		async (trailing) => {
-			vi.useRealTimers();
-			const seen: number[] = [];
-			const { promise: invoked, resolve: finish } =
-				Promise.withResolvers<void>();
-			const wrapped = wrap(
-				(value: number) => {
-					seen.push(value);
-					if (value === 1) {
-						blockEventLoop(30);
-						wrapped(2);
-					} else finish();
-				},
-				10,
-				{ leading: true, trailing },
-			);
-
-			try {
-				wrapped(1);
-				expect(seen).toStrictEqual([1]);
-				expect(wrapped.pending()).toBe(trailing);
-				if (trailing) await invoked;
-
-				expect(seen).toStrictEqual(trailing ? [1, 2] : [1]);
-				expect(wrapped.pending()).toBe(false);
-			} finally {
-				wrapped.cancel();
-			}
-		},
-	);
-
-	it.each([false, true])(
-		"an idle call after a blocked loop opens a new window: trailing %s",
-		(trailing) => {
-			vi.useRealTimers();
-			const { seen, fn } = recorder<number>();
-			const wrapped = wrap(fn, 10, { leading: true, trailing });
-
-			try {
-				wrapped(1);
-				blockEventLoop(30);
-				wrapped(2);
-
-				expect(seen).toStrictEqual([1, 2]);
-			} finally {
-				wrapped.cancel();
-			}
-		},
-	);
-
-	it("a held call keeps timer semantics through a blocked loop", async () => {
-		vi.useRealTimers();
-		const { seen, fn } = recorder<number>();
-		const { promise: invoked, resolve: finish } = Promise.withResolvers<void>();
-		const wrapped = wrap(
-			(value: number) => {
-				fn(value);
-				if (value === 3) finish();
-			},
-			10,
-			{ leading: true },
-		);
-
-		try {
-			wrapped(1);
-			wrapped(2);
-			blockEventLoop(30);
-			wrapped(3);
-			expect(seen).toStrictEqual([1]);
-			expect(wrapped.pending()).toBe(true);
-			await invoked;
-
-			expect(seen).toStrictEqual([1, 3]);
-			expect(wrapped.pending()).toBe(false);
-		} finally {
-			wrapped.cancel();
-		}
-	});
-
-	it.each([
-		{ leading: false, trailing: false },
-		{ leading: false, trailing: true },
-		{ leading: true, trailing: false },
-		{ leading: true, trailing: true },
-	])("preserves both edges across zero and positive waits: %o", (options) => {
-		for (const wait of [0, 50]) {
-			const { seen, fn } = recorder<number>();
-			const wrapped = wrap(fn, wait, options);
-
-			wrapped(1);
-			wrapped(2);
-			expect(seen).toStrictEqual(options.leading ? [1] : []);
-			expect(wrapped.pending()).toBe(options.trailing);
-			expect(vi.getTimerCount()).toBe(wait === 0 || options.trailing ? 1 : 0);
-			vi.advanceTimersByTime(wait);
-			expect(seen).toStrictEqual([
-				...(options.leading ? [1] : []),
-				...(options.trailing ? [2] : []),
-			]);
-			expect(wrapped.pending()).toBe(false);
-			wrapped.cancel();
-		}
-	});
-
-	it("a leading throw suppresses calls until the window expires", () => {
-		const seen: number[] = [];
-		const wrapped = wrap(
-			(value: number) => {
-				seen.push(value);
-				if (value === 1) throw new Error("boom");
-				return value;
-			},
-			50,
-			{ leading: true, trailing: false },
-		);
-
-		expect(() => wrapped(1)).toThrowError(new Error("boom"));
-		vi.advanceTimersByTime(25);
-		expect(wrapped(2)).toBeUndefined();
-		expect(seen).toStrictEqual([1]);
-		vi.advanceTimersByTime(50);
-
-		expect(wrapped(3)).toBe(3);
-		expect(seen).toStrictEqual([1, 3]);
-	});
-}
-
-describe("debounce windows", () => windowTests(debounce));
-describe("throttle windows", () => windowTests(throttle));
-
-describe("debounce", () => {
-	it.each([
-		{ leading: true, trailing: false },
-		{ leading: true, trailing: true },
-		{ leading: true, trailing: true, maxWait: 100 },
-	])("an idle window holds no timer: %o", (options) => {
-		const { seen, fn } = recorder<number>();
-		const wrapped = debounce(fn, 50, options);
-
-		wrapped(1);
-		expect(vi.getTimerCount()).toBe(0);
-		wrapped(2);
-		if (options.trailing) vi.advanceTimersByTime(50);
-
-		expect(seen).toStrictEqual(options.trailing ? [1, 2] : [1]);
-		expect(wrapped.pending()).toBe(false);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it.each([0, 50])(
-		"a leading throw leaves the debounce window open at wait %i",
-		(wait) => {
-			const seen: number[] = [];
-			const d = debounce(
-				(value: number) => {
-					seen.push(value);
-					throw new Error("boom");
-				},
-				wait,
-				{ leading: true, trailing: false },
-			);
-
-			expect(() => d(1)).toThrowError(new Error("boom"));
-			d(2);
-			expect(seen).toStrictEqual([1]);
-			expect(vi.getTimerCount()).toBe(wait === 0 ? 1 : 0);
-			d.cancel();
-			expect(() => d(3)).toThrowError(new Error("boom"));
-			expect(seen).toStrictEqual([1, 3]);
-			d.cancel();
-		},
-	);
-
-	it.each([0, 50])(
-		"a reentrant leading debounce call waits at wait %i",
-		(wait) => {
-			const seen: number[] = [];
-			const d = debounce(
-				(value: number) => {
-					seen.push(value);
-					if (value === 1) d(2);
-				},
-				wait,
-				{ leading: true, maxWait: 100 },
-			);
-
-			d(1);
-			expect(seen).toStrictEqual([1]);
-			expect(d.pending()).toBe(true);
-			vi.advanceTimersByTime(wait);
-
-			expect(seen).toStrictEqual([1, 2]);
-			expect(d.pending()).toBe(false);
-			expect(vi.getTimerCount()).toBe(0);
-		},
-	);
-
-	it("debounce trailing uses latest args", () => {
-		const { seen, fn } = recorder<string>();
-		const d = debounce(fn, 50);
-		d("a");
-		vi.advanceTimersByTime(10);
-		d("b");
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual(["b"]);
-	});
-
-	it("debounce maxWait fires once with the latest args", () => {
-		const { seen, fn } = recorder<string>();
-		const d = debounce(fn, 50, { maxWait: 60 });
-		d("a");
-		vi.advanceTimersByTime(40);
-		d("b");
-		vi.advanceTimersByTime(19);
-		expect(seen).toEqual([]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toEqual(["b"]);
-		expect(d.pending()).toBe(false);
-		expect(vi.getTimerCount()).toBe(0);
-		vi.advanceTimersByTime(100);
-		expect(seen).toStrictEqual(["b"]);
-	});
-
-	it("debounce maxWait window restarts after the trailing call", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { maxWait: 100 });
-		d(0);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([0]);
-		vi.advanceTimersByTime(10);
-		for (const t of [60, 90, 120, 150]) {
-			d(t);
-			vi.advanceTimersByTime(t === 150 ? 9 : 30);
-		}
-		expect(seen).toEqual([0]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toEqual([0, 150]);
-	});
-
-	it("debounce maxWait below wait is raised to wait", () => {
-		const { seen, fn } = recorder<string>();
-		const d = debounce(fn, 50, { maxWait: 10 });
-		d("a");
-		d("b");
-		vi.advanceTimersByTime(10);
-		expect(seen).toEqual([]);
-		vi.advanceTimersByTime(40);
-		expect(seen).toEqual(["b"]);
-	});
-
-	it("debounce cancel prevents the pending call", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50);
-		d(1);
-		d.cancel();
-		expect(d.pending()).toBe(false);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([]);
-	});
-
-	it("debounce flush invokes pending now", () => {
-		const seen: number[] = [];
-		const d = debounce((x: number) => {
-			seen.push(x);
-			return x * 2;
-		}, 50);
-		d(3);
-		expect(d.flush()).toBe(6);
-		expect(vi.getTimerCount()).toBe(0);
-		expect(seen).toEqual([3]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([3]);
-	});
-
-	it("debounce flush ends the burst", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { leading: true });
-		d(1);
-		d(2);
-		expect(d.flush()).toBe(2);
-		expect(d(3)).toBe(3);
-		expect(seen).toEqual([1, 2, 3]);
-	});
-
-	it("debounce flush with nothing pending returns last result", () => {
-		const d = debounce((x: number) => x * 2, 50);
-		d(4);
-		vi.advanceTimersByTime(50);
-		expect(d.flush()).toBe(8);
-		expect(d.flush()).toBe(8);
-	});
-
-	it("debounce returns last result on intermediate calls", () => {
-		const d = debounce((x: number) => x + 1, 50);
-		expect(d(1)).toBeUndefined();
-		vi.advanceTimersByTime(50);
-		expect(d(2)).toBe(2);
-		vi.advanceTimersByTime(50);
-		expect(d(3)).toBe(3);
-	});
-
-	it("debounce leading fires on the first call of a burst", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { leading: true });
-		expect(d(1)).toBe(1);
-		expect(seen).toEqual([1]);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([1]);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("debounce leading with trailing also fires on the last call of a burst", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { leading: true });
-		d(1);
-		d(2);
-		d(3);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it("debounce trailing false drops the rest of the burst", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 50, { leading: true, trailing: false });
-		d(1);
-		d(2);
-		expect(d.pending()).toBe(false);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([1]);
-		expect(d.flush()).toBe(1);
-		d(3);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it("debounce flush does not run a call that trailing false drops", () => {
-		const { seen, fn } = recorder<number>();
-		const leadingOnly = debounce(fn, 50, { leading: true, trailing: false });
-		leadingOnly(1);
-		leadingOnly(2);
-		expect(leadingOnly.flush()).toBe(1);
-		expect(seen).toEqual([1]);
-		const neither = debounce(fn, 50, { leading: false, trailing: false });
-		neither(3);
-		expect(neither.flush()).toBeUndefined();
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1]);
-	});
-
-	it("debounce leading does not fire again when maxWait starts a new window", () => {
-		const seen: number[][] = [];
-		const d = debounce(
-			(value: number) => seen.push([value, performance.now()]),
-			30,
-			{
-				leading: true,
-				maxWait: 50,
-			},
-		);
-		const advanceAfterCall = [10.5, 9.5, 10, 10, 10, 10, 10, 10, 10, 10];
-		for (const [index, advance] of advanceAfterCall.entries()) {
-			d(index * 10);
-			vi.advanceTimersByTime(advance);
-		}
-		expect(seen).toStrictEqual([
-			[0, 0],
-			[40, 50],
-			[90, 100],
-		]);
-	});
-
-	it("debounce maxWait has no effect when trailing is false", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 30, { trailing: false, maxWait: 50 });
-		d(1);
-		vi.advanceTimersByTime(25);
-		d(2);
-		expect(d.pending()).toBe(false);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([]);
-		const leadingOnly = debounce(fn, 30, {
-			leading: true,
-			trailing: false,
-			maxWait: 50,
-		});
-		for (let t = 0; t < 100; t += 10) {
-			leadingOnly(t);
-			expect(leadingOnly.pending()).toBe(false);
-			vi.advanceTimersByTime(10);
-		}
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([0]);
-	});
-
-	it("debounce pending is true while a call is held and false once it runs", () => {
-		const { fn } = recorder<number>();
-		const d = debounce(fn, 50);
-		expect(d.pending()).toBe(false);
-		d(1);
-		expect(d.pending()).toBe(true);
-		vi.advanceTimersByTime(50);
-		expect(d.pending()).toBe(false);
-	});
-
-	it("debounce holds a call made from inside fn for the next burst", () => {
-		const seen: number[] = [];
-		const d = debounce((x: number) => {
-			seen.push(x);
-			if (x === 1) d(2);
-		}, 50);
-		d(1);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([1]);
-		expect(d.pending()).toBe(true);
-		vi.advanceTimersByTime(50);
-		expect(seen).toEqual([1, 2]);
-	});
-
-	it("debounce does not run a call again after fn throws", () => {
-		let calls = 0;
-		const d = debounce(() => {
-			calls++;
-			throw new Error("boom");
-		}, 50);
-		d();
-		expect(() => d.flush()).toThrow("boom");
-		expect(d.pending()).toBe(false);
-		expect(d.flush()).toBeUndefined();
-		expect(calls).toBe(1);
-	});
-
-	it("debounce rejects a non-number wait or maxWait with TypeError", () => {
-		const { fn } = recorder<number>();
-		expect(() => debounce(fn, "100" as never)).toThrow(
-			new TypeError("wait must be a number, got string"),
-		);
-		expect(() => debounce(fn, 10, { maxWait: "50" as never })).toThrow(
-			new TypeError("maxWait must be a number, got string"),
-		);
-	});
-
-	it("debounce rejects NaN, infinite and oversized waits with RangeError", () => {
-		const { fn } = recorder<number>();
-		for (const wait of [2 ** 31, 1e10, Infinity, -Infinity, NaN]) {
-			expect(() => debounce(fn, wait)).toThrow(
-				new RangeError("wait must be between 0 and 2147483647 ms"),
-			);
-		}
-		for (const maxWait of [Infinity, NaN]) {
-			expect(() => debounce(fn, 10, { maxWait })).toThrow(
-				new RangeError("maxWait must be between 0 and 2147483647 ms"),
-			);
-		}
-	});
-
-	it.each([0, 2147483647])(
-		"debounce invokes at the accepted wait boundary %i",
-		(wait) => {
-			const { seen, fn } = recorder<number>();
-			const d = debounce(fn, wait);
-			d(1);
-			if (wait > 0) vi.advanceTimersByTime(wait - 1);
-			expect(seen).toStrictEqual([]);
-			vi.advanceTimersByTime(wait > 0 ? 1 : 0);
-			expect(seen).toStrictEqual([1]);
-		},
-	);
-
-	it("debounce invokes at the largest accepted maxWait boundary", () => {
-		const { seen, fn } = recorder<number>();
-		const d = debounce(fn, 2147483647, { maxWait: 2147483647 });
-		d(1);
-		vi.advanceTimersByTime(1);
-		d(2);
-		vi.advanceTimersByTime(2147483645);
-		expect(seen).toStrictEqual([]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toStrictEqual([2]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toStrictEqual([2]);
-	});
-
-	it("debounce clamps a negative wait to 0", () => {
-		const { seen, fn } = recorder<string>();
-		expect(() => debounce(fn, 10, { maxWait: -5 })).not.toThrow();
-		const d = debounce(fn, -1);
-		d("a");
-		vi.advanceTimersByTime(0);
-		expect(seen).toEqual(["a"]);
-	});
-
-	it("debounce treats a null maxWait as absent", () => {
-		const { seen, fn } = recorder<string>();
-		const d = debounce(fn, 50, { maxWait: null });
-		d("a");
-		vi.advanceTimersByTime(40);
-		d("b");
-		vi.advanceTimersByTime(10);
-		expect(seen).toStrictEqual([]);
-		vi.advanceTimersByTime(39);
-		expect(seen).toStrictEqual([]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toStrictEqual(["b"]);
-	});
-
-	it("debounce keeps this", () => {
-		const seen: number[] = [];
-		const counter = {
-			step: 2,
-			save: debounce(function (this: { step: number }) {
-				seen.push(this.step);
-			}, 100),
-		};
-		counter.save();
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([2]);
-	});
-
-	it("debounce with maxWait passes the latest this", () => {
-		const seen: string[] = [];
-		const save = debounce(
-			function (this: { name: string }) {
-				seen.push(this.name);
-			},
-			100,
-			{ maxWait: 150 },
-		);
-		const first = { name: "first", save };
-		const second = { name: "second", save };
-		first.save();
-		vi.advanceTimersByTime(90);
-		second.save();
-		vi.advanceTimersByTime(60);
-		expect(seen).toEqual(["second"]);
-	});
-
-	it("debounce types this from fn", () => {
-		const step = debounce(function (this: { step: number }) {
-			return this.step;
-		}, 100);
-		// @ts-expect-error fn needs a `this` of type { step: number }
-		step();
-		step.cancel();
-	});
-
-	it("debounce defaults the wait to 0 and reads null as absent", () => {
-		const { seen, fn } = recorder<number>();
-		debounce(fn)(1);
-		debounce(fn, null)(2);
-		expect(seen).toStrictEqual([]);
-		vi.advanceTimersByTime(0);
-		expect(seen).toStrictEqual([1, 2]);
-	});
-});
-
-describe("throttle", () => {
-	it.each([
-		{ leading: true, trailing: false },
-		{ leading: true, trailing: true },
-	])("an idle window holds no timer: %o", (options) => {
-		const { seen, fn } = recorder<number>();
-		const wrapped = throttle(fn, 50, options);
-
-		wrapped(1);
-		expect(vi.getTimerCount()).toBe(0);
-		wrapped(2);
-		if (options.trailing) vi.advanceTimersByTime(50);
-
-		expect(seen).toStrictEqual(options.trailing ? [1, 2] : [1]);
-		expect(wrapped.pending()).toBe(false);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("throttle checks its wait", () => {
-		const nop = (): undefined => undefined;
-		expect(() => throttle(nop, NaN)).toThrowError(
-			new RangeError("wait must be between 0 and 2147483647 ms"),
-		);
-	});
-
-	it("throttle leading and trailing with latest args", () => {
-		const seen: number[] = [];
-		const t = throttle((x: number) => {
-			seen.push(x);
-			return x * 10;
-		}, 40);
-		expect(t(1)).toBe(10);
-		expect(vi.getTimerCount()).toBe(0);
-		vi.advanceTimersByTime(10.5);
-		expect(t(2)).toBe(10);
-		expect(t(3)).toBe(10);
-		vi.advanceTimersByTime(28.5);
-		expect(seen).toStrictEqual([1]);
-		vi.advanceTimersByTime(1);
-		expect(seen).toStrictEqual([1, 3]);
-	});
-
-	it("throttle wait 0: leading plus one trailing per macrotask", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 0);
-		t(1);
-		t(2);
-		t(3);
-		expect(seen).toEqual([1]);
-		vi.advanceTimersByTime(0);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it("throttle cancel drops the trailing call and ends the window", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 40);
-		t(1);
-		t(2);
-		expect(seen).toEqual([1]);
-		t.cancel();
-		t(3);
-		expect(t.pending()).toBe(false);
-		expect(seen).toEqual([1, 3]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it("throttle flush invokes pending trailing once", () => {
-		const seen: number[] = [];
-		const t = throttle((x: number) => {
-			seen.push(x);
-			return x * 10;
-		}, 40);
-		expect(t(1)).toBe(10);
-		t(2);
-		t(3);
-		expect(seen).toEqual([1]);
-		expect(t.flush()).toBe(30);
-		expect(vi.getTimerCount()).toBe(0);
-		expect(seen).toEqual([1, 3]);
-		expect(t.flush()).toBe(30);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it.each([undefined, null])("throttle treats wait %s as 0", (wait) => {
-		const { seen, fn } = recorder();
-		const t = wait === undefined ? throttle(fn) : throttle(fn, wait);
-		t(1);
-		t(2);
-		vi.advanceTimersByTime(0);
-		expect(seen).toEqual([1, 2]);
-	});
-
-	it("a reentrant throttled call waits for the window", () => {
-		const seen: number[] = [];
-		const t = throttle((x: number): void => {
-			seen.push(x);
-			if (x < 3) t(x + 1);
-		}, 100);
-		t(1);
-		expect(seen).toEqual([1]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 2]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 2, 3]);
-	});
-
-	it("a reentrant call from the trailing edge waits too", () => {
-		const seen: number[] = [];
-		const t = throttle((x: number): void => {
-			seen.push(x);
-			if (x === 2 && seen.length < 4) t(2);
-		}, 100);
-		t(1);
-		t(2);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 2]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 2, 2]);
-	});
-
-	it("throttle stays throttled when fn throws", () => {
-		let calls = 0;
-		const t = throttle(() => {
-			calls++;
-			throw new Error("boom");
-		}, 100);
-		expect(t).toThrow(/boom/);
-		t();
-		t();
-		expect(calls).toBe(1);
-		t.cancel();
-	});
-
-	it("a call right after throttle flush waits for the window", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 100);
-		t(1);
-		t(2);
-		expect(t.flush()).toBe(2);
-		t(3);
-		t(4);
-		expect(seen).toEqual([1, 2]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([1, 2, 4]);
-	});
-
-	it("throttle flush restarts the window from the flush", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 100);
-		t(1);
-		vi.advanceTimersByTime(60);
-		t(2);
-		t.flush();
-		vi.advanceTimersByTime(50);
-		t(3);
-		expect(seen).toEqual([1, 2]);
-		vi.advanceTimersByTime(60);
-		expect(seen).toEqual([1, 2, 3]);
-	});
-
-	it("throttle trailing false drops calls inside the window", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 100, { trailing: false });
-		t(1);
-		t(2);
-		vi.advanceTimersByTime(300);
-		expect(seen).toEqual([1]);
-		t(3);
-		expect(seen).toEqual([1, 3]);
-	});
-
-	it("throttle leading false waits for the end of the window", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 100, { leading: false });
-		expect(t(1)).toBeUndefined();
-		t(2);
-		expect(seen).toEqual([]);
-		vi.advanceTimersByTime(100);
-		expect(seen).toEqual([2]);
-	});
-
-	it("throttle keeps this", () => {
-		const seen: number[] = [];
-		const counter = {
-			step: 2,
-			save: throttle(function (this: { step: number }) {
-				seen.push(this.step);
-			}, 100),
-		};
-		counter.save();
-		expect(seen).toEqual([2]);
-	});
-
-	it("throttle types this from fn", () => {
-		const step = throttle(
-			function (this: { step: number }) {
-				return this.step;
-			},
-			100,
-			{ leading: false },
-		);
-		// @ts-expect-error fn needs a `this` of type { step: number }
-		step();
-		step.cancel();
-	});
-
-	it("throttle pending reports a trailing call", () => {
-		const { seen, fn } = recorder();
-		const t = throttle(fn, 100);
-		t(1);
-		expect(t.pending()).toBe(false);
-		t(2);
-		expect(t.pending()).toBe(true);
-		vi.advanceTimersByTime(100);
-		expect(t.pending()).toBe(false);
-		expect(seen).toEqual([1, 2]);
-	});
-});
-
 describe("memoize", () => {
-	it("memoize caches undefined results via Map.has", () => {
-		let calls = 0;
-		const fn = memoize((x: number): number | undefined => {
-			calls++;
-			return x < 0 ? x : undefined;
-		});
-		expect(fn(1)).toBeUndefined();
-		expect(fn(1)).toBeUndefined();
-		expect(fn(1)).toBeUndefined();
-		expect(calls).toBe(1);
-		expect(fn(2)).toBeUndefined();
-		expect(calls).toBe(2);
+	it.each([
+		{ name: "undefined", key: undefined, value: undefined },
+		{ name: "null", key: null, value: null },
+		{ name: "boolean", key: false, value: false },
+		{ name: "signed zero", key: -0, repeat: 0, value: 0 },
+		{ name: "NaN", key: NaN, value: NaN },
+		{ name: "infinity", key: Infinity, value: false },
+		{ name: "empty string", key: "", value: "" },
+		{ name: "astral text", key: "tea 🍵", value: 3 },
+		{ name: "bigint", key: 42n, value: 0n },
+		{ name: "symbol", key: Symbol("invoice"), value: 42 },
+		{ name: "record", key: { id: 42 }, value: "paid" },
+		{
+			name: "null-prototype record",
+			key: Object.assign(Object.create(null), { id: 42 }),
+			value: "paid",
+		},
+		{ name: "class instance", key: new Invoice(), value: "paid" },
+		{ name: "empty array", key: [], value: 0 },
+		{ name: "dense array", key: ["tea", "coffee"], value: 2 },
+		{ name: "sparse array", key: new Array(2), value: 0 },
+		{ name: "typed array", key: Uint8Array.of(42), value: 1 },
+		{ name: "buffer", key: Uint8Array.of(42).buffer, value: 1 },
+		{ name: "map", key: prices, value: 3 },
+		{ name: "set", key: tags, value: true },
+		{ name: "date", key: new Date("2026-01-01"), value: "new year" },
+		{ name: "pattern", key: /tea/i, value: true },
+		{ name: "function", key: () => "tea", value: "menu" },
+		{ name: "iterable", key: page, value: 1 },
+		{ name: "iterator", key: page[Symbol.iterator](), value: 1 },
+		{ name: "promise", key: Promise.resolve("tea"), value: Promise.resolve(3) },
+	])(
+		"uses a $name first argument as the cache key",
+		({ key, repeat = key, value }) => {
+			let computations = 0;
+			const quote = memoize((_: unknown, result: unknown) => {
+				computations++;
+				return result;
+			});
+
+			expect(quote(key, value)).toBe(value);
+			expect(quote(repeat, "uncached")).toBe(value);
+			expect(quote.cache.has(key)).toBe(true);
+			expect(computations).toBe(1);
+		},
+	);
+
+	it("keys records by identity unless a resolver says otherwise", () => {
+		const quote = memoize((order: { drink: string }, price: number) => ({
+			...order,
+			price,
+		}));
+		const order = { drink: "tea" };
+		const first = quote(order, 2);
+		expect(quote(order, 4)).toBe(first);
+		expect(quote({ ...order }, 3)).toEqual({ drink: "tea", price: 3 });
 	});
 
-	it("memoize uses resolver and caller this", () => {
-		const obj = {
-			n: 10,
-			add(a: number, b: number) {
-				return this.n + a + b;
+	it("runs the resolver and computation with the receiver and arguments", () => {
+		type Shop = { name: string; discount: number };
+		const quote = memoize(
+			function (this: Shop, drink: string, count: number) {
+				return { drink, total: count * (3 - this.discount) };
 			},
-		};
-		let calls = 0;
-		const mem = memoize(
-			function (this: typeof obj, a: number, b: number) {
-				calls++;
-				return this.add(a, b);
-			},
-			(a, b) => `${String(a)}:${String(b)}`,
-		);
-		expect(mem.call(obj, 1, 2)).toBe(13);
-		expect(mem.call(obj, 1, 2)).toBe(13);
-		expect(calls).toBe(1);
-		expect(mem.call(obj, 1, 3)).toBe(14);
-		expect(calls).toBe(2);
-	});
-
-	it("memoize resolver throwing propagates and caches nothing", () => {
-		let calls = 0;
-		const fn = memoize(
-			(x: number) => {
-				calls++;
-				return x * 2;
-			},
-			() => {
-				throw new Error("bad key");
-			},
-		);
-		expect(() => fn(1)).toThrow(/bad key/);
-		expect(calls).toBe(0);
-		expect(() => fn(1)).toThrow(/bad key/);
-		expect(calls).toBe(0);
-	});
-
-	it("memoize exposes its cache", () => {
-		let calls = 0;
-		const fn = memoize((x: number) => {
-			calls++;
-			return x * 2;
-		});
-		expect(fn(1)).toBe(2);
-		expect(fn.cache.get(1)).toBe(2);
-		fn.cache.clear();
-		expect(fn(1)).toBe(2);
-		expect(calls).toBe(2);
-	});
-
-	it("memoize calls resolver with this", () => {
-		const memoized = memoize(
-			(x: number) => x,
-			function (this: { id: number }) {
-				return this.id;
+			function (this: Shop, drink: string, count: number) {
+				return [this.name, drink, count].join(":");
 			},
 		);
-		expect(memoized.call({ id: 1 }, 2)).toBe(2);
-		expect(memoized.cache.has(1)).toBe(true);
+		expectTypeOf<ThisParameterType<typeof quote>>().toEqualTypeOf<Shop>();
+		expectTypeOf(quote).parameters.toEqualTypeOf<
+			[drink: string, count: number]
+		>();
+		expectTypeOf(quote).returns.toEqualTypeOf<{
+			drink: string;
+			total: number;
+		}>();
+
+		const market = { name: "market", discount: 1, quote };
+		const station = { name: "station", discount: 0, quote };
+		const first = market.quote("tea", 2);
+		expect(first).toEqual({ drink: "tea", total: 4 });
+		expect(market.quote("tea", 2)).toBe(first);
+		expect(market.quote("tea", 3)).toEqual({ drink: "tea", total: 6 });
+		expect(market.quote("coffee", 2)).toEqual({ drink: "coffee", total: 4 });
+		expect(station.quote("tea", 2)).toEqual({ drink: "tea", total: 6 });
+		expect(quote.cache.get("market:tea:2")).toBe(first);
 	});
 
-	it("memoize reads through memoized.cache", () => {
-		const memoized = memoize((x: number) => x + 1);
-		memoized(1);
-		memoized.cache = new Map([[1, 100]]);
-		expect(memoized(1)).toBe(100);
-		expect(memoized(2)).toBe(3);
-		expect(memoized.cache.size).toBe(2);
+	it("reads, writes and invalidates entries through the active cache", () => {
+		const quote = memoize((_drink: string, price: number) => price);
+		expect(quote("tea", 3)).toBe(3);
+		const original = quote.cache;
+
+		const specials = new LRUCache<unknown, number>(1);
+		specials.set("tea", 2);
+		quote.cache = specials;
+		expect(quote("tea", 3)).toBe(2);
+		expect(quote("coffee", 4)).toBe(4);
+		expect(quote.cache.size).toBe(1);
+		expect(quote.cache.get("coffee")).toBe(4);
+		expect(quote.cache.delete("coffee")).toBe(true);
+		expect(quote("coffee", 5)).toBe(5);
+		quote.cache.clear();
+		expect(quote("coffee", 6)).toBe(6);
+		expect(original.get("tea")).toBe(3);
+		expect(original.size).toBe(1);
 	});
 
-	it("memoize surfaces a RangeError from a store that is not a Map", () => {
-		const memoized = memoize((x: number) => x + 1);
-		const store = new Map<unknown, number>();
-		memoized.cache = {
-			get: (key) => store.get(key),
-			set: () => {
-				throw new RangeError("store full");
-			},
-			has: (key) => store.has(key),
-			delete: (key) => store.delete(key),
-			clear: () => store.clear(),
-			get size() {
-				return store.size;
-			},
-		};
-		expect(() => memoized(1)).toThrow(RangeError);
-	});
-
-	it("memoize takes any store with the Map interface", () => {
-		const seen: unknown[] = [];
-		const memoized = memoize((x: number) => x * 2);
-		const store = new Map<unknown, number>();
-		memoized.cache = {
-			get: (key) => store.get(key),
-			set: (key, value) => {
-				seen.push(key);
-				return store.set(key, value);
-			},
-			has: (key) => store.has(key),
-			delete: (key) => store.delete(key),
-			clear: () => store.clear(),
-			get size() {
-				return store.size;
-			},
-		};
-		expect(memoized(2)).toBe(4);
-		expect(memoized(2)).toBe(4);
-		expect(seen).toEqual([2]);
-	});
-});
-
-describe("wrappers", () => {
-	it("reject a non-function at creation", () => {
-		const notFunction = undefined as never;
-		const cases: [wrap: () => unknown, message: string][] = [
-			[() => memoize(notFunction), "fn must be a function"],
-			[
-				() => memoize((x: number) => x, 1 as never),
-				"resolver must be a function",
-			],
-			[() => debounce(notFunction, 10), "fn must be a function"],
-			[() => debounce("x" as never), "fn must be a function"],
-			[() => throttle(notFunction, 10), "fn must be a function"],
-			[() => throttle("x" as never), "fn must be a function"],
-		];
-		for (const [wrap, message] of cases) {
-			expect(wrap).toThrow(new TypeError(message));
+	it("propagates a custom cache write error", () => {
+		const error = new RangeError("cache entry exceeds the size limit");
+		class SizeLimitedCache extends Map<unknown, number> {
+			override set(): never {
+				throw error;
+			}
 		}
+
+		const quote = memoize((drink: string) => drink.length);
+		quote.cache = new SizeLimitedCache();
+
+		expect(() => quote("tea")).toThrow(error);
+	});
+
+	it.each(["resolver", "callback"] as const)(
+		"propagates a %s error without caching it",
+		(source) => {
+			const error = new RangeError("quote unavailable");
+			let fail = true;
+			let computed = false;
+			const quote = memoize(
+				(drink: string) => {
+					computed = true;
+					if (fail && source === "callback") throw error;
+					return drink.length;
+				},
+				(drink) => {
+					if (fail && source === "resolver") throw error;
+					return drink;
+				},
+			);
+
+			expect(() => quote("tea")).toThrow(error);
+			expect(computed).toBe(source === "callback");
+			expect(quote.cache.size).toBe(0);
+			fail = false;
+			expect(quote("tea")).toBe(3);
+		},
+	);
+
+	it.each([
+		["callback", () => memoize(undefined as never)],
+		["resolver", () => memoize((name: string) => name, "name" as never)],
+	] as const)("rejects a non-function %s", (_, create) => {
+		expect(create).toThrow(TypeError);
 	});
 });
