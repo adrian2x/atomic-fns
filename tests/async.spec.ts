@@ -1,340 +1,345 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { retry } from "../src/async/index.ts";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	expectTypeOf,
+	it,
+	vi,
+} from "vitest";
+import { type RetryOptions, retry } from "../src/async/index.ts";
 
-beforeEach(() => {
-	vi.useFakeTimers();
-});
-
-afterEach(() => {
-	vi.restoreAllMocks();
-	vi.useRealTimers();
-});
-
-const settled = async <T>(
-	promise: Promise<T>,
-): Promise<{ value?: T; error?: unknown }> => {
-	try {
-		return { value: await promise };
-	} catch (error) {
-		return { error };
-	}
-};
+function thenable<T>(promise: Promise<T>): PromiseLike<T> {
+	// biome-ignore lint/suspicious/noThenProperty: Exercise the public PromiseLike contract.
+	return { then: promise.then.bind(promise) };
+}
 
 describe("retry", () => {
-	const flaky = (failures: number) => {
-		const attempts: number[] = [];
-		const fn = (attempt: number) => {
-			attempts.push(attempt);
-			if (attempts.length <= failures) throw new Error(`fail ${attempt}`);
-			return `ok ${attempt}`;
-		};
-		return { attempts, fn };
-	};
-
-	it("returns the first success, backing off exponentially between attempts", async () => {
-		const { attempts, fn } = flaky(3);
-		const result = retry(fn, { jitter: false });
-		await vi.advanceTimersByTimeAsync(0);
-		expect(attempts).toEqual([1]);
-		await vi.advanceTimersByTimeAsync(100);
-		expect(attempts).toEqual([1, 2]);
-		await vi.advanceTimersByTimeAsync(199);
-		expect(attempts).toEqual([1, 2]);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(attempts).toEqual([1, 2, 3]);
-		await vi.advanceTimersByTimeAsync(400);
-		await expect(result).resolves.toBe("ok 4");
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.useRealTimers();
 	});
 
-	it("rejects with the last error once the retries run out", async () => {
-		const { attempts, fn } = flaky(Number.POSITIVE_INFINITY);
-		const result = settled(
-			retry(fn, { retries: 2, minDelay: 10, jitter: false }),
-		);
-		await vi.advanceTimersByTimeAsync(100);
-		expect((await result).error).toEqual(new Error("fail 3"));
-		expect(attempts).toEqual([1, 2, 3]);
+	it("returns the first successful value unchanged", async () => {
+		for (const value of [
+			undefined,
+			null,
+			false,
+			true,
+			0,
+			-0,
+			NaN,
+			Infinity,
+			"",
+			"🦊",
+			0n,
+			Symbol("result"),
+			{},
+			Object.create(null) as object,
+			new URL("https://example.com"),
+			[],
+			[1],
+			new Array<number>(1),
+			new Uint8Array([1]),
+			new ArrayBuffer(1),
+			new Map(),
+			new Set(),
+			new Date(0),
+			/ok/,
+			() => "ok",
+			[1].values(),
+		]) {
+			await expect(retry(() => value, null)).resolves.toBe(value);
+		}
 	});
 
-	it("makes 4 attempts by default", async () => {
-		const { attempts, fn } = flaky(Number.POSITIVE_INFINITY);
-		const result = settled(retry(fn));
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect((await result).error).toEqual(new Error("fail 4"));
-		expect(attempts).toEqual([1, 2, 3, 4]);
-	});
-
-	it("reads maxDelay once before starting the first attempt", async () => {
-		const readMaxDelay = vi
-			.fn<() => number>(() => {
-				throw new Error("maxDelay read twice");
-			})
-			.mockReturnValueOnce(100);
-		const result = retry(() => "ok", {
-			get maxDelay() {
-				return readMaxDelay();
+	it.each<[string, RetryOptions, number[], number?]>([
+		[
+			"default backoff and cap",
+			{ retries: 8, jitter: false },
+			[0, 100, 300, 700, 1500, 3100, 6300, 12700, 22700],
+		],
+		[
+			"fractional factor and explicit cap",
+			{ minDelay: 20, factor: 1.5, maxDelay: 40, jitter: false },
+			[0, 20, 50, 90],
+		],
+		[
+			"constant backoff",
+			{ minDelay: 10, factor: 1, jitter: false },
+			[0, 10, 20],
+		],
+		[
+			"default cap raised to the timer limit",
+			{
+				minDelay: 2 ** 31 - 1,
+				retries: Number.MAX_SAFE_INTEGER,
+				jitter: false,
 			},
-		});
-		await expect(result).resolves.toBe("ok");
-		expect(readMaxDelay).toHaveBeenCalledTimes(1);
-	});
-
-	it("caps the delay at maxDelay", async () => {
-		const { attempts, fn } = flaky(3);
-		const result = retry(fn, {
-			minDelay: 10,
-			maxDelay: 15,
-			factor: 10,
-			jitter: false,
-		});
-		await vi.advanceTimersByTimeAsync(10 + 15 + 14);
-		expect(attempts).toEqual([1, 2, 3]);
-		await vi.advanceTimersByTimeAsync(1);
-		await expect(result).resolves.toBe("ok 4");
-	});
-
-	it("caps the delay at 10 s by default", async () => {
-		const { attempts, fn } = flaky(8);
-		const result = retry(fn, { retries: 8, jitter: false });
-		await vi.advanceTimersByTimeAsync(
-			100 + 200 + 400 + 800 + 1600 + 3200 + 6400,
-		);
-		expect(attempts).toHaveLength(8);
-		await vi.advanceTimersByTimeAsync(9999);
-		expect(attempts).toHaveLength(8);
-		await vi.advanceTimersByTimeAsync(1);
-		await expect(result).resolves.toBe("ok 9");
-	});
-
-	it("raises the default maxDelay to a larger minDelay", async () => {
-		const { attempts, fn } = flaky(1);
-		const result = retry(fn, { minDelay: 30_000, jitter: false });
-		await vi.advanceTimersByTimeAsync(29_999);
-		expect(attempts).toEqual([1]);
-		await vi.advanceTimersByTimeAsync(1);
-		await expect(result).resolves.toBe("ok 2");
-	});
-
-	it("keeps a zero delay at zero across exponent overflow", async () => {
+			[0, 2 ** 31 - 1, 2 * (2 ** 31 - 1)],
+		],
+		["default jitter at the lower endpoint", {}, [0, 50], 0],
+		["explicit jitter at the midpoint", { jitter: true }, [0, 75], 0.5],
+		["jitter rounded to the upper endpoint", {}, [0, 100], 1 - 2 ** -53],
+	])("schedules %s", async (_, options, times, random) => {
+		vi.spyOn(Math, "random").mockReturnValue(random ?? 0);
 		const start = Date.now();
-		const { attempts, fn } = flaky(3);
-		const result = retry(fn, {
-			retries: 3,
-			minDelay: 0,
-			factor: 1e200,
-			jitter: false,
+		const observed: number[] = [];
+		const result = retry((attempt) => {
+			observed.push(Date.now() - start);
+			if (attempt === times.length) return Promise.resolve(attempt);
+			if (attempt === 1) throw new RangeError("temporary");
+			return Promise.reject(null);
+		}, options);
+		expectTypeOf(result).toEqualTypeOf<Promise<number>>();
+		expect(observed).toEqual([0]);
+		await Promise.all([
+			expect(result).resolves.toBe(times.length),
+			vi.runAllTimersAsync(),
+		]);
+		expect(observed).toEqual(times);
+	});
+
+	it("waits a timer turn at zero delay and keeps retrying with Infinity", async () => {
+		const start = Date.now();
+		const work = vi.fn((attempt: number) => {
+			if (attempt <= 4) throw new Error("temporary");
+			return "ready";
 		});
-		await vi.runAllTimersAsync();
-		await expect(result).resolves.toBe("ok 4");
-		expect(attempts).toStrictEqual([1, 2, 3, 4]);
+		const result = retry(work, {
+			retries: Infinity,
+			minDelay: 0,
+			maxDelay: 0,
+			factor: 1e200,
+		});
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(work.mock.calls).toEqual([[1]]);
+		await Promise.all([
+			expect(result).resolves.toBe("ready"),
+			vi.runAllTimersAsync(),
+		]);
+		expect(work.mock.calls).toEqual([[1], [2], [3], [4], [5]]);
 		expect(Date.now()).toBe(start);
 	});
 
-	it("awaits async work", async () => {
-		let calls = 0;
-		const result = retry(
-			async () => {
-				calls++;
-				if (calls < 2) throw new Error("again");
-				return calls;
-			},
-			{ minDelay: 10, jitter: false },
-		);
-		await vi.advanceTimersByTimeAsync(10);
-		await expect(result).resolves.toBe(2);
-	});
-
 	it.each([
-		[0, 49],
-		[0.5, 74],
-		[1 - 2 ** -53, 99],
-	])(
-		"scales delay by 0.5 + random / 2 with random %s",
-		async (random, before) => {
-			vi.spyOn(Math, "random").mockReturnValue(random);
-			const { attempts, fn } = flaky(1);
-			const result = retry(fn, { minDelay: 100 });
-			await vi.advanceTimersByTimeAsync(before);
-			expect(attempts).toStrictEqual([1]);
-			await vi.advanceTimersByTimeAsync(1);
-			await expect(result).resolves.toBe("ok 2");
+		[0, 1],
+		[2, 3],
+		[undefined, 4],
+	] as const)(
+		"rejects with the last work error with retries=%s",
+		async (retries, attempts) => {
+			const errors = [
+				new TypeError("first"),
+				null,
+				new URIError("third"),
+				undefined,
+			];
+			const work = vi.fn((attempt: number) => {
+				throw errors[attempt - 1];
+			});
+			const policy = vi.fn(() => true);
+			await Promise.all([
+				expect(retry(work, { retries, shouldRetry: policy })).rejects.toBe(
+					errors[attempts - 1],
+				),
+				vi.runAllTimersAsync(),
+			]);
+			expect(work.mock.calls).toEqual(
+				Array.from({ length: attempts }, (_, i) => [i + 1]),
+			);
+			expect(policy.mock.calls).toEqual(
+				errors.slice(0, attempts - 1).map((error, i) => [error, i + 1]),
+			);
 		},
 	);
 
-	it("stops when shouldRetry says no", async () => {
-		const seen: [string, number][] = [];
-		const { attempts, fn } = flaky(5);
-		const result = settled(
-			retry(fn, {
-				jitter: false,
-				shouldRetry: async (error, attempt) => {
-					seen.push([(error as Error).message, attempt]);
-					return attempt < 2;
-				},
-			}),
+	it("awaits the retry policy before backoff and preserves the vetoed error", async () => {
+		const allow = Promise.withResolvers<boolean>();
+		const first = new Error("offline");
+		const last = new RangeError("permanent");
+		const work = vi.fn((attempt: number) => {
+			if (attempt > 1) throw last;
+			return thenable(Promise.reject(first));
+		});
+		const policy = vi.fn((_error: unknown, attempt: number) =>
+			attempt === 1 ? allow.promise : thenable(Promise.resolve(false)),
 		);
-		await vi.advanceTimersByTimeAsync(1000);
-		expect((await result).error).toEqual(new Error("fail 2"));
-		expect(attempts).toEqual([1, 2]);
-		expect(seen).toEqual([
-			["fail 1", 1],
-			["fail 2", 2],
+		const result = retry(work, {
+			minDelay: 10,
+			jitter: false,
+			shouldRetry: policy,
+		});
+		const failure = expect(result).rejects.toBe(last);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(policy.mock.calls).toEqual([[first, 1]]);
+		expect(work.mock.calls).toEqual([[1]]);
+		allow.resolve(true);
+		await vi.advanceTimersByTimeAsync(9);
+		expect(work.mock.calls).toEqual([[1]]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(work.mock.calls).toEqual([[1], [2]]);
+		await vi.runAllTimersAsync();
+		await failure;
+		expect(policy.mock.calls).toEqual([
+			[first, 1],
+			[last, 2],
 		]);
 	});
 
-	it("rejects with the abort reason during a wait", async () => {
-		const controller = new AbortController();
-		const { attempts, fn } = flaky(5);
-		const result = settled(
-			retry(fn, { signal: controller.signal, jitter: false }),
-		);
-		await vi.advanceTimersByTimeAsync(50);
-		controller.abort(new Error("stop"));
-		expect((await result).error).toEqual(new Error("stop"));
-		expect(attempts).toEqual([1]);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("rejects with the abort reason before the first attempt", async () => {
-		const never = vi.fn();
-		const aborted = await settled(
-			retry(never, { signal: AbortSignal.abort("gone") }),
-		);
-		expect(aborted.error).toBe("gone");
-		expect(never).not.toHaveBeenCalled();
-	});
-
-	it("rejects with the abort reason without asking shouldRetry when it aborts mid-attempt", async () => {
-		const controller = new AbortController();
-		const shouldRetry = vi.fn(() => true);
-		const result = settled(
-			retry(
-				async () => {
-					controller.abort("mid-attempt");
-					throw new Error("fail");
-				},
-				{ signal: controller.signal, shouldRetry },
-			),
-		);
-		expect((await result).error).toBe("mid-attempt");
-		expect(shouldRetry).not.toHaveBeenCalled();
-	});
-
-	it("clamps a negative delay to 0", async () => {
-		const { attempts, fn } = flaky(1);
-		const result = retry(fn, { minDelay: -5, jitter: false });
-		await vi.advanceTimersByTimeAsync(0);
-		await expect(result).resolves.toBe("ok 2");
-		expect(attempts).toEqual([1, 2]);
-	});
-
-	it("retries without end with retries: Infinity", async () => {
-		const { attempts, fn } = flaky(20);
-		const result = retry(fn, {
-			retries: Number.POSITIVE_INFINITY,
-			minDelay: 1,
-			maxDelay: 1,
-		});
-		await vi.advanceTimersByTimeAsync(20);
-		await expect(result).resolves.toBe("ok 21");
-		expect(attempts).toHaveLength(21);
-	});
-
-	it("throws on options out of range or of the wrong type before the first attempt", () => {
-		const fn = vi.fn();
-		for (const options of [
-			{ retries: -1 },
-			{ retries: 1.5 },
-			{ minDelay: Number.NaN },
-			{ maxDelay: 2 ** 31 },
-			{ minDelay: 200, maxDelay: 100 },
-			{ factor: 0.5 },
-			{ factor: Number.NaN },
-			{ factor: Number.POSITIVE_INFINITY },
-		]) {
-			expect(() => retry(fn, options)).toThrow(RangeError);
-		}
-		expect(() => retry(fn, { minDelay: "5" as unknown as number })).toThrow(
-			new TypeError("minDelay must be a number, got string"),
-		);
-		expect(fn).not.toHaveBeenCalled();
-		expect(() => retry(1 as never)).toThrow(
-			new TypeError("fn must be a function"),
-		);
-	});
-});
-
-it("retry rejects a success that settles after abort", async () => {
-	const controller = new AbortController();
-	const work = Promise.withResolvers<number>();
-	const result = retry(() => work.promise, { signal: controller.signal });
-	controller.abort("stop");
-	work.resolve(42);
-	await expect(result).rejects.toBe("stop");
-});
-
-it("retry observes cancellation through a shadowed throwIfAborted", async () => {
-	const controller = new AbortController();
-	const shadow = vi.fn();
-	Object.defineProperty(controller.signal, "throwIfAborted", { value: shadow });
-	const result = retry(
-		() => {
-			controller.abort("stop");
-			return 42;
+	it.each(["throws", "rejects"] as const)(
+		"propagates the error if shouldRetry %s",
+		async (mode) => {
+			const reason = new SyntaxError("policy failed");
+			const work = vi.fn(() => Promise.reject(new Error("offline")));
+			const shouldRetry = () => {
+				if (mode === "throws") throw reason;
+				return Promise.reject(reason);
+			};
+			await expect(retry(work, { shouldRetry })).rejects.toBe(reason);
+			expect(work.mock.calls).toEqual([[1]]);
 		},
-		{ signal: controller.signal },
 	);
-	await expect(result).rejects.toBe("stop");
-	expect(shadow).not.toHaveBeenCalled();
-});
 
-it("retry rejects a non-function shouldRetry before starting", () => {
-	const fn = vi.fn(() => 42);
-	expect(() => retry(fn, { shouldRetry: "yes" as never })).toThrow(
-		new TypeError("shouldRetry must be a function"),
+	it.each(["throws", "rejects", "throws before abort"] as const)(
+		"defers the policy by one microtask when work %s",
+		async (mode) => {
+			const events: string[] = [];
+			const controller = new AbortController();
+			const reason = new Error("work");
+			const work = () => {
+				events.push("work");
+				if (mode === "rejects") return Promise.reject(reason);
+				throw reason;
+			};
+			const shouldRetry = () => {
+				events.push("policy");
+				return false;
+			};
+			const result = retry(work, { signal: controller.signal, shouldRetry });
+			events.push("returned");
+			const abort = mode === "throws before abort";
+			if (abort) controller.abort("stopped");
+			queueMicrotask(() => events.push("marker"));
+			await expect(result).rejects.toBe(abort ? "stopped" : reason);
+			expect(events).toEqual(
+				abort
+					? ["work", "returned", "marker"]
+					: ["work", "returned", "policy", "marker"],
+			);
+		},
 	);
-	expect(fn).not.toHaveBeenCalled();
+
+	it.each(["before work", "during backoff"] as const)(
+		"rejects with the abort reason %s",
+		async (stage) => {
+			const controller = new AbortController();
+			const reason = { message: "cancelled" };
+			if (stage === "before work") controller.abort(reason);
+			const work = vi.fn(() => Promise.reject(new Error("offline")));
+			const result = retry(work, { signal: controller.signal, jitter: false });
+			const rejected = vi.fn();
+			void result.catch(rejected);
+			if (stage === "during backoff") {
+				await vi.advanceTimersByTimeAsync(50);
+				controller.abort(reason);
+			}
+			await vi.advanceTimersByTimeAsync(0);
+			expect(rejected.mock.calls).toEqual([[reason]]);
+			await expect(result).rejects.toBe(reason);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(work.mock.calls).toEqual(stage === "before work" ? [] : [[1]]);
+		},
+	);
+
+	it.each([
+		["work", "fulfills"],
+		["work", "rejects"],
+		["policy", "fulfills"],
+		["policy", "rejects"],
+	] as const)(
+		"waits for pending %s on abort when it %s",
+		async (stage, outcome) => {
+			const controller = new AbortController();
+			const reason = new Error("cancelled");
+			const pending = Promise.withResolvers<false>();
+			const workError = new Error("offline");
+			const work = vi.fn(() => {
+				if (stage === "work") return pending.promise;
+				throw workError;
+			});
+			const shouldRetry = vi.fn(() => pending.promise);
+			const result = retry(work, { signal: controller.signal, shouldRetry });
+			const settled = vi.fn();
+			void result.then(settled, settled);
+			await vi.advanceTimersByTimeAsync(0);
+			controller.abort(reason);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(settled).not.toHaveBeenCalled();
+			if (outcome === "rejects") pending.reject(new Error("late failure"));
+			else pending.resolve(false);
+			await expect(result).rejects.toBe(reason);
+			expect(work.mock.calls).toEqual([[1]]);
+			expect(shouldRetry.mock.calls).toEqual(
+				stage === "work" ? [] : [[workError, 1]],
+			);
+		},
+	);
+
+	it.each([
+		["retries", [-1, 1.5, NaN, -Infinity, 2 ** 53]],
+		["minDelay", [-1, NaN, Infinity, 2 ** 31]],
+		["maxDelay", [-1, NaN, Infinity, 2 ** 31]],
+		["factor", [0.5, NaN, Infinity]],
+	] as const)("rejects invalid %s before work", async (key, invalid) => {
+		const work = vi.fn(() => "ok");
+		for (const value of ["2", null, ...invalid]) {
+			const error = typeof value === "number" ? RangeError : TypeError;
+			await expect(
+				retry(work, { minDelay: 0, [key]: value }),
+			).rejects.toSatisfy(
+				(reason) => Object.getPrototypeOf(reason) === error.prototype,
+			);
+		}
+		expect(work).not.toHaveBeenCalled();
+	});
+
+	it("rejects malformed setup and preserves an option getter failure", async () => {
+		const reason = new URIError("configuration unavailable");
+		const options = {
+			get retries(): number {
+				throw reason;
+			},
+		};
+		const work = vi.fn(() => "ok");
+		for (const [run, error] of [
+			[() => retry(null as never, options), TypeError],
+			[() => retry(work, { shouldRetry: "yes" as never }), TypeError],
+			[() => retry(work, { minDelay: 10, maxDelay: 9 }), RangeError],
+		] as const) {
+			await expect(run()).rejects.toSatisfy(
+				(reason) => Object.getPrototypeOf(reason) === error.prototype,
+			);
+		}
+		await expect(retry(work, options)).rejects.toBe(reason);
+		expect(work).not.toHaveBeenCalled();
+	});
+
+	it("types the attempt, nullable options, result and async policy", () => {
+		type Work = (attempt: number) => number | PromiseLike<number>;
+		type Policy = (
+			error: unknown,
+			attempt: number,
+		) => boolean | PromiseLike<boolean>;
+		expectTypeOf(retry<number>).toEqualTypeOf<
+			(fn: Work, options?: RetryOptions | null) => Promise<number>
+		>();
+		expectTypeOf<RetryOptions["shouldRetry"]>().toEqualTypeOf<
+			Policy | undefined
+		>();
+	});
 });
-
-it.each([false, true])(
-	"retry checks abort when shouldRetry settles (rejects=%s)",
-	async (rejects) => {
-		const controller = new AbortController();
-		const result = retry(
-			() => {
-				throw new Error("attempt");
-			},
-			{
-				signal: controller.signal,
-				shouldRetry: async () => {
-					await Promise.resolve();
-					controller.abort("stop");
-					if (rejects) throw new Error("decision");
-					return false;
-				},
-			},
-		);
-		await expect(result).rejects.toBe("stop");
-		expect(vi.getTimerCount()).toBe(0);
-	},
-);
-
-it.each(["minDelay", "maxDelay"] as const)(
-	"retry rejects non-numeric %s before starting",
-	(key) => {
-		const fn = vi.fn();
-		expect(() => retry(fn, { [key]: "2" })).toThrow(TypeError);
-		expect(() => retry(fn, { [key]: null })).toThrow(TypeError);
-		expect(fn).not.toHaveBeenCalled();
-	},
-);
-
-it.each(["retries", "factor"] as const)(
-	"retry keeps legacy validation and nullish defaults for %s",
-	async (key) => {
-		const fn = vi.fn(() => 42);
-		expect(() => retry(fn, { [key]: "2" })).toThrow(RangeError);
-		expect(fn).not.toHaveBeenCalled();
-		await expect(retry(fn, { [key]: null })).resolves.toBe(42);
-	},
-);

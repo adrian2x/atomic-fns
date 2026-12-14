@@ -34,7 +34,7 @@ function waitForRetry(
  * ```
  */
 export interface RetryOptions {
-	/** Retries after the first attempt (default 3); `Infinity` retries until success or abort. */
+	/** Non-negative safe integer (default 3) or `Infinity` to retry until success or abort. */
 	retries?: number;
 	/** Delay before the first retry, in milliseconds (default 100). */
 	minDelay?: number;
@@ -56,20 +56,43 @@ export interface RetryOptions {
 	) => boolean | PromiseLike<boolean>;
 }
 
+function retryDelay(delay: number, name: string): number {
+	if (typeof delay === "number" && delay < 0) {
+		throw new RangeError(`${name} must be non-negative`);
+	}
+	return timerWait(delay, name);
+}
+
+function runAttempt<T>(
+	fn: (attempt: number) => T | PromiseLike<T>,
+	attempt: number,
+): T | PromiseLike<T> {
+	try {
+		return fn(attempt);
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
+
 /**
  * Calls `fn` until it succeeds, waiting between attempts with exponential backoff:
  * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled by a factor from 0.5 to 1 when
- * `jitter` is enabled. Floating-point rounding can reach the upper endpoint. `fn` receives the
- * attempt number, starting at 1. After the last retry, or when `shouldRetry` returns `false`, the
- * promise rejects with the error `fn` threw. An aborted `signal` rejects with its `reason` during a
- * wait or once the running attempt or retry decision settles. Negative delays clamp to 0.
- * @param fn The work to try; may return a value or a promise.
- * @param options Backoff, `signal` and `shouldRetry` options.
- * @returns A promise for the first successful result.
- * @throws {TypeError} when `fn` or a supplied `shouldRetry` is not a function, or a delay is
- * not a number.
- * @throws {RangeError} when `retries` or `factor` is invalid, a delay is out of range, or
- * `maxDelay` is less than `minDelay`.
+ * `jitter` is enabled. Floating-point rounding can reach the upper endpoint. Validation and the
+ * first attempt run immediately for valid options and an active signal. `fn` receives the
+ * attempt number, starting at 1.
+ * @remarks
+ * In 2.x, setup failures threw synchronously. In 3.0, handle them with `await` inside `try` or
+ * with `.catch()`. Option getter errors reject with the original reason. Use non-negative delays
+ * and omit `retries` or `factor` to use defaults. A synchronous failure reaches `shouldRetry` on
+ * the next microtask, like a rejected promise.
+ * @param fn The work to try, which may return a value or a promise.
+ * @param options Backoff, `signal` and `shouldRetry` options. `null` is equivalent to omission.
+ * @returns A promise for the first successful result. It rejects with the last work error on
+ * exhaustion or veto, a failure from `shouldRetry`, or the signal's reason on abort. Abort
+ * rejects immediately during a wait or before work starts, and after any running attempt or
+ * retry decision settles. Setup rejects with
+ * `TypeError` for invalid callbacks or non-numeric settings and `RangeError` for invalid numbers,
+ * including delays outside [0, 2147483647] or `maxDelay` below `minDelay`.
  * @example
  * ```ts
  * const data = await retry(() => fetch("/api").then((r) => r.json()), {
@@ -77,25 +100,36 @@ export interface RetryOptions {
  * });
  * ```
  */
-export function retry<T>(
+export async function retry<T>(
 	fn: (attempt: number) => T | PromiseLike<T>,
-	options: RetryOptions = {},
+	options: RetryOptions | null = null,
 ): Promise<T> {
 	assertFunction(fn, "fn");
-	const retries = options.retries ?? 3;
+	options ??= {};
+	const { retries = 3 } = options;
+	if (typeof retries !== "number") {
+		throw new TypeError("retries must be a number");
+	}
 	const retriesValid =
-		(Number.isInteger(retries) || retries === Number.POSITIVE_INFINITY) &&
+		(Number.isSafeInteger(retries) || retries === Number.POSITIVE_INFINITY) &&
 		retries >= 0;
 	if (!retriesValid) {
-		throw new RangeError("retries must be a non-negative integer or Infinity");
+		throw new RangeError(
+			"retries must be a non-negative safe integer or Infinity",
+		);
 	}
 	const { minDelay: min = 100 } = options;
-	const minDelay = timerWait(min, "minDelay");
+	const minDelay = retryDelay(min, "minDelay");
 	const max = options.maxDelay;
 	const maxDelay =
-		max === undefined ? Math.max(10_000, minDelay) : timerWait(max, "maxDelay");
+		max === undefined
+			? Math.max(10_000, minDelay)
+			: retryDelay(max, "maxDelay");
 	if (maxDelay < minDelay) throw new RangeError("maxDelay must be >= minDelay");
-	const factor = options.factor ?? 2;
+	const { factor = 2 } = options;
+	if (typeof factor !== "number") {
+		throw new TypeError("factor must be a number");
+	}
 	const factorValid = Number.isFinite(factor) && factor >= 1;
 	if (!factorValid) {
 		throw new RangeError("factor must be a finite number >= 1");
@@ -108,29 +142,27 @@ export function retry<T>(
 		if (signal != null) AbortSignal.prototype.throwIfAborted.call(signal);
 	};
 
-	return (async () => {
-		let backoff = minDelay;
-		for (let attempt = 1; ; attempt++) {
+	let backoff = minDelay;
+	for (let attempt = 1; ; attempt++) {
+		checkAbort();
+		try {
+			const value = await runAttempt(fn, attempt);
 			checkAbort();
-			try {
-				const value = await fn(attempt);
-				checkAbort();
-				return value;
-			} catch (error) {
-				checkAbort();
-				if (attempt > retries) throw error;
-				if (shouldRetry) {
-					try {
-						if (!(await shouldRetry(error, attempt))) throw error;
-					} finally {
-						checkAbort();
-					}
+			return value;
+		} catch (error) {
+			checkAbort();
+			if (attempt > retries) throw error;
+			if (shouldRetry) {
+				try {
+					if (!(await shouldRetry(error, attempt))) throw error;
+				} finally {
+					checkAbort();
 				}
-				const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
-				await waitForRetry(delay, signal);
-				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
-				backoff = Math.min(maxDelay, backoff * factor);
 			}
+			const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
+			await waitForRetry(delay, signal);
+			// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
+			backoff = Math.min(maxDelay, backoff * factor);
 		}
-	})();
+	}
 }
