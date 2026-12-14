@@ -546,9 +546,8 @@ describe("stableStringify", () => {
 		];
 		for (const value of values)
 			expect(stableStringify(value)).toBe(JSON.stringify(value));
-		expect(() =>
-			stableStringify(Object.setPrototypeOf(Object(1n), null)),
-		).toThrow(TypeError);
+		// an untagged BigInt wrapper with a replaced prototype reads as a record, as in 2.0
+		expect(stableStringify(Object.setPrototypeOf(Object(1n), null))).toBe("{}");
 		expect(() =>
 			stableStringify(Object.assign(Object(1), { valueOf: () => 2n })),
 		).toThrow(TypeError);

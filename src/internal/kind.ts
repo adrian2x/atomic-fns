@@ -48,7 +48,8 @@ export type Kind =
 	| "boxed"
 	| "other";
 
-function untaggedObjectTag(value: object): string | undefined {
+/** `Object.prototype.toString` for an object without a `Symbol.toStringTag`, else `undefined`. */
+export function untaggedObjectTag(value: object): string | undefined {
 	try {
 		if (Symbol.toStringTag in value) return undefined;
 	} catch {
