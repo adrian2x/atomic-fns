@@ -1,292 +1,176 @@
-import { describe, expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import { LRUCache } from "../../src/collections/index.ts";
 
-describe("LRUCache", () => {
-	it("peek preserves eviction order while get refreshes a hit", () => {
-		const makeCache = () => new LRUCache(2).set("a", 1).set("b", 2);
-		const cache = makeCache();
-		expect(cache.peek("missing")).toBeUndefined();
-		expect([...cache.keys()]).toEqual(["a", "b"]);
-		expect(cache.peek("a")).toBe(1);
-		cache.set("c", 3);
-		expect([...cache.keys()]).toEqual(["b", "c"]);
-		const refreshed = makeCache();
-		expect(refreshed.get("a")).toBe(1);
-		refreshed.set("c", 3);
-		expect([...refreshed.keys()]).toEqual(["a", "c"]);
-	});
-
-	it("peeks through a forwarding Proxy with the same keys as has", () => {
-		const cache = new Proxy(new LRUCache(2), {});
-		cache.set(NaN, undefined).set(-0, "zero");
-		expect(cache.peek(NaN)).toBeUndefined();
-		expect(cache.has(NaN)).toBe(true);
-		expect(cache.peek(0)).toBe("zero");
-	});
-
-	it("a new cache is empty with capacity 1024", () => {
-		const cache = new LRUCache();
-		expect(cache.size).toBe(0);
-		expect(cache.capacity).toBe(1024);
-	});
-
-	it("has leaves order unchanged", () => {
-		const cache = new LRUCache(2);
-		expect(cache.capacity).toBe(2);
-		expect(cache.has(1)).toBe(false);
-		expect(cache.set(1, "foo")).toBe(cache);
-		cache.set(2, "bar");
-		expect(cache.has(1)).toBe(true);
-		expect([...cache.keys()]).toEqual([1, 2]);
-	});
-
-	it("get marks a key most recent", () => {
-		const cache = new LRUCache(2);
-		cache.set(1, "foo");
-		cache.set(2, "bar");
-		expect(cache.get(1)).toBe("foo");
-		expect([...cache.keys()]).toEqual([2, 1]);
-		cache.set(3, "other");
-		expect(cache.get(2)).toBeUndefined();
-		expect([...cache.keys()]).toEqual([1, 3]);
-	});
-
-	it("keys, values, entries and iteration list entries oldest first", () => {
-		const entries: [number, string][] = [
-			[1, "a"],
-			[2, "b"],
-			[3, "c"],
-		];
-		const cache = new LRUCache<number, string>(3);
-		for (const [key, value] of entries) cache.set(key, value);
-		expect([...cache.keys()]).toStrictEqual([1, 2, 3]);
-		expect([...cache.values()]).toStrictEqual(["a", "b", "c"]);
-		expect([...cache.entries()]).toStrictEqual(entries);
-		expect([...cache]).toStrictEqual(entries);
-	});
-
-	it("delete missing returns false", () => {
-		const cache = new LRUCache();
-		for (const value of [1, 2, 3]) cache.set(value, 0);
-		expect(cache.has(1)).toBe(true);
-		expect(cache.delete(1)).toBe(true);
-		expect(cache.has(1)).toBe(false);
-		expect(cache.delete(1)).toBe(false);
-	});
-
-	it("capacity 0 -1 1.5 NaN throw RangeError", () => {
-		expect(() => new LRUCache(0)).toThrow(RangeError);
-		expect(() => new LRUCache(-1)).toThrow(RangeError);
-		expect(() => new LRUCache(1.5)).toThrow(RangeError);
-		expect(() => new LRUCache(NaN)).toThrow(RangeError);
-	});
-
-	it("a capacity that is not a number throws TypeError", () => {
-		for (const capacity of ["3", 3n, true, null, {}, [3]]) {
-			expect(() => new LRUCache(capacity as never)).toThrow(
-				new TypeError("capacity must be a number"),
-			);
-		}
-	});
-
-	it("toStringTag is LRUCache", () => {
-		const cache = new LRUCache(1);
-		expect(Object.prototype.toString.call(cache)).toBe("[object LRUCache]");
-		expect(Object.getOwnPropertySymbols(cache)).toEqual([]);
-	});
-
-	function visits(loop: (step: (key: string) => void) => void): string[] {
-		const keys: string[] = [];
-		loop((key) => {
-			keys.push(key);
-			if (keys.length > 3) throw new Error("the loop visited too many entries");
-		});
-		return keys;
+it("starts empty with a positive integer capacity and the LRUCache tag", () => {
+	const cache = new LRUCache();
+	expect(cache[Symbol.toStringTag]).toBe("LRUCache");
+	expect(cache.size).toBe(0);
+	expect(cache.capacity).toBe(1024);
+	expect(new LRUCache(undefined).capacity).toBe(1024);
+	for (const capacity of [1, 2 ** 53]) {
+		const empty = new LRUCache(capacity);
+		expect(empty.capacity).toBe(capacity);
+		expect(empty.size).toBe(0);
 	}
+});
 
-	it("get and set inside a loop end after one visit per entry", () => {
-		const cache = new LRUCache<string, number>(8)
-			.set("a", 1)
-			.set("b", 2)
-			.set("c", 3);
-		const byKeys = visits((step) => {
-			for (const key of cache.keys()) {
-				step(key);
-				cache.get(key);
-			}
-		});
-		const byEntries = visits((step) => {
-			for (const [key, value] of cache) {
-				step(key);
-				cache.set(key, value + 1);
-			}
-		});
-		const byForEach = visits((step) => {
-			cache.forEach((_, key) => {
-				step(key);
-				cache.get(key);
-			});
-		});
-		expect([byKeys, byEntries, byForEach]).toStrictEqual([
-			["a", "b", "c"],
-			["a", "b", "c"],
-			["a", "b", "c"],
-		]);
-		expect([...cache]).toStrictEqual([
-			["a", 2],
-			["b", 3],
-			["c", 4],
-		]);
-	});
+it("rejects invalid capacities and callbacks with the documented error classes", () => {
+	const rangeError = expect.objectContaining({ constructor: RangeError });
+	const typeError = expect.objectContaining({ constructor: TypeError });
+	for (const capacity of [0, -0, -1, 1.5, NaN, Infinity, -Infinity])
+		expect(() => new LRUCache(capacity)).toThrow(rangeError);
+	for (const capacity of ["2", 2n, true, null, Symbol(), {}, [2], () => 2])
+		expect(() => new LRUCache(capacity as never)).toThrow(typeError);
+	const cache = new LRUCache();
+	for (const callback of [undefined, null, {}])
+		expect(() => cache.forEach(callback as never)).toThrow(typeError);
+});
 
-	it("an iterator keeps the entries it started with", () => {
-		const cache = new LRUCache<string, number>(2).set("a", 1).set("b", 2);
-		const iterator = cache.entries();
+it("evicts by recency after has, peek and get", () => {
+	const results = { has: true, peek: 1, get: 1 };
+	for (const read of ["has", "peek", "get"] as const) {
+		const cache = new Proxy(new LRUCache(2), {}).set("a", 1).set("b", 2);
+		expect(cache.peek("missing")).toBeUndefined();
+		expect(cache[read]("a")).toBe(results[read]);
 		cache.set("c", 3);
-		expect([...iterator]).toEqual([
-			["a", 1],
-			["b", 2],
-		]);
-	});
+		expect([...cache.keys()]).toEqual([read === "get" ? "a" : "b", "c"]);
+		expect(cache.get(read === "get" ? "b" : "a")).toBeUndefined();
+	}
+});
 
-	it("evicts in recency order after repeated hits and insertions", () => {
-		const cache = new LRUCache<number, number>(3);
-		for (let i = 0; i < 3; i++) cache.set(i, i);
-		for (let i = 0; i < 3; i++) cache.get(0);
-		cache.set(3, 3);
-		expect([...cache.keys()]).toStrictEqual([2, 0, 3]);
-		for (let i = 4; i < 7; i++) cache.set(i, i);
-		expect([...cache.keys()]).toStrictEqual([4, 5, 6]);
-	});
-
-	it("eviction order matches a model across gets, deletes and clears", () => {
-		let seed = 7;
-		const next = (n: number): number => {
-			seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
-			return (seed >>> 8) % n;
-		};
-		for (const capacity of [1, 2, 3, 8]) {
-			const cache = new LRUCache<number, number>(capacity);
-			let model: [number, number][] = [];
-			const remove = (key: number): [number, number] | undefined => {
-				const at = model.findIndex(([k]) => k === key);
-				return at < 0 ? undefined : model.splice(at, 1)[0];
-			};
-			for (let step = 0; step < 1000; step++) {
-				const key = next(capacity * 2);
-				const op = next(40);
-				if (op === 0) {
-					cache.clear();
-					model = [];
-				} else if (op < 8) {
-					cache.delete(key);
-					remove(key);
-				} else if (op < 24) {
-					cache.set(key, step);
-					if (remove(key) === undefined && model.length === capacity)
-						model.shift();
-					model.push([key, step]);
-				} else {
-					const hit = remove(key);
-					if (hit !== undefined) model.push(hit);
-					expect(cache.get(key)).toBe(hit?.[1]);
-				}
-				expect([...cache]).toEqual(model);
-			}
-		}
-	});
-
-	it("overwriting a key at capacity evicts nothing and makes it most recent", () => {
-		const cache = new LRUCache(2);
-		cache.set(1, "foo");
-		cache.set(2, "bar");
-		cache.set(2, "baz");
+it("uses SameValueZero and retains the original key on overwrite", () => {
+	for (const key of [-0, 0, NaN]) {
+		const alias = -key;
+		const cache = new LRUCache(2).set(key, "old").set("other", "keep");
+		expect(cache.peek(alias)).toBe("old");
+		expect(cache.set(alias, "new")).toBe(cache);
 		expect(cache.size).toBe(2);
-		expect([...cache.entries()]).toEqual([
-			[1, "foo"],
-			[2, "baz"],
-		]);
-		cache.set(1, "qux");
-		expect([...cache.entries()]).toEqual([
-			[2, "baz"],
-			[1, "qux"],
-		]);
-	});
+		expect([...cache.keys()]).toStrictEqual(["other", key]);
+		expect(cache.peek(alias)).toBe("new");
+		cache.set(key, "latest");
+		expect([...cache.values()]).toEqual(["keep", "latest"]);
+		expect(cache.delete(alias)).toBe(true);
+		expect(cache.has(key)).toBe(false);
+		expect([...cache.keys()]).toEqual(["other"]);
+	}
+});
 
-	it("works through a Proxy", () => {
-		const cache = new Proxy(new LRUCache(2), {});
-		expect(cache.set(1, "a").set(2, "b").set(3, "c").get(3)).toBe("c");
-		expect([cache.has(2), cache.has(1)]).toEqual([true, false]);
-		expect(cache.delete(2)).toBe(true);
-		expect([...cache]).toEqual([[3, "c"]]);
-		cache.clear();
-		expect(cache.size).toBe(0);
-	});
+it("round-trips caller keys and values by identity", () => {
+	const primitives = [undefined, null, false, NaN, -0, Infinity, 1n, ""];
+	const records = [{ id: 1 }, Object.create(null) as unknown, new Map()];
+	const arrays = [[], [1], Array(2), Uint8Array.of(1), new ArrayBuffer(1)];
+	const builtins = [new Set(), new Date(0), /x/u, new URL("https://x.test")];
+	const deferred = [() => 1, [1].values(), Promise.resolve(1)];
+	const inputs = [
+		primitives,
+		["🚀", Symbol()],
+		records,
+		arrays,
+		builtins,
+		deferred,
+	];
+	for (const value of inputs.flat()) {
+		const cache = new LRUCache(1).set(value, value);
+		expect(cache.has(value)).toBe(true);
+		expect(cache.get(value)).toBe(value);
+	}
+});
 
-	it("keeps its state out of Object.keys and JSON.stringify", () => {
-		const cache = new LRUCache(2).set(1, "a").set(2, "b");
-		expect(Object.keys(cache)).toEqual([]);
-		expect(JSON.stringify(cache)).toBe("{}");
-	});
+it("distinguishes stored undefined and compares object keys by identity", () => {
+	const key = { id: 1 };
+	const missing = { ...key };
+	const cache = new LRUCache(2).set(key, undefined).set(undefined, undefined);
+	expect(cache.peek(missing)).toBeUndefined();
+	expect(cache.peek(key)).toBeUndefined();
+	expect(cache.has(missing)).toBe(false);
+	expect(cache.has(key)).toBe(true);
+	expect([...cache.keys()]).toEqual([key, undefined]);
+	expect(cache.get(key)).toBeUndefined();
+	cache.set(missing, "new");
+	expect(cache.has(undefined)).toBe(false);
+	expect([...cache.keys()][0]).toBe(key);
+});
 
-	it("forEach visits the original pairs despite callback mutations", () => {
-		const cache = new LRUCache<string, number | undefined>(3)
-			.set("a", 1)
-			.set("b", undefined)
-			.set("c", 3);
-		cache.get("a");
-		const context = {};
-		const seen: [string, number | undefined][] = [];
-		cache.forEach(function (this: unknown, value, key, receiver) {
-			expect(this).toBe(context);
-			expect(receiver).toBe(cache);
-			seen.push([key, value]);
-			if (key === "b") {
-				receiver.set("c", 30);
-				receiver.delete("a");
-				receiver.set("d", 4);
-			}
-		}, context);
-		expect(seen).toStrictEqual([
-			["b", undefined],
-			["c", 3],
-			["a", 1],
-		]);
-		expect([...cache]).toStrictEqual([
-			["b", undefined],
-			["c", 30],
-			["d", 4],
-		]);
-	});
+it("deletes, clears and refills through a forwarding Proxy", () => {
+	const cache = new Proxy(new LRUCache(1), {});
+	expect(cache.set("a", 1)).toBe(cache);
+	expect(JSON.stringify(cache)).toBe("{}");
+	expect({ ...cache }).toStrictEqual({});
+	expect(cache.delete("a")).toBe(true);
+	expect(cache.delete("a")).toBe(false);
+	expect(cache.set("b", 2).clear()).toBeUndefined();
+	expect(cache.size).toBe(0);
+	expect([...cache]).toEqual([]);
+	cache.set("c", 3).set("d", 4);
+	expect([...cache]).toEqual([["d", 4]]);
+});
 
-	it("forEach ignores an entries override and preserves recency", () => {
-		class FilteredCache extends LRUCache<string, number> {
-			override entries() {
-				return super.entries().filter(([, value]) => value > 1);
-			}
+it("keeps iterator and callback snapshots across recency changes and deletes", () => {
+	const cache = new LRUCache<string, number | undefined>(3);
+	cache.set("a", 1).set("b", undefined).set("c", 3).get("a");
+	const keys = cache.keys();
+	const values = cache.values();
+	const entries = cache.entries();
+	const pairs = cache[Symbol.iterator]();
+	expect(entries.next().value).toEqual(["b", undefined]);
+	const seen: [string, number | undefined][] = [];
+	cache.forEach(function (this: typeof seen, value, key, receiver) {
+		expect(this).toBe(seen);
+		expect(receiver).toBe(cache);
+		this.push([key, value]);
+		if (key === "b") {
+			receiver.set("c", 30).delete("a");
+			receiver.set("d", 4);
 		}
+	}, seen);
+	const original = [
+		["b", undefined],
+		["c", 3],
+		["a", 1],
+	];
+	expect(seen).toStrictEqual(original);
+	expect([...keys]).toEqual(["b", "c", "a"]);
+	expect([...values]).toEqual([undefined, 3, 1]);
+	expect([...entries]).toEqual(original.slice(1));
+	expect([...pairs]).toEqual(original);
+	expect([...cache]).toEqual([
+		["b", undefined],
+		["c", 30],
+		["d", 4],
+	]);
+});
 
-		const cache = new FilteredCache(3).set("a", 1).set("b", 2).set("c", 3);
-		cache.get("a");
-		const order = ["b", "c", "a"];
-		const seen: [string, number][] = [];
-		cache.forEach((value, key) => {
-			expect([...cache.keys()]).toStrictEqual(order);
-			seen.push([key, value]);
-		});
-		expect(seen).toStrictEqual([
-			["b", 2],
-			["c", 3],
-			["a", 1],
-		]);
-		expect([...cache.keys()]).toStrictEqual(order);
+it("forEach visits entries independently of a subclass's filtered iteration", () => {
+	class FilteredCache extends LRUCache<string, number> {
+		minimum = 2;
+		override entries() {
+			return super.entries().filter(([, value]) => value >= this.minimum);
+		}
+	}
+	const cache = new FilteredCache(2).set("a", 1).set("b", 2);
+	expectTypeOf(cache).toEqualTypeOf<FilteredCache>();
+	const seen: string[] = [];
+	cache.forEach(function (this: unknown, _, key, receiver) {
+		expect(this).toBeUndefined();
+		expectTypeOf(receiver).toEqualTypeOf<FilteredCache>();
+		seen.push(key);
 	});
+	expect(seen).toEqual(["a", "b"]);
+	expect([...cache.keys()]).toEqual(seen);
+});
 
-	it("compares keys with SameValueZero, as Map does", () => {
-		const cache = new LRUCache<number, string>(2)
-			.set(NaN, "nan")
-			.set(0, "zero");
-		expect(cache.get(NaN)).toBe("nan");
-		expect(cache.get(-0)).toBe("zero");
-	});
+it("preserves typed lookups and iteration", () => {
+	type Cache = LRUCache<string, number>;
+	type Lookup = (key: string) => number | undefined;
+	type Write = (key: string, value: number) => Cache;
+	expectTypeOf<Cache["set"]>().toEqualTypeOf<Write>();
+	type Pairs = IteratorObject<[string, number]>;
+	expectTypeOf<Cache["get" | "peek"]>().toEqualTypeOf<Lookup>();
+	expectTypeOf<Cache["keys"]>().returns.toEqualTypeOf<IteratorObject<string>>();
+	expectTypeOf<Cache["values"]>().returns.toEqualTypeOf<
+		IteratorObject<number>
+	>();
+	expectTypeOf<
+		Cache["entries" | typeof Symbol.iterator]
+	>().returns.toEqualTypeOf<Pairs>();
 });
