@@ -60,24 +60,7 @@ describe("depth guard", () => {
 		);
 	});
 
-	it("turns an engine stack overflow into the depth error", () => {
-		const overflow = new RangeError("Maximum call stack size exceeded");
-		expect(() =>
-			guardDepth(() => {
-				throw overflow;
-			}),
-		).toThrow(new RangeError(DEPTH_ERROR, { cause: overflow }));
-		const spiderMonkey = Object.assign(new Error("too much recursion"), {
-			name: "InternalError",
-		});
-		expect(() =>
-			guardDepth(() => {
-				throw spiderMonkey;
-			}),
-		).toThrow(new RangeError(DEPTH_ERROR, { cause: spiderMonkey }));
-	});
-
-	it("lets errors other than a stack overflow through", () => {
+	it("lets errors through", () => {
 		const other = Object.assign(new Error("out of range"), {
 			name: "InternalError",
 		});
@@ -96,6 +79,24 @@ describe("depth guard", () => {
 			}),
 		).toThrow("stop");
 		expect(guardDepth(() => descend(MAX_DEPTH))).toBe(MAX_DEPTH);
+	});
+
+	it("restores the outer depth when a nested guard exits early", () => {
+		guardDepth(() => {
+			enterDepth();
+			try {
+				expect(() =>
+					guardDepth(() => {
+						enterDepth();
+						throw new Error("stop");
+					}),
+				).toThrow("stop");
+				expect(descend(MAX_DEPTH - 1)).toBe(MAX_DEPTH - 1);
+				expect(() => descend(MAX_DEPTH)).toThrow(new RangeError(DEPTH_ERROR));
+			} finally {
+				exitDepth();
+			}
+		});
 	});
 
 	it("counts a walk started inside another from the outer depth", () => {

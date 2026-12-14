@@ -1,7 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { hash } from "../src/hash/hash.ts";
-import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { isEqual, isEqualWith, omit } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
@@ -593,15 +592,14 @@ describe("isEqual", () => {
 		expect(isEqual(nest(5), nest(5))).toBe(true);
 	});
 
-	it("turns an engine stack overflow into the depth RangeError", () => {
+	it("propagates the caller error", () => {
+		const error = overflow();
 		const deep = {
 			get a(): never {
-				throw overflow();
+				throw error;
 			},
 		};
-		expect(() => isEqual([deep], [{ a: 1 }])).toThrow(
-			new RangeError(DEPTH_ERROR),
-		);
+		expect(() => isEqual([deep], [{ a: 1 }])).toThrow(error);
 		expect(isEqual(nest(1000), nest(1000))).toBe(true);
 	});
 });
@@ -767,13 +765,14 @@ describe("isEqualWith", () => {
 		);
 	});
 
-	it("turns an engine stack overflow in the customizer into the depth RangeError", () => {
+	it("propagates the caller error", () => {
+		const error = overflow();
 		const customizer = (a: unknown) => {
-			if (a === "deep") throw overflow();
+			if (a === "deep") throw error;
 			return undefined;
 		};
 		expect(() => isEqualWith([["deep"]], [["deep"]], customizer)).toThrow(
-			new RangeError(DEPTH_ERROR),
+			error,
 		);
 		expect(isEqualWith(nest(1000), nest(1000), () => undefined)).toBe(true);
 	});

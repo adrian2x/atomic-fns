@@ -26,28 +26,15 @@ export function exitDepth(): void {
 	depth--;
 }
 
-function isStackOverflow(e: unknown): boolean {
-	if (!(e instanceof Error)) return false;
-	if (e instanceof RangeError)
-		return e.message.includes("Maximum call stack size exceeded");
-	return e.name === "InternalError" && e.message.includes("too much recursion");
-}
-
 /**
- * Run the outermost call of a walk. If an engine stack overflow occurs inside it (which a deep walk
- * can still hit on a small stack), it is converted into the same `RangeError` that
- * {@link enterDepth} throws, and the depth count is reset. A call made while another walk is
- * already running (such as a customizer that calls `isEqual`) runs `fn` directly.
+ * Run a walk with the current depth and restore it on exit, including when a reentrant walk throws.
  */
 export function guardDepth<T>(fn: () => T): T {
-	if (depth !== 0) return fn();
+	const savedDepth = depth;
 	try {
 		return fn();
-	} catch (e) {
-		if (isStackOverflow(e)) throw new RangeError(DEPTH_ERROR, { cause: e });
-		throw e;
 	} finally {
-		depth = 0;
+		depth = savedDepth;
 	}
 }
 

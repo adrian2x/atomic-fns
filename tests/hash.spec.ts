@@ -6,7 +6,6 @@ import {
 	hashString,
 	stableStringify,
 } from "../src/hash/index.ts";
-import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { cloneDeep } from "../src/object/cloneDeep.ts";
 import { isEqual, isEqualWith } from "../src/object/isEqual.ts";
 import { sparse } from "./sparse.ts";
@@ -603,15 +602,14 @@ describe("stableStringify", () => {
 		expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
 	});
 
-	it("turns an engine stack overflow into the depth RangeError and keeps working after it", () => {
+	it("propagates the caller error and keeps working after it", () => {
+		const error = new RangeError("Maximum call stack size exceeded");
 		const overflow = {
 			toJSON() {
-				throw new RangeError("Maximum call stack size exceeded");
+				throw error;
 			},
 		};
-		expect(() => stableStringify([[overflow]])).toThrow(
-			new RangeError(DEPTH_ERROR),
-		);
+		expect(() => stableStringify([[overflow]])).toThrow(error);
 		let deep: unknown[] = [];
 		for (let i = 0; i < 999; i++) deep = [deep];
 		expect(stableStringify(deep)).toBe(
