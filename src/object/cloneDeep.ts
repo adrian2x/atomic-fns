@@ -64,10 +64,40 @@ type CopyMode = "all" | "array" | "map" | "set" | "regexp" | "symbols";
 type CloneSteps = Generator<object, void, unknown>;
 
 interface CloneFrame {
-	readonly parent: CloneFrame | undefined;
 	readonly out: object;
-	readonly steps: CloneSteps | undefined;
+	readonly parent: CloneFrame | undefined;
+	readonly src: object | undefined;
+	readonly mode: CopyMode;
 	readonly resumeView: (() => CloneFrame) | undefined;
+	steps: CloneSteps | undefined;
+	keys: (string | symbol)[] | undefined;
+	offset: number;
+	pendingKey: PropertyKey | undefined;
+	indices: ArrayIndexCursor | undefined;
+	arrayLength: number;
+}
+
+function createFrame(
+	out: object,
+	parent: CloneFrame | undefined,
+	src?: object,
+	mode: CopyMode = "all",
+	steps?: CloneSteps,
+	resumeView?: () => CloneFrame,
+): CloneFrame {
+	return {
+		out,
+		parent,
+		src,
+		mode,
+		resumeView,
+		steps,
+		keys: undefined,
+		offset: 0,
+		pendingKey: undefined,
+		indices: undefined,
+		arrayLength: 0,
+	};
 }
 
 interface PendingView {
@@ -105,31 +135,14 @@ function isArrayExtra(key: string | symbol): boolean {
 	return typeof key === "symbol" || !isCanonicalArrayIndex(key);
 }
 
-// Each suspension keeps the current read or iterator open until its child is copied.
-function* copyContents(
+// Keep native iterators open until their current child is copied.
+function* copyIntrinsicContents(
 	src: object,
 	out: object,
 	copies: Copies,
-	mode: CopyMode,
+	mode: "map" | "set" | "regexp",
 ): CloneSteps {
 	switch (mode) {
-		case "array": {
-			const list = src as unknown[];
-			const array = out as unknown[];
-			const length = list.length;
-			const indices = new ArrayIndexCursor(list, list.length);
-			for (
-				let index = indices.nextOwnIndex();
-				index !== undefined;
-				index = indices.nextOwnIndex()
-			) {
-				const value = list[index];
-				defineValue(array, index, isObject(value) ? yield value : value);
-			}
-			if (array.length < length)
-				growArray(array, length, Object.keys(array).length);
-			break;
-		}
 		case "map":
 			for (const [key, value] of mapEntries.call(src) as MapIterator<
 				[unknown, unknown]
@@ -155,27 +168,71 @@ function* copyContents(
 			break;
 		}
 	}
+}
+
+function nextPropertyChild(
+	frame: CloneFrame,
+	src: object,
+	result: unknown,
+): object | undefined {
+	const { out, mode, pendingKey } = frame;
+	if (pendingKey !== undefined) defineValue(out, pendingKey, result);
+
+	if (frame.keys === undefined) {
+		if (mode === "array") {
+			const list = src as unknown[];
+			const array = out as unknown[];
+			// Growth and the index cursor take separate length reads, before any values.
+			if (frame.indices === undefined) {
+				frame.arrayLength = list.length;
+				frame.indices = new ArrayIndexCursor(list, list.length);
+			}
+			const indices = frame.indices;
+			for (
+				let index = indices.nextOwnIndex();
+				index !== undefined;
+				index = indices.nextOwnIndex()
+			) {
+				const value = list[index];
+				if (isObject(value)) {
+					frame.pendingKey = index;
+					return value;
+				}
+				defineValue(array, index, value);
+			}
+			if (array.length < frame.arrayLength)
+				growArray(array, frame.arrayLength, Object.keys(array).length);
+		}
+		frame.keys =
+			mode === "symbols"
+				? Object.getOwnPropertySymbols(src).filter((key) =>
+						isEnumerable(src, key),
+					)
+				: snapshotEnumerableKeys(
+						src,
+						mode === "array" ? isArrayExtra : undefined,
+					);
+	}
 
 	const record = src as Record<PropertyKey, unknown>;
-	const keys =
-		mode === "symbols"
-			? Object.getOwnPropertySymbols(src).filter((key) =>
-					isEnumerable(src, key),
-				)
-			: snapshotEnumerableKeys(
-					src,
-					mode === "array" ? isArrayExtra : undefined,
-				);
-	for (const key of keys) {
+	const keys = frame.keys;
+	for (let offset = frame.offset; offset < keys.length; offset++) {
+		const key = keys[offset];
 		if (!isEnumerable(src, key)) continue;
 		const value = record[key];
-		defineValue(out, key, isObject(value) ? yield value : value);
+		if (isObject(value)) {
+			frame.offset = offset + 1;
+			frame.pendingKey = key;
+			return value;
+		}
+		defineValue(out, key, value);
 	}
+	return undefined;
 }
 
 // Keep internal continuations private even if a getter patches the generator prototype.
 const stepsPrototype = Object.getPrototypeOf(
-	copyContents.prototype,
+	copyIntrinsicContents.prototype,
 ) as CloneSteps;
 const advanceSteps: (
 	steps: CloneSteps,
@@ -201,19 +258,16 @@ function registerFrame(
 	resumeView?: () => CloneFrame,
 ): CloneFrame {
 	copies.set(src, out);
-	return {
-		parent,
+	return createFrame(
 		out,
-		steps: copyContents(src, out, copies, mode),
+		parent,
+		src,
+		mode,
+		mode === "map" || mode === "set" || mode === "regexp"
+			? copyIntrinsicContents(src, out, copies, mode)
+			: undefined,
 		resumeView,
-	};
-}
-
-function completedFrame(
-	out: object,
-	parent: CloneFrame | undefined,
-): CloneFrame {
-	return { parent, out, steps: undefined, resumeView: undefined };
+	);
 }
 
 function copyBufferBytes(src: ArrayBufferLike): ArrayBufferLike {
@@ -250,7 +304,7 @@ function openBuffer(
 	const known = buffers.get(src);
 	if (known !== undefined) {
 		return view === undefined
-			? completedFrame(known, parent)
+			? createFrame(known, parent)
 			: openView(view, known, copies, parent);
 	}
 	const out = copyBufferBytes(src);
@@ -272,7 +326,7 @@ function openBuffer(
 		);
 	}
 	return view === undefined
-		? completedFrame(out, parent)
+		? createFrame(out, parent)
 		: openView(view, out, copies, parent);
 }
 
@@ -284,7 +338,7 @@ function openView(
 ): CloneFrame {
 	// The buffer's own keys can lead back to this view, in which case it has already been copied.
 	const known = copies.get(src) as object | undefined;
-	if (known !== undefined) return completedFrame(known, parent);
+	if (known !== undefined) return createFrame(known, parent);
 	copies.pendingViews?.delete(src);
 	const available = typedArrayElementCount(new Uint8Array(buffer)) - byteOffset;
 	const offset = available < 0 ? 0 : byteOffset;
@@ -388,7 +442,7 @@ function openFrame(
 				);
 			}
 			default:
-				return completedFrame(src, parent);
+				return createFrame(src, parent);
 		}
 	} catch (error) {
 		exitDepth();
@@ -404,13 +458,17 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 	let result: unknown;
 	try {
 		for (;;) {
-			const step =
-				frame.steps === undefined
-					? undefined
-					: advanceSteps(frame.steps, result);
-			if (step !== undefined && !step.done) {
-				result = copies.get(step.value);
-				if (result === undefined) frame = openFrame(step.value, copies, frame);
+			let child: object | undefined;
+			if (frame.steps !== undefined) {
+				const step = advanceSteps(frame.steps, result);
+				if (step.done) frame.steps = undefined;
+				else child = step.value;
+			}
+			if (child === undefined && frame.src !== undefined)
+				child = nextPropertyChild(frame, frame.src, result);
+			if (child !== undefined) {
+				result = copies.get(child);
+				if (result === undefined) frame = openFrame(child, copies, frame);
 				continue;
 			}
 			if (frame.resumeView !== undefined) {

@@ -137,6 +137,116 @@ describe("cloneDeep", () => {
 		expect(copy.get(key)).not.toBe(value);
 	});
 
+	it("keeps private extra-key snapshots independent of array iterators", () => {
+		const iterate = Array.prototype[Symbol.iterator];
+		const source = new Proxy(
+			{ first: { id: 1 }, [tag]: 2 },
+			{
+				ownKeys() {
+					Array.prototype[Symbol.iterator] = function () {
+						return iterate.call(
+							this.length === 1 && this[0] === "first" ? [] : this,
+						);
+					};
+					return [tag, "first"];
+				},
+			},
+		);
+		let copy: typeof source;
+		try {
+			copy = cloneDeep(source);
+		} finally {
+			Array.prototype[Symbol.iterator] = iterate;
+		}
+		expect(Reflect.ownKeys(copy)).toEqual(["first", tag]);
+		expect(copy.first).toEqual({ id: 1 });
+		expect(copy[tag]).toBe(2);
+	});
+
+	it("keeps interleaved extra keys private from wrapped built-ins", () => {
+		const filter = Array.prototype.filter;
+		const defineProperty = Object.defineProperty;
+		let captured: unknown[] | undefined;
+		const source = new Proxy(
+			{
+				get first() {
+					if (captured !== undefined) captured.length = 0;
+					return 1;
+				},
+				second: 2,
+				[tag]: 3,
+			},
+			{
+				ownKeys() {
+					return [tag, "first", "second"];
+				},
+			},
+		);
+		let copy: typeof source;
+		Array.prototype.filter = function (
+			this: unknown[],
+			...args: Parameters<typeof filter>
+		) {
+			if (this[0] === tag && this[1] === "first" && this[2] === "second") {
+				captured = this;
+			}
+			return Reflect.apply(filter, this, args);
+		};
+		Object.defineProperty = new Proxy(defineProperty, {
+			apply(target, receiver, args) {
+				if (Array.isArray(args[0]) && args[2].value === tag) {
+					captured = args[0];
+					return args[0];
+				}
+				return Reflect.apply(target, receiver, args);
+			},
+		});
+		try {
+			copy = cloneDeep(source);
+		} finally {
+			Object.defineProperty = defineProperty;
+			Array.prototype.filter = filter;
+		}
+		expect(Reflect.ownKeys(copy)).toEqual(["first", "second", tag]);
+		expect(copy).toEqual({ first: 1, second: 2, [tag]: 3 });
+		expect(captured).toBeUndefined();
+	});
+
+	it("closes the native iterator when a nested property throws", () => {
+		const failure = new Error("getter failure");
+		const source = new Map([
+			[
+				"key",
+				[
+					{
+						get leaf(): never {
+							throw failure;
+						},
+					},
+				],
+			],
+		]);
+		const prototype = Object.getPrototypeOf(source.entries()) as object;
+		let closed = 0;
+		Object.defineProperty(prototype, "return", {
+			configurable: true,
+			value() {
+				closed++;
+				throw new Error("iterator close failure");
+			},
+		});
+		let thrown: unknown;
+		try {
+			cloneDeep(source);
+		} catch (error) {
+			thrown = error;
+		} finally {
+			Reflect.deleteProperty(prototype, "return");
+		}
+		expect(thrown).toBe(failure);
+		expect(closed).toBe(1);
+	});
+
 	it("copies Set members, Dates, RegExps and boxed primitives", () => {
 		const member = { m: 1 };
 		const [copied] = cloneDeep(new Set([member]));

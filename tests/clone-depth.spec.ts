@@ -105,13 +105,36 @@ test("cloneDeep finishes the indexed walk before snapshotting array extras", () 
 	let lengthReads = 0;
 	const proxy = new Proxy(source, {
 		get(target, key, receiver) {
-			if (key === "length") return ++lengthReads === 1 ? 4 : 2;
+			if (key === "length") {
+				reads.push("length");
+				return ++lengthReads === 1 ? 4 : 2;
+			}
 			return Reflect.get(target, key, receiver);
+		},
+		getOwnPropertyDescriptor(target, key) {
+			reads.push(`own ${String(key)}`);
+			return Reflect.getOwnPropertyDescriptor(target, key);
+		},
+		ownKeys(target) {
+			reads.push("own keys");
+			return Reflect.ownKeys(target);
 		},
 	});
 	const copy = cloneDeep(proxy);
 	expect(lengthReads).toBe(2);
-	expect(reads).toEqual(["index", "inner", "extra"]);
+	expect(reads).toEqual([
+		"length",
+		"length",
+		"own 0",
+		"index",
+		"inner",
+		"own 1",
+		"own keys",
+		"own length",
+		"own extra",
+		"own extra",
+		"extra",
+	]);
 	expect(copy).toHaveLength(4);
 	expect(copy[0]).toEqual({ inner: 1 });
 	expect(copy[1]).toBe("new");

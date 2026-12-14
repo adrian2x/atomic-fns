@@ -20,6 +20,8 @@ export function enumerableKeys(value: object): (string | symbol)[] {
 	];
 }
 
+const defineProperty = Object.defineProperty;
+
 /** Captures own enumerable keys before value reads, with strings before symbols. */
 export function snapshotEnumerableKeys(
 	value: object,
@@ -27,18 +29,28 @@ export function snapshotEnumerableKeys(
 ): (string | symbol)[] {
 	let sawSymbol = false;
 	let interleaved = false;
-	const keys = Reflect.ownKeys(value).filter((key) => {
-		if (include !== undefined && !include(key)) return false;
-		if (!isEnumerable(value, key)) return false;
+	const keys = Reflect.ownKeys(value);
+	let kept = 0;
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
+		if (include !== undefined && !include(key)) continue;
+		if (!isEnumerable(value, key)) continue;
 		if (typeof key === "symbol") sawSymbol = true;
 		else if (sawSymbol) interleaved = true;
-		return true;
-	});
-	if (!interleaved) return keys;
-	return [
-		...keys.filter((key) => typeof key === "string"),
-		...keys.filter((key) => typeof key === "symbol"),
-	];
+		keys[kept++] = key;
+	}
+	if (kept !== keys.length) keys.length = kept;
+	if (interleaved) {
+		const symbols: symbol[] = [];
+		let offset = 0;
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i];
+			if (typeof key === "string") keys[offset++] = key;
+			else defineProperty(symbols, symbols.length, { value: key });
+		}
+		for (let i = 0; i < symbols.length; i++) keys[offset++] = symbols[i];
+	}
+	return keys;
 }
 
 /**
