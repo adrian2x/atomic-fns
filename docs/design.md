@@ -8,19 +8,19 @@ Every export is available from both the root (`import { Decimal, keys, Heap } fr
 |---|---|
 | `atomic-fns/collections` | iteration over every collection shape, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect |
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
-| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash`, `atomic-fns/encoding`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs, hashing, encoding and type checks |
+| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs, hashing and type checks |
 
 Supported runtimes are Node 26.15.0 or later, Deno 2.9.9 or later, Bun 1.4.5 or later, and browser pages and workers with December 2026 Baseline Newly Available features. Published types require TypeScript 7 or later.
 
 ## Rules
 
-1. **The platform first.** A helper exists only when no single native call does the same job in every supported runtime. When the platform ships the feature everywhere, the helper is deleted. When a runtime lacks the feature, the helper uses the native API where available and a portable fallback elsewhere; the fallback is removed once every supported runtime supports it. Code uses only portable primitives (`crypto.getRandomValues`, `crypto.subtle`, `TextEncoder`, `Intl`) and never `node:*` imports.
+1. **The platform first.** An equivalent API on any supported target can replace a wrapper. Availability can vary by runtime, version or browser context, so migration guidance identifies where an API is available and gives portable alternatives where deployment differs. Package code uses portable primitives and avoids runtime-specific imports.
 2. **Lodash names and intent, platform semantics.** A helper that replaces a lodash function keeps its name and purpose. Its parameters and edge cases follow the platform and the objects it operates on, rather than lodash's quirks: callbacks receive `(value, key, collection)` as in `Map.prototype.forEach`, equality uses SameValueZero as in `Map`, `Set` and `includes`, ordering follows `toSorted`, and errors are native. 100% lodash compatibility is not a goal. Lodash's iteratee shorthands (`'name'`, `{ active: true }`, `['a', 1]`) are not supported; every callback is a function.
 3. **No protocol.** There are no symbols, no `Comparable`, `Equatable` or `Rank` interfaces, no operator functions (`compare`, `eq`, `add`, ...), and no duck-typed method dispatch. Code never calls a method it did not define on a value it receives. Two helpers call methods by contract because that is what the caller asks for: `stableStringify` calls a value's own or inherited `toJSON` with its key, as `JSON.stringify` does, and `memoize` calls its `resolver` and the `has`, `get` and `set` methods of its replaceable `cache`.
 4. **Ordering is a parameter.** Sorted structures and `bisect` take a comparator `(a, b) => number`, and key helpers (`sortBy`, `orderBy`, `minBy`, `maxBy`) take key functions. The default comparator orders primitives only: numbers (NaN throws), bigints (compared exactly with numbers) and strings (by UTF-16 code units, as `<` does). In key helpers, `null` and `undefined` keys sort last. Anything else throws a `TypeError` asking for a comparator. Sorted structures treat `compare(a, b) === 0` as the same key.
 5. **Equality.** Membership checks, `uniq*`, `difference*` and the collections use SameValueZero. `isEqual` from `atomic-fns/object` compares structure, while `isEqualWith` and `uniqWith` take an equality function.
 6. **Value types are modeled on Temporal.** `Decimal` and `Currency` have `static compare(a, b)` for use with sorts and collections, along with the instance methods `compare`, `equals`, `lessThan`, `lessThanOrEqual`, `greaterThan`, `greaterThanOrEqual`, `toString`, `toJSON` and `toLocaleString`. Their `valueOf` throws `TypeError` so `<` and `+` cannot silently coerce them. They have no `clone`, `hash` or `Symbol.toPrimitive`.
-7. **Native errors.** `TypeError` is thrown for a value of the wrong type, and `RangeError` for a value out of range or in conflict (a bad index, a currency mismatch, division by zero, a depth limit). A helper that stands in for a native decoder throws what the native API throws: `fromBase64` and `fromHex` throw `SyntaxError` for malformed text, as `Uint8Array.fromBase64` and `Uint8Array.fromHex` do. There are no custom error classes.
+7. **Native errors.** `TypeError` is thrown for a value of the wrong type, and `RangeError` for a value out of range or in conflict (a bad index, a currency mismatch, division by zero, a depth limit). There are no custom error classes.
 8. **Hostile input.** Path reads treat `__proto__`, `constructor` and `prototype` segments as missing unless they are own data properties of a non-function object. `set` and `unset` refuse these segments unless they are own data properties of a plain object or array, and also refuse inherited intermediate steps. `set` writes a terminal `constructor` or `prototype` as an own data property, refusing existing own accessors and non-writable properties. `merge` defines these keys as own data properties and refuses to replace an own `constructor` function with an object. `defaultsDeep` fills `constructor` and `prototype` as own data properties, skips `__proto__` unless the target has a null prototype, and never descends into inherited values. Deep walks (`isEqual`, `isMatch`, `matches`, `cloneDeep`, `merge`, `defaultsDeep`, `omit`, `flattenObject`, `stableStringify`) handle cycles and throw a `RangeError` past 1000 levels of nesting instead of overflowing the stack; `flattenObject` and `stableStringify` throw `TypeError` on a cycle, as `JSON.stringify` does. `hash` reads at most 8 levels below the root and counts deeper structure only by its kind, so it never throws on deep input. Nothing allocates from an attacker-chosen length.
 9. **Small public surface.** Export what users call. Internals stay in `src/internal/` and are not exported. Every public export has JSDoc with an example. `npm run docs:lint` checks rendered example coverage for each entry point.
 
@@ -96,17 +96,58 @@ The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampli
 
 ### `atomic-fns/hash`
 
-`hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`), `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does) and `digest(algorithm, data)` (hex string over `crypto.subtle`; throws `TypeError` when `crypto.subtle` is missing).
+`hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`) and `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does).
 
 Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
-
-### `atomic-fns/encoding`
-
-The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The decoders return bytes and throw SyntaxError for malformed text. The helpers use native Uint8Array codecs where available and portable fallbacks elsewhere.
 
 ### `atomic-fns/is`
 
 `isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). `isError` uses `Error.isError` where available. Its object-tag fallback can accept a spoofed error tag and misses `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
+
+## Native bytes and cryptographic digests
+
+Replace `atomic-fns/encoding` imports with the native `Uint8Array` codecs. Encode text as UTF-8
+with `TextEncoder` and wrap a raw buffer with `new Uint8Array(buffer)`. For a typed array or
+`DataView`, use `new Uint8Array(view.buffer, view.byteOffset, view.byteLength)` to read its byte window.
+This assumes the view exposes its native buffer, offset and length. The 2.x helpers read the
+intrinsic getters even when an own property hid one of them. For such views, obtain the byte
+window from the original buffer and bounds before conversion.
+
+```ts
+const bytes = new TextEncoder().encode("hi");
+bytes.toBase64(); // "aGk="
+Uint8Array.fromBase64("aGk=").toHex(); // "6869"
+Uint8Array.fromHex("00ff").toHex(); // "00ff"
+const url = bytes.toBase64({ alphabet: "base64url", omitPadding: true });
+new TextDecoder().decode(Uint8Array.fromBase64(url, { alphabet: "base64url" })); // "hi"
+```
+
+Use `Parameters<Uint8Array["toBase64"]>[0]` and `Parameters<typeof Uint8Array.fromBase64>[1]`
+for the native option types.
+
+Replace the package's `digest` with `crypto.subtle.digest`, which requires a secure context in
+browsers. Convert its result to a `Uint8Array` for hex output. For the algorithm type, use
+`Parameters<SubtleCrypto["digest"]>[0]`.
+
+```ts
+const bytes = new TextEncoder().encode("hi");
+const hex = new Uint8Array(
+	await crypto.subtle.digest("SHA-256", bytes),
+).toHex();
+```
+
+For shared memory, copy the intended byte window into an ordinary `Uint8Array` before hashing.
+Here the three bytes starting at offset 1 contain the UTF-8 text `abc`.
+
+```ts
+const buffer = new SharedArrayBuffer(5);
+const sharedBytes = new Uint8Array(buffer, 1, 3);
+sharedBytes.set([97, 98, 99]);
+const bytes = new Uint8Array(sharedBytes);
+const hex = new Uint8Array(
+	await crypto.subtle.digest("SHA-256", bytes),
+).toHex();
+```
 
 ## `atomic-fns/decimal`
 

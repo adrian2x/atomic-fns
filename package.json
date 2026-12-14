@@ -1,7 +1,7 @@
 {
 	"name": "atomic-fns",
 	"version": "2.1.0",
-	"description": "Like Lodash, but for today's platform: collections, object paths, deep equality, decimals, sorted containers, ids, hashing and encoding, with no dependencies.",
+	"description": "Like Lodash, but for today's platform: collections, object paths, deep equality, decimals, sorted containers, ids and hashing, with no dependencies.",
 	"type": "module",
 	"sideEffects": false,
 	"exports": {
@@ -48,10 +48,6 @@
 		"./hash": {
 			"types": "./dist/hash/index.d.ts",
 			"default": "./dist/hash/index.js"
-		},
-		"./encoding": {
-			"types": "./dist/encoding/index.d.ts",
-			"default": "./dist/encoding/index.js"
 		},
 		"./is": {
 			"types": "./dist/is/index.d.ts",

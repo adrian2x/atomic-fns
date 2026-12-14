@@ -258,10 +258,6 @@ export function nativeTag(value: object): string | null {
 	return hasSlot(value, tag) ? tag : null;
 }
 
-export function isArrayBuffer(value: object): value is ArrayBuffer {
-	return nativeTag(value) === "[object ArrayBuffer]";
-}
-
 /** A view proves its backing store is one of the two buffer kinds, even without a tag. */
 export function isSharedBuffer(
 	value: ArrayBufferLike,

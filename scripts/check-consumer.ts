@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -211,6 +212,24 @@ pickBy(ranked, onlyNumber);
 omitBy(ranked, onlyNumber);
 `;
 
+const removedExportProbes = [
+	...[
+		"fromHex",
+		"fromBase64",
+		"toHex",
+		"toBase64",
+		"FromBase64Options",
+		"ToBase64Options",
+		"digest",
+		"DigestAlgorithm",
+	].map((name) => `export type { ${name} } from '${specifier(".")}'`),
+	...["digest", "DigestAlgorithm"].map(
+		(name) =>
+			`export type { ${name} as Hash_${name} } from '${specifier("./hash")}'`,
+	),
+	`export type * from '${specifier("./encoding")}'`,
+].map((probe) => `// @ts-expect-error Removed package API\n${probe}`);
+
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
 	const tarballs = join(work, "tarballs");
@@ -240,6 +259,12 @@ try {
 	if (!pack) throw new Error(`npm pack produced no tarball for ${pkg.name}`);
 	const app = join(work, "app");
 	installApp(app, { [pkg.name]: `file:${join(tarballs, pack.filename)}` });
+	if (pkg.name === "atomic-fns") {
+		const manifest = join(app, "node_modules", pkg.name, "package.json");
+		const installed = JSON.parse(readFileSync(manifest, "utf8"));
+		if (Object.hasOwn(installed.exports, "./encoding"))
+			throw new Error("The packed package still exports ./encoding");
+	}
 	const subpaths = Object.keys(pkg.exports);
 	const names = subpaths.map(specifier);
 	writeFileSync(
@@ -276,9 +301,12 @@ try {
 	});
 	writeFileSync(
 		join(app, "index.ts"),
-		[...lines, `export const entries = [${bindings.join(", ")}]`, ""].join(
-			"\n",
-		),
+		[
+			...lines,
+			...(pkg.name === "atomic-fns" ? removedExportProbes : []),
+			`export const entries = [${bindings.join(", ")}]`,
+			"",
+		].join("\n"),
 	);
 	const include = ["index.ts"];
 	if (pkg.name === "atomic-fns") {

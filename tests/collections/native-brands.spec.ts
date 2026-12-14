@@ -11,7 +11,6 @@ import {
 	isEqual,
 	size,
 	stableStringify,
-	toHex,
 	values,
 } from "../../src/index.ts";
 
@@ -298,12 +297,6 @@ it("propagates an error thrown while reading an untagged object's tag", () => {
 	expect(() => stableStringify(record)).toThrow("tag");
 });
 
-it("reads the bytes of an untagged buffer passed straight to toHex", () => {
-	expect(toHex(Object.setPrototypeOf(Uint8Array.of(9).buffer, null))).toBe(
-		"09",
-	);
-});
-
 it("defines cloned array elements past a proxy prototype without its traps", () => {
 	const source = Object.setPrototypeOf(
 		[1],
@@ -342,11 +335,7 @@ it("reads a Map moved onto an unrelated tagged class as that class, as in 2.0", 
 	expect(cloneDeep(moved)).toBe(moved);
 });
 
-it("reads bytes from a foreign buffer subclass with its own tag", () => {
-	const buffer = runInNewContext(
-		'new (class extends ArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1)',
-	) as ArrayBuffer;
-	expect(toHex(buffer)).toBe("00");
+it("clones a view of a foreign shared buffer subclass with its own tag", () => {
 	const shared = runInNewContext(
 		'const b = new (class extends SharedArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1); new Uint8Array(b)[0] = 7; b',
 	) as SharedArrayBuffer;

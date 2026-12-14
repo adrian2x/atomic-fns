@@ -301,16 +301,15 @@ at most 8 levels below the root, so deep, cyclic and huge sparse inputs do not t
 nesting-limit error. `hashString` uses FNV-1a over UTF-8.
 
 ```ts
-import { digest, hash, hashString, stableStringify } from "atomic-fns/hash";
+import { hash, hashString, stableStringify } from "atomic-fns/hash";
 
 hash({ page: 1, sort: "date" }) === hash({ sort: "date", page: 1 }); // true
 hashString("a"); // 3826002220
 stableStringify({ page: 1, filter: "paid" }); // '{"filter":"paid","page":1}'
-await digest("SHA-256", "abc"); // "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 ```
 
 `stableStringify` sorts object keys and calls `toJSON`, as `JSON.stringify` does. For a
-cryptographic digest, use `digest`.
+cryptographic digest, use `crypto.subtle.digest`.
 
 ### Type checks
 
@@ -644,9 +643,7 @@ positions unless an array hole triggers a full scan. `sampleSize` copies all val
 or when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
 differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
 
-## IDs and encoding
-
-### Generate IDs
+## IDs
 
 `uniqueId` in `atomic-fns/id` returns the next decimal string from a realm-wide counter, starting at
 `'1'`. It takes no prefix and ignores arguments passed at runtime, like `crypto.randomUUID`. Add a
@@ -669,26 +666,6 @@ It advances the timestamp by one millisecond when the sequence fills. A timestam
 
 `uuid` uses `crypto.randomUUID` when available and falls back to `crypto.getRandomValues` in
 insecure contexts. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
-
-### Encode bytes and UTF-8 strings
-
-`atomic-fns/encoding` provides base64, base64url and hex conversions. The encoders accept
-buffers, views and UTF-8 strings. The decoders return bytes and throw a SyntaxError for malformed
-text. Each helper uses the native Uint8Array codec where available and a portable fallback
-elsewhere.
-
-```ts
-import { fromBase64, fromHex, toBase64, toHex } from "atomic-fns/encoding";
-
-toBase64("hi"); // "aGk="
-toBase64(new Uint8Array([251, 255]), {
-	alphabet: "base64url",
-	omitPadding: true,
-}); // "-_8"
-fromBase64("aGk="); // new Uint8Array([104, 105])
-toHex(new Uint8Array([0, 255])); // "00ff"
-fromHex("00ff"); // new Uint8Array([0, 255])
-```
 
 ## Decimal
 

@@ -1,24 +1,27 @@
-import {
-	cloneDeep,
-	digest,
-	fromBase64,
-	fromHex,
-	hash,
-	isError,
-	SortedMap,
-	toBase64,
-	toHex,
-	truncate,
-	uuidv7,
-} from "../../dist/index.js";
+import * as hashExports from "../../dist/hash/index.js";
+import * as root from "../../dist/index.js";
+
+const { cloneDeep, hash, isError, SortedMap, truncate, uuidv7 } = root;
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
 		throw new Error(`Expected ${expected}, received ${actual}`);
 }
 
-equal(toHex(fromBase64(toBase64("hi"))), "6869");
-equal(toHex(fromHex("A0ff")), "a0ff");
+for (const [entry, exports, removed] of [
+	[
+		"atomic-fns",
+		root,
+		["fromBase64", "fromHex", "toBase64", "toHex", "digest"],
+	],
+	["atomic-fns/hash", hashExports, ["digest"]],
+]) {
+	for (const name of removed) {
+		if (Object.hasOwn(exports, name))
+			throw new Error(`${entry} still exports ${name}`);
+	}
+}
+
 const bytes = Uint8Array.of(0, 255);
 equal(bytes.toHex(), "00ff");
 equal(bytes.toBase64(), "AP8=");
@@ -42,8 +45,4 @@ equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);
 equal(isError(new TypeError()), true);
 equal(uuidv7() < uuidv7(), true);
-equal(
-	await digest("SHA-256", "abc"),
-	"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-);
 console.log("Runtime smoke passed");
