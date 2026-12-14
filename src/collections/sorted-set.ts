@@ -7,14 +7,13 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * set algebra (`union`, `intersection`, ...), though it has none of those methods itself. It
  * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
  * in O(log n), and range queries in O(log n + k) for k values. `clone` takes O(1) and `removeRange`
- * takes O(k log n) for k values removed in a nonempty range. Calling `add` with a value that the
- * comparator treats as equal keeps the value already in the set. The set treats `-0` as `+0` for
- * storage and all comparisons. With the default comparator, values are numbers, bigints or
- * strings: `NaN` throws `RangeError`, and `null`, `undefined` and other values throw `TypeError`.
- * Pass a comparator to order them.
+ * takes O(log n). Calling `add` with a value that the comparator treats as equal keeps the existing
+ * value. The set treats `-0` as `+0` for storage and all comparisons. With the default comparator,
+ * values are numbers, bigints or strings: `NaN` throws `RangeError`, and `null`, `undefined` and
+ * other values throw `TypeError`. Pass a comparator to order them.
  *
- * The comparator is called without a receiver. It must return finite numbers and return 0 when
- * a value is compared with itself.
+ * The comparator is called without a receiver. It must be pure, return finite numbers, and
+ * return 0 when a value is compared with itself.
  * On an empty set, point lookups validate the probe by comparing it with itself. Ordered lookups
  * also apply when native `Set` methods call this set's `has` method. For example,
  * `new Set(['x']).isSubsetOf(new SortedSet([1]))` throws `TypeError`.
@@ -152,11 +151,12 @@ export class SortedSet<T = unknown> {
 
 	/**
 	 * Remove values in `[from, to)`, including `to` only when `inclusiveEnd` is true.
-	 * If a comparison throws, the set stays unchanged. O(k log n) for k values removed
-	 * in a nonempty range.
+	 * All comparisons complete before the tree edit. If the comparator throws or changes this set
+	 * during a comparison, removal aborts and any writes by the comparator remain. O(log n).
 	 * @returns The number of values removed.
 	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds,
-	 * including `NaN` against a nonnumeric value in default order.
+	 * including `NaN` against a nonnumeric value in default order, or when the comparator changes
+	 * this set while finding the range.
 	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint.
 	 * @example
 	 * ```ts

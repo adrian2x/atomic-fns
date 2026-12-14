@@ -24,6 +24,7 @@ export function checkSortedMap<K, V>(map: SortedMap<K, V>): void {
 		throw new Error(`SortedMap invariant violated: ${name}`);
 	};
 	const depths = new Set<number>();
+	let previousLeaf: K[] | undefined;
 	const walk = (
 		node: TreeNode<K, V>,
 		depth: number,
@@ -38,6 +39,12 @@ export function checkSortedMap<K, V>(map: SortedMap<K, V>): void {
 				: node.keys.length !== node.values?.length;
 			if (leafArraysMismatch) fail("leaf-arrays");
 			depths.add(depth);
+			if (
+				previousLeaf !== undefined &&
+				!(compare(previousLeaf[previousLeaf.length - 1], node.keys[0]) < 0)
+			)
+				fail("order across leaves");
+			previousLeaf = node.keys;
 			for (let i = 1; i < node.keys.length; i++) {
 				if (!(compare(node.keys[i - 1], node.keys[i]) < 0)) fail("order");
 			}

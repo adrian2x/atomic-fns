@@ -72,16 +72,53 @@ describe("SortedSet", () => {
 		expect(() => set.removeRange(NaN, "3")).toThrow(TypeError);
 	});
 
-	it("rolls back range removal after a comparison fails mid-delete", () => {
+	it("preserves values when an end-bound comparison fails", () => {
 		let removing = false;
-		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {
-			if (removing && set.size === 2) throw new Error("comparison failed");
+		const set = new SortedSet([1, 2, 3], (a, b) => {
+			if (removing && a === 2 && b === 3) throw new Error("comparison failed");
 			return a - b;
 		});
 		removing = true;
 		expect(() => set.removeRange(1, 3)).toThrow("comparison failed");
 		expect(set.size).toBe(3);
 		expect([...set]).toEqual([1, 2, 3]);
+	});
+
+	it("aborts removeRange when the comparator inserts into the set", () => {
+		let removing = false;
+		const original = new SortedSet([1, 2, 3], (a, b) => {
+			if (removing && a === 2 && b === 1) {
+				removing = false;
+				set.add(0);
+			}
+			return a - b;
+		});
+		const set = original.clone();
+		removing = true;
+		expect(() => set.removeRange(1, 3)).toThrow(TypeError);
+		expect(set.size).toBe(4);
+		expect([...set]).toEqual([0, 1, 2, 3]);
+		expect([...original]).toEqual([1, 2, 3]);
+	});
+
+	it("drops large spans in descending order while keeping its clone independent", () => {
+		const size = 8192;
+		const values = Array.from({ length: size }, (_, i) => size - 1 - i);
+		let calls = 0;
+		const source = new SortedSet(values, (a, b) => {
+			calls++;
+			return b - a;
+		});
+		const set = source.clone();
+		calls = 0;
+		expect(set.removeRange(size - 2, 2, { inclusiveEnd: true })).toBe(size - 3);
+		expect(calls).toBeLessThan(80);
+		expect([...set]).toEqual([size - 1, 1, 0]);
+		expect(set.rank(1)).toBe(1);
+		expect(set.at(-1)).toBe(0);
+		expect(set.removeRange(size - 1, -0, { inclusiveEnd: true })).toBe(3);
+		expect([...set.add(-0)]).toEqual([0]);
+		expect([...source]).toEqual(values);
 	});
 
 	it("treats signed zeros as one value in probes and bounds", () => {
@@ -386,6 +423,12 @@ describe("SortedSet", () => {
 			Array.from({ length: 128 }, (_, i) => i - 128),
 		);
 		checkSortedMap(map);
+		checkSortedMap(copy);
+		expect(copy.removeRange(-127, -1)).toBe(126);
+		expect([...copy]).toEqual([
+			[-128, true],
+			[-1, true],
+		]);
 		checkSortedMap(copy);
 		copy.clear();
 		insertIfAbsent(copy, 9, true);

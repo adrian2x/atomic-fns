@@ -270,7 +270,7 @@ describe("SortedMap", () => {
 
 	it("validates normalized range comparisons and rolls back a failed removal", () => {
 		let removing = false;
-		const t: SortedMap<number, string> = new SortedMap(
+		const t = new SortedMap(
 			[
 				[0, "zero"],
 				[1, "one"],
@@ -280,7 +280,7 @@ describe("SortedMap", () => {
 				expect(this).toBeUndefined();
 				if (Object.is(a, -0) || Object.is(b, -0))
 					throw new Error("negative zero");
-				return removing && t.size === 2 ? NaN : a - b;
+				return removing && a === 1 && b === 2 ? NaN : a - b;
 			},
 		);
 		removing = true;
@@ -895,13 +895,17 @@ describe("SortedMap", () => {
 					const hi = lo + (rnd() % 40);
 					const incl = rnd() % 2 === 0;
 					counts[incl ? "removeInclusive" : "removeExclusive"]++;
-					cur.removeRange(lo, hi, { inclusiveEnd: incl });
+					let removed = 0;
 					for (const key of [...model.keys()]) {
 						const inRange = incl
 							? key >= lo && key <= hi
 							: key >= lo && key < hi;
-						if (inRange) model.delete(key);
+						if (inRange) {
+							model.delete(key);
+							removed++;
+						}
 					}
+					expect(cur.removeRange(lo, hi, { inclusiveEnd: incl })).toBe(removed);
 				} else if (kind === 3) {
 					const lo = rnd() % 600;
 					const hi = lo + (rnd() % 40);
@@ -986,30 +990,123 @@ describe("SortedMap", () => {
 		expect([...t]).toEqual(before);
 	});
 
-	it("removeRange rolls back deletes when the comparator throws partway through", () => {
-		let budget = Infinity;
-		let calls = 0;
-		const cmp = (a: number, b: number) => {
-			calls++;
-			if (calls > budget) throw new Error("comparator failed");
-			return a - b;
-		};
-		const t = new SortedMap<number, number>(
-			Array.from({ length: 100 }, (_, i) => [i, i] as [number, number]),
-			cmp,
-		);
-		calls = 0;
-		expect(t.clone().removeRange(10, 90)).toBe(80);
-		const callsForWholeRange = calls;
+	it.each([false, true])(
+		"leaves the map and its clone untouched at every failed comparison (inclusiveEnd=%s)",
+		(inclusiveEnd) => {
+			const before = Array.from({ length: 257 }, (_, i): [number, number] => [
+				i,
+				-i,
+			]);
+			let onCompare: (() => void) | undefined;
+			const map = new SortedMap(before, (a, b) => {
+				onCompare?.();
+				return a - b;
+			});
+			const shared = map.clone();
+			const probe = map.clone();
+			const options = { inclusiveEnd };
+			const sizes: number[] = [];
+			onCompare = () => sizes.push(probe.size);
+			expect(probe.removeRange(10, 240, options)).toBe(
+				inclusiveEnd ? 231 : 230,
+			);
+			expect(sizes.length).toBeGreaterThan(1);
+			expect(new Set(sizes)).toEqual(new Set([before.length]));
 
-		const before = [...t];
-		calls = 0;
-		budget = Math.floor(callsForWholeRange / 2);
-		expect(() => t.removeRange(10, 90)).toThrow("comparator failed");
-		budget = Infinity;
-		expect([...t]).toEqual(before);
-		expect(t.size).toBe(100);
-		checkSortedMap(t);
+			const failure = new Error("comparator failed");
+			for (let at = 1; at <= sizes.length; at++) {
+				let calls = 0;
+				onCompare = () => {
+					if (++calls === at) throw failure;
+				};
+				expect(() => map.removeRange(10, 240, options)).toThrow(failure);
+				onCompare = undefined;
+				expect(map.size).toBe(before.length);
+				expect([...map]).toEqual(before);
+				expect([...shared]).toEqual(before);
+				checkSortedMap(map);
+				checkSortedMap(shared);
+			}
+		},
+	);
+
+	it("aborts removeRange when the comparator clears the map", () => {
+		const entries: [number, string][] = [
+			[1, "a"],
+			[2, "b"],
+			[3, "c"],
+		];
+		let removing = false;
+		const map = new SortedMap(entries, (a, b) => {
+			if (removing && a === 2 && b === 3) {
+				removing = false;
+				map.clear();
+			}
+			return a - b;
+		});
+		const copy = map.clone();
+		removing = true;
+		expect(() => map.removeRange(1, 3)).toThrow(TypeError);
+		expect(map.size).toBe(0);
+		expect([...map]).toEqual([]);
+		expect([...map.set(4, "d")]).toEqual([[4, "d"]]);
+		expect([...copy]).toEqual(entries);
+	});
+
+	it.each([false, true])(
+		"stops before reading a stale boundary key (inclusiveEnd=%s)",
+		(inclusiveEnd) => {
+			let removing = false;
+			const map = new SortedMap(
+				[
+					[1, 1],
+					[2, 2],
+					[3, 3],
+				],
+				(a, b) => {
+					if (a === undefined) throw new RangeError("stale key");
+					if (removing && a === 2 && b === 3) {
+						removing = false;
+						map.delete(2);
+						map.delete(3);
+					}
+					return a - b;
+				},
+			);
+			removing = true;
+			expect(() =>
+				inclusiveEnd
+					? map.removeRange(1, 3, { inclusiveEnd })
+					: map.removeRange(3, 4),
+			).toThrow(TypeError);
+			expect([...map]).toEqual([[1, 1]]);
+		},
+	);
+
+	it("aborts removeRange when the comparator only replaces a value", () => {
+		let removing = false;
+		const map = new SortedMap(
+			[
+				[1, "a"],
+				[2, "b"],
+				[3, "c"],
+			],
+			(a, b) => {
+				if (removing && a === 1 && b === 3) {
+					removing = false;
+					map.set(2, "updated");
+				}
+				return a - b;
+			},
+		);
+		removing = true;
+		expect(() => map.removeRange(1, 3)).toThrow(TypeError);
+		expect(map.size).toBe(3);
+		expect([...map]).toEqual([
+			[1, "a"],
+			[2, "updated"],
+			[3, "c"],
+		]);
 	});
 
 	it("updateRange restores the size when update throws after removing entries", () => {
@@ -1130,11 +1227,127 @@ describe("SortedMap", () => {
 			[2, 2],
 			[3, 3],
 		]);
-		const paging = { inclusiveEnd: true, limit: 1 };
+		const paging = {
+			inclusiveEnd: true,
+			get limit(): never {
+				throw new Error("unexpected limit read");
+			},
+		};
 
 		expect(t.removeRange(1, 3, paging)).toBe(3);
 		expect(t.size).toBe(0);
 		expect(t.removeRange(1, 3, { limit: -1 } as never)).toBe(0);
+	});
+
+	it("runs inherited removeRange independently of delete and updateRange overrides", () => {
+		class CustomDelete extends SortedMap<number, number> {
+			override delete(): boolean {
+				throw new Error("custom delete");
+			}
+		}
+		class CustomUpdate extends SortedMap<number, number> {
+			override updateRange(): number {
+				throw new Error("custom update");
+			}
+		}
+		for (const MapClass of [CustomDelete, CustomUpdate]) {
+			const map = new MapClass([
+				[1, 1],
+				[2, 2],
+				[3, 3],
+			]);
+			expect(map.removeRange(1, 3)).toBe(2);
+			expect([...map]).toEqual([[3, 3]]);
+		}
+	});
+
+	it("bounds comparisons for large spans and collapses a root with two surviving keys", () => {
+		const size = 8192;
+		const data = Array.from({ length: size }, (_, i): [number, number] => [
+			i,
+			i + 1,
+		]);
+		let calls = 0;
+		const original = new SortedMap(data, (a, b) => {
+			calls++;
+			return a - b;
+		});
+		const map = original.clone();
+		calls = 0;
+		expect(map.removeRange(1, size - 1)).toBe(size - 2);
+		expect(calls).toBeLessThan(80);
+		expect([...map]).toEqual([data[0], data[size - 1]]);
+		checkSortedMap(map);
+		map.set(2, 3);
+		expect(map.delete(0)).toBe(true);
+		expect(map.at(map.rank(2))).toEqual([2, 3]);
+		checkSortedMap(map);
+		expect([...original]).toEqual(data);
+		checkSortedMap(original);
+	});
+
+	it("keeps multi-level trees and clones valid through repeated random range removals", () => {
+		const size = 8320;
+		const entries = Array.from(
+			{ length: size },
+			(_, i): [number, number | undefined] => [
+				2 * i,
+				i % 2 === 0 ? undefined : i,
+			],
+		);
+		const source = new SortedMap(entries);
+		const random = seededRandom(31080);
+		for (let run = 0; run < 12; run++) {
+			const map = source.clone();
+			let expected = entries;
+			for (let op = 0; op < 6; op++) {
+				const lo = (random() % (2 * size)) - 100;
+				const hi = lo + (random() % (op % 2 === 0 ? 180 : size));
+				const inclusiveEnd = random() % 2 === 0;
+				const snapshot = map.clone();
+				const before = expected;
+				expected = before.filter(
+					([key]) => key < lo || key > hi || (key === hi && !inclusiveEnd),
+				);
+				expect(map.removeRange(lo, hi, { inclusiveEnd })).toBe(
+					before.length - expected.length,
+				);
+				expect([...map]).toEqual(expected);
+				const rank = expected.findIndex(([key]) => key >= lo);
+				expect(map.rank(lo)).toBe(rank < 0 ? expected.length : rank);
+				expect(map.at(map.rank(lo))).toEqual(
+					rank < 0 ? undefined : expected[rank],
+				);
+				expect([...snapshot]).toEqual(before);
+				checkSortedMap(map);
+				checkSortedMap(snapshot);
+			}
+		}
+		expect([...source]).toEqual(entries);
+		checkSortedMap(source);
+	});
+
+	it("resumes live range iterators across a removed subtree in either direction", () => {
+		const data = Array.from({ length: 8192 }, (_, i): [number, number] => [
+			i,
+			i,
+		]);
+		const map = new SortedMap(data);
+		const forward = map.range(100, 8001);
+		const reverse = map.range(100, 8001, { reverse: true });
+		expect(forward.next().value).toEqual([100, 100]);
+		expect(reverse.next().value).toEqual([8000, 8000]);
+		expect(map.removeRange(99, 8001)).toBe(7902);
+		map.set(101, -1).set(7999, -2);
+		expect(forward.toArray()).toEqual([
+			[101, -1],
+			[7999, -2],
+		]);
+		expect(reverse.toArray()).toEqual([
+			[7999, -2],
+			[101, -1],
+		]);
+		checkSortedMap(map);
 	});
 
 	it("bulk load compares sorted input in linear time, and the last duplicate wins", () => {

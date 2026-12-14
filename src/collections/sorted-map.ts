@@ -130,11 +130,12 @@ export let insertIfAbsent: <K, V>(
  * values throw `TypeError`. Pass a comparator to order them.
  *
  * Point queries take O(log n). On an unchanged map, `range` and `entriesBetween` take O(log n + k)
- * for k entries. Mutating ranges take O(k log n) for k visited entries in a nonempty range.
+ * for k entries. `updateRange` takes O(k log n) for k visited entries in a nonempty range.
+ * `removeRange` takes O(log n) by dropping whole subtrees between its boundary keys.
  *
  * The comparator is called without a receiver. It must be pure, return a finite number for every
- * pair, and return 0 when comparing a key with itself. Only the last two rules are checked:
- * a non-finite result or a nonzero self-comparison throws `TypeError` and leaves the map unchanged.
+ * pair, and return 0 when comparing a key with itself. A non-finite result or a nonzero
+ * self-comparison throws `TypeError`.
  * Subtracting numbers fails for `Infinity` and `NaN` keys (`Infinity - x` is not finite); the
  * default comparator handles every number except `NaN`.
  *
@@ -364,16 +365,25 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * @throws {TypeError} when the comparator cannot order `key`.
 	 */
 	rank(key: K): number {
+		return this.#rankBound(key, false);
+	}
+
+	#rankBound(key: K, afterEqual: boolean, version?: number): number {
 		this.#validateEmptyProbe(key);
+		if (version !== undefined) this.#assertRemoveRangeVersion(version);
+		const bound = (keys: readonly K[]) =>
+			afterEqual
+				? this.#upperBound(keys, key, version)
+				: this.#lowerBound(keys, key, version);
 		let before = 0;
 		let node = this.#root;
 		while (node.kind === "branch") {
-			const index = this.#lowerBound(node.maxKeys, key);
+			const index = bound(node.maxKeys);
 			if (index >= node.children.length) return before + node.total;
 			for (let i = 0; i < index; i++) before += keyCountUnder(node.children[i]);
 			node = node.children[index];
 		}
-		return before + this.#lowerBound(node.keys, key);
+		return before + bound(node.keys);
 	}
 
 	/** The smallest key, or `undefined` when empty. */
@@ -562,8 +572,12 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	/**
 	 * Remove the entries with keys in `[from, to)` (or `[from, to]` with `inclusiveEnd`) in one
-	 * atomic step: if the comparator throws, the map is left unchanged.
+	 * atomic step. All comparisons complete before the tree edit. If the comparator throws or
+	 * changes this map during a comparison, removal aborts and any writes by the comparator remain.
+	 * O(log n).
+	 * This method edits the tree directly. Subclasses should override `removeRange` to customize it.
 	 * @returns The number of entries removed.
+	 * @throws {TypeError} when the comparator changes this map while finding the range.
 	 * @example
 	 * ```ts
 	 * const log = new SortedMap([
@@ -575,7 +589,37 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * ```
 	 */
 	removeRange(from: K, to: K, options?: { inclusiveEnd?: boolean }): number {
-		return this.updateRange(from, to, () => ({ remove: true }), options);
+		assertOptions(options);
+		const inclusiveEnd = options?.inclusiveEnd === true;
+		const version = this.#version;
+		const order = this.#cmp(from, to);
+		this.#assertRemoveRangeVersion(version);
+		if (order > 0) return 0;
+		const start = this.#rankBound(from, false, version);
+		if (start === this.#size) return 0;
+		const end = this.#rankBound(to, inclusiveEnd, version);
+		if (start >= end) return 0;
+
+		// All comparisons have finished. The edit uses only subtree sizes.
+		const removed = end - start;
+		let root =
+			removed === this.#size
+				? emptyLeaf<K, V>(this.#token, this.#keyOnly)
+				: this.#removeRanks(this.#root, start, end);
+		while (root.kind === "branch" && root.children.length === 1)
+			root = root.children[0];
+		this.#root = root;
+		this.#size -= removed;
+		this.#version++;
+		return removed;
+	}
+
+	#assertRemoveRangeVersion(version: number): void {
+		if (this.#version !== version) {
+			throw new TypeError(
+				"comparator must not mutate the collection during removeRange",
+			);
+		}
 	}
 
 	/**
@@ -627,23 +671,27 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 	}
 
-	#lowerBound(keys: readonly K[], key: K): number {
+	#lowerBound(keys: readonly K[], key: K, version?: number): number {
 		let lo = 0;
 		let hi = keys.length;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
-			if (this.#cmp(keys[mid], key) < 0) lo = mid + 1;
+			const order = this.#cmp(keys[mid], key);
+			if (version !== undefined) this.#assertRemoveRangeVersion(version);
+			if (order < 0) lo = mid + 1;
 			else hi = mid;
 		}
 		return lo;
 	}
 
-	#upperBound(keys: readonly K[], key: K): number {
+	#upperBound(keys: readonly K[], key: K, version?: number): number {
 		let lo = 0;
 		let hi = keys.length;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
-			if (this.#cmp(keys[mid], key) <= 0) lo = mid + 1;
+			const order = this.#cmp(keys[mid], key);
+			if (version !== undefined) this.#assertRemoveRangeVersion(version);
+			if (order <= 0) lo = mid + 1;
 			else hi = mid;
 		}
 		return lo;
@@ -800,6 +848,79 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 		if (this.#root.kind === "branch" && this.#root.children.length === 1) {
 			this.#root = this.#root.children[0];
+		}
+	}
+
+	/** Remove a nonempty proper subrange of `node`, keeping its original height. */
+	#removeRanks(
+		node: TreeNode<K, V>,
+		start: number,
+		end: number,
+	): TreeNode<K, V> {
+		if (node.kind === "leaf") {
+			const leaf = this.#own(node);
+			leaf.keys.splice(start, end - start);
+			leaf.values?.splice(start, end - start);
+			return leaf;
+		}
+
+		const children: TreeNode<K, V>[] = [];
+		let offset = 0;
+		for (const child of node.children) {
+			const size = keyCountUnder(child);
+			const lo = Math.max(0, start - offset);
+			const hi = Math.min(size, end - offset);
+			if (lo >= hi) children.push(child);
+			else if (lo !== 0 || hi !== size)
+				children.push(this.#removeRanks(child, lo, hi));
+			offset += size;
+		}
+		this.#refillChildren(children);
+		return this.#withChildren(this.#own(node), children);
+	}
+
+	#withChildren(
+		branch: BranchNode<K, V>,
+		children: TreeNode<K, V>[],
+	): BranchNode<K, V> {
+		branch.children = children;
+		branch.maxKeys = children.map(lastKeyOf);
+		branch.total = 0;
+		for (const child of children) branch.total += keyCountUnder(child);
+		return branch;
+	}
+
+	/** Merge underfull children with a neighbor, splitting the pair again if it exceeds capacity. */
+	#refillChildren(children: TreeNode<K, V>[]): void {
+		let i = 0;
+		while (children.length > 1 && i < children.length) {
+			if (itemCount(children[i]) >= MIN_FILL) {
+				i++;
+				continue;
+			}
+			const leftIndex = Math.max(0, i - 1);
+			const left = this.#own(children[leftIndex]);
+			const right = children[leftIndex + 1];
+			if (
+				left.kind === "branch" &&
+				right.kind === "branch" &&
+				(left.children.length === 1 || right.children.length === 1)
+			) {
+				// A lone child may itself be underfull. Repair it once it has neighbors.
+				const joined = [...left.children, ...right.children];
+				this.#refillChildren(joined);
+				this.#withChildren(left, joined);
+			} else {
+				this.#merge(left, right);
+			}
+			children[leftIndex] = left;
+			if (itemCount(left) > NODE_CAPACITY) {
+				children[leftIndex + 1] = this.#splitOff(left);
+				i = leftIndex + 2;
+			} else {
+				children.splice(leftIndex + 1, 1);
+				i = leftIndex;
+			}
 		}
 	}
 
