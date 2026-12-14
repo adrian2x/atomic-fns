@@ -126,7 +126,7 @@ describe("keys, values, entries", () => {
 		]);
 	});
 
-	it("retains live sparse callback edits and sorts sparse snapshot keys", () => {
+	it("walks sparse callback snapshots in numeric order and reads current values", () => {
 		const source = sparse(600, { 300: "start", 301: "removed", 500: "end" });
 		const scrambled = new Proxy(source, {
 			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
@@ -141,10 +141,11 @@ describe("keys, values, entries", () => {
 				if (key === 300) {
 					Reflect.deleteProperty(source, "301");
 					source[302] = "added";
+					source[500] = "updated";
 				}
 				return value;
 			}),
-		).toEqual(["start", "added", "end"]);
+		).toEqual(["start", "updated"]);
 	});
 
 	it("read a typed array by index", () => {

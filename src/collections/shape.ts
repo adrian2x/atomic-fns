@@ -82,18 +82,14 @@ export type Visit = (
  * After enough holes, snapshot the remaining keys. Recheck presence and read each value
  * at visit time, skipping deleted indices and ignoring additions after the snapshot.
  */
-export function eachIndex(
-	arr: readonly unknown[],
-	visit: Visit,
-	snapshot = true,
-): boolean {
+export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 	let stopped = false;
 	walkArray(arr, (event) => {
 		if (event.kind === "value" && visit(event.value, event.index) === true) {
 			stopped = true;
 			return false;
 		}
-	}, { snapshot });
+	});
 	return stopped;
 }
 
@@ -101,13 +97,9 @@ export function eachIndex(
  * Visit the entries of `collection` as `(value, key)` following the shape rules of
  * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
  * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
- * Use a sparse array snapshot when the visitor does not invoke a caller-supplied callback.
+ * Sparse arrays use the key snapshot described in eachIndex.
  */
-export function eachEntry(
-	collection: unknown,
-	visit: Visit,
-	snapshot = false,
-): boolean {
+export function eachEntry(collection: unknown, visit: Visit): boolean {
 	if (collection === null || collection === undefined) return false;
 	if (typeof collection === "string") {
 		let i = 0;
@@ -116,7 +108,7 @@ export function eachEntry(
 	}
 	if (typeof collection !== "object" && typeof collection !== "function")
 		return false;
-	if (Array.isArray(collection)) return eachIndex(collection, visit, snapshot);
+	if (Array.isArray(collection)) return eachIndex(collection, visit);
 	const length = typedArrayLength(collection);
 	if (length !== undefined) {
 		const view = collection as ArrayLike<unknown>;
@@ -159,12 +151,8 @@ export function entryList(
 	collection: unknown,
 ): [key: unknown, value: unknown][] {
 	const out: [unknown, unknown][] = [];
-	eachEntry(
-		collection,
-		(value, key) => {
-			out.push([key, value]);
-		},
-		true,
-	);
+	eachEntry(collection, (value, key) => {
+		out.push([key, value]);
+	});
 	return out;
 }
