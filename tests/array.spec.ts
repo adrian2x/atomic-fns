@@ -355,18 +355,76 @@ describe("xor", () => {
 		expect(xor([1, 2], [2, 3], [3, 4])).toEqual([1, 4]);
 	});
 
+	it("keeps first representatives and counts repeated inputs by position", () => {
+		const repeated = [NaN, 1];
+		expect(xor([-0, 0, NaN], repeated, repeated)).toEqual([-0]);
+		expect(xor([NaN, NaN])).toEqual([NaN]);
+	});
+
+	it("rejects a noniterable array-like in xor", () => {
+		expect(() => xor({ 0: 1, length: 1 } as never)).toThrow(TypeError);
+	});
+
+	it("rejects a noniterable array-like in xorBy", () => {
+		expect(() => xorBy([2], { 0: 1, length: 1 } as never, Math.floor)).toThrow(
+			TypeError,
+		);
+	});
+
 	it("reads one-shot iterators once", () => {
 		expect(xor(new Set([1, 2]).values(), [2, 3])).toEqual([1, 3]);
 		expect(xor(new Set([1, 2]).values(), new Set([2, 3]).values())).toEqual([
 			1, 3,
 		]);
-		let calls = 0;
+	});
+
+	it("calls the key function once per item and keeps the first value for each surviving key", () => {
+		const calls: number[] = [];
 		const floor = (n: number) => {
-			calls += 1;
+			calls.push(n);
 			return Math.floor(n);
 		};
-		expect(xorBy([2.1, 1.2], [2.3, 3.4], floor)).toEqual([1.2, 3.4]);
-		expect(calls).toBe(4);
+		expect(xorBy([2.9, 2.1, 3.2], [3.4, 4.7], [3.8], floor)).toEqual([
+			2.9, 4.7,
+		]);
+		expect(calls).toEqual([2.9, 2.1, 3.2, 3.4, 4.7, 3.8]);
+	});
+
+	it("counts only the items yielded at each position when a generator is repeated", () => {
+		function* values() {
+			yield 1;
+			yield 2;
+			yield 1;
+		}
+		const input = values();
+		expect(xor(input, [2, 3], input)).toEqual([1, 3]);
+	});
+
+	it("accepts an arguments object as an iterable", () => {
+		function fromArguments(..._values: number[]) {
+			// biome-ignore lint/complexity/noArguments: exercise a native arguments object.
+			return xor<number>(arguments, [2, 3]);
+		}
+		expect(fromArguments(1, 2, 1)).toEqual([1, 3]);
+	});
+
+	it("closes a generator when the key function throws", () => {
+		let closed = false;
+		function* values() {
+			try {
+				yield 1;
+				yield 2;
+			} finally {
+				closed = true;
+			}
+		}
+		const error = new Error("key failed");
+		expect(() =>
+			xorBy(values(), () => {
+				throw error;
+			}),
+		).toThrow(error);
+		expect(closed).toBe(true);
 	});
 });
 

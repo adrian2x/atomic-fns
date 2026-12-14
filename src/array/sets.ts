@@ -235,47 +235,52 @@ export function unionBy<T>(
 }
 
 /**
- * The distinct values that appear in exactly one of `arrays` (the symmetric difference for two
- * arrays), in order of first appearance.
- * @param arrays The arrays to compare.
+ * The distinct values that appear in exactly one input, in order of first appearance.
+ * Values are compared with SameValueZero, and each argument counts separately.
+ * @param inputs The iterables to compare.
  * @returns A new array.
+ * @throws {TypeError} when an input is not iterable.
  * @example
  * ```ts
  * xor([2, 1], [2, 3]); // [1, 3]
  * xor([1], [1], [1]); // []
  * ```
  */
-export function xor<T>(...arrays: Iterable<T>[]): T[] {
-	return xorBy(...arrays, identity);
+export function xor<T>(...inputs: Iterable<T>[]): T[] {
+	return xorBy(...inputs, identity);
 }
 
 /**
- * Like {@link xor}, but compares values by the key that `keyOf` returns for each one; the key
- * function comes last.
- * @param rest The arrays to compare, followed by the key function.
- * @returns A new array of the first value for each key that appears in only one array.
- * @throws {TypeError} when the last argument is not a function.
+ * Like {@link xor}, but calls `keyOf` once per item and compares the keys with SameValueZero.
+ * @param rest The iterables to compare, followed by the key function.
+ * @returns A new array of the first value for each key that appears in exactly one input.
+ * @throws {TypeError} when the last argument is not a function or an input is not iterable.
  * @example
  * ```ts
  * xorBy([2.1, 1.2], [2.3], Math.floor); // [1.2]
  * ```
  */
 export function xorBy<T>(
-	...rest: [...arrays: Iterable<T>[], keyOf: (value: T) => unknown]
+	...rest: [...inputs: Iterable<T>[], keyOf: (value: T) => unknown]
 ): T[] {
-	const [arrays, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
-	const lists = arrays.map((array) =>
-		Array.from(array, (value) => [value, keyOf(value)] as const),
-	);
-	const keyOfPair = ([, key]: readonly [T, unknown]) => key;
-	const holderCount = new Map<unknown, number>();
-	for (const list of lists) {
-		for (const key of keySet(list, keyOfPair))
-			holderCount.set(key, (holderCount.get(key) ?? 0) + 1);
+	const [inputs, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
+	const firstByKey = new Map<
+		unknown,
+		{ inputIndex: number; value: T } | null
+	>();
+	for (let inputIndex = 0; inputIndex < inputs.length; inputIndex++) {
+		for (const value of inputs[inputIndex]) {
+			const key = keyOf(value);
+			const first = firstByKey.get(key);
+			if (first === undefined) firstByKey.set(key, { inputIndex, value });
+			// Keep excluded keys so a later input cannot reintroduce them.
+			else if (first !== null && first.inputIndex !== inputIndex)
+				firstByKey.set(key, null);
+		}
 	}
-	return keepFirstByKey(
-		lists,
-		keyOfPair,
-		(key) => holderCount.get(key) === 1,
-	).map(([value]) => value);
+	const out: T[] = [];
+	for (const first of firstByKey.values()) {
+		if (first !== null) out.push(first.value);
+	}
+	return out;
 }
