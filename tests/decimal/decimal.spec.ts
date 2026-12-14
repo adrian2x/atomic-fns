@@ -7,6 +7,14 @@ import { d, seededRandom } from "./helpers.ts";
 const MAX_INPUT_LENGTH = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 32;
 
 describe("construction", () => {
+	it("counts coefficient digits on both sides of the 64-bit boundary", () => {
+		for (const value of [2n ** 64n - 1n, 2n ** 64n, 2n ** 64n + 1n]) {
+			expect(d(value).compare(10n ** 19n)).toBe(1);
+			expect(d(value).compare(10n ** 20n)).toBe(-1);
+			expect(d(-value).divide(value).toString()).toBe("-1");
+		}
+	});
+
 	it("reads decimal strings, with or without exponent", () => {
 		expect(d("1e3").toString()).toBe("1000");
 		expect(d("1E3").toString()).toBe("1000");
