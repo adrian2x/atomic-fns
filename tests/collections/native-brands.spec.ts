@@ -317,3 +317,27 @@ it("defines cloned array elements past a proxy prototype without its traps", () 
 		configurable: true,
 	});
 });
+
+it("recognizes a Map subclass whose class defines its own tag", () => {
+	class Registry extends Map<string, number> {
+		override get [Symbol.toStringTag](): string {
+			return "Registry";
+		}
+	}
+	const registry = new Registry([["k", 1]]);
+	expect(entries(registry)).toEqual([["k", 1]]);
+	expect(size(registry)).toBe(1);
+	expect(isEqual(registry, new Registry([["k", 2]]))).toBe(false);
+	expect(cloneDeep(registry).get("k")).toBe(1);
+});
+
+it("reads a Map moved onto an unrelated tagged class as that class, as in 2.0", () => {
+	class Tagged {
+		get [Symbol.toStringTag](): string {
+			return "Tagged";
+		}
+	}
+	const moved = Object.setPrototypeOf(new Map([["k", 1]]), Tagged.prototype);
+	expect(size(moved)).toBe(0);
+	expect(cloneDeep(moved)).toBe(moved);
+});

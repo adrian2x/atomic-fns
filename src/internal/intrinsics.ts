@@ -174,18 +174,61 @@ function tagHint(value: object): string | undefined {
 	return undefined;
 }
 
+const nativePrototypes = new Map<object, string>([
+	[Date.prototype, "[object Date]"],
+	[Map.prototype, "[object Map]"],
+	[Set.prototype, "[object Set]"],
+	[ArrayBuffer.prototype, "[object ArrayBuffer]"],
+	[RegExp.prototype, "[object RegExp]"],
+	[Number.prototype, "[object Number]"],
+	[String.prototype, "[object String]"],
+	[Boolean.prototype, "[object Boolean]"],
+	[BigInt.prototype, "[object BigInt]"],
+	[Symbol.prototype, "[object Symbol]"],
+]);
+if (SharedBuffer !== undefined)
+	nativePrototypes.set(SharedBuffer.prototype, "[object SharedArrayBuffer]");
+
+// The first native prototype on the chain, so a subclass with its own tag is still found.
+function inheritedKind(value: object): string | undefined {
+	let proto = Object.getPrototypeOf(value) as object | null;
+	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
+		const tag = nativePrototypes.get(proto);
+		if (tag !== undefined) return tag;
+		proto = Object.getPrototypeOf(proto) as object | null;
+	}
+	return undefined;
+}
+
 function taggedKind(value: object): string | null {
 	let hint;
+	let ownTag = true;
 	try {
+		ownTag = Object.hasOwn(value, Symbol.toStringTag);
 		hint = tagHint(value);
 	} catch {
 		// A proxy can deny prototype or descriptor inspection.
 	}
-	if (hint !== undefined && hasSlot(value, hint)) return hint;
-	for (const tag of slotTags) {
-		if (tag !== hint && hasSlot(value, tag)) return tag;
+	if (ownTag || (hint !== undefined && slotTags.includes(hint))) {
+		if (hint !== undefined && hasSlot(value, hint)) return hint;
+		// A tag set on the instance itself, or naming the wrong native kind, is forged, so every
+		// kind is probed.
+		for (const tag of slotTags) {
+			if (tag !== hint && hasSlot(value, tag)) return tag;
+		}
+		return null;
 	}
-	return null;
+	// An inherited tag naming no native kind (a class's own, URL, Promise) only hides a native
+	// slot in a subclass.
+	let inherited;
+	try {
+		inherited = inheritedKind(value);
+	} catch {
+		// A proxy can deny prototype inspection.
+	}
+	return inherited !== undefined && hasSlot(value, inherited)
+		? inherited
+		: null;
 }
 
 function untaggedObjectTag(value: object): string | undefined {
