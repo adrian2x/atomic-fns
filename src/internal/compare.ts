@@ -15,10 +15,10 @@ function isNumeric(x: unknown): x is number | bigint {
  * `undefined` and every other value throw `TypeError` asking for a comparator.
  */
 export function defaultCompare(a: unknown, b: unknown): number {
+	if (Number.isNaN(a) || Number.isNaN(b)) {
+		throw new RangeError("NaN has no order; pass a comparator");
+	}
 	if (isNumeric(a) && isNumeric(b)) {
-		if (Number.isNaN(a) || Number.isNaN(b)) {
-			throw new RangeError("NaN has no order; pass a comparator");
-		}
 		return a < b ? -1 : a > b ? 1 : 0;
 	}
 	if (typeof a === "string" && typeof b === "string")

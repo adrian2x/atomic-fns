@@ -69,7 +69,9 @@ describe("SortedSet", () => {
 		expect(set.removeRange(1, 3)).toBe(0);
 		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
 		expect(() => set.removeRange(NaN, 3n)).toThrow(RangeError);
-		expect(() => set.removeRange(NaN, "3")).toThrow(TypeError);
+		expect(() => set.removeRange(NaN, "3")).toThrow(RangeError);
+		expect(() => set.removeRange("3", NaN)).toThrow(RangeError);
+		expect(() => set.removeRange(1, "3")).toThrow(TypeError);
 	});
 
 	it("rolls back range removal after a comparison fails mid-delete", () => {
