@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import * as loaded from "../src/encoding/index.ts";
 import { decodeBase64, encodeBase64 } from "../src/internal/codec.ts";
@@ -290,7 +291,7 @@ it("rejects a fake SharedArrayBuffer before reading its length", () => {
 			throw new Error("read fake length");
 		},
 	};
-	expect(() => toHex(fake as never)).toThrow(TypeError);
+	expect(() => loaded.toHex(fake as never)).toThrow(TypeError);
 });
 
 it("reads the intrinsic buffer and byte range of typed arrays and DataViews", () => {
@@ -304,6 +305,6 @@ it("reads the intrinsic buffer and byte range of typed arrays and DataViews", ()
 		byteOffset: { value: 0 },
 		byteLength: { value: 2 },
 	});
-	expect(toHex(typed)).toBe("05");
-	expect(toHex(data)).toBe("05");
+	expect(loaded.toHex(typed)).toBe("05");
+	expect(loaded.toHex(data)).toBe("05");
 });
