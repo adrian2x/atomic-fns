@@ -42,67 +42,122 @@ function markWalked(t: object, s: object, state: WalkState): boolean {
 	return false;
 }
 
-type WalkMode = "existing" | "copy";
+interface CopyCompletion {
+	readonly key: PropertyKey;
+	readonly arrayPrototype: object | null;
+}
+
+interface WalkFrame {
+	readonly target: object;
+	readonly source: object;
+	readonly parent: WalkFrame | undefined;
+	readonly copy: CopyCompletion | undefined;
+	readonly keys: (string | symbol)[];
+	readonly ownsCopy: boolean;
+	next: number;
+}
+
 type WriteEntry = (
-	target: object,
-	source: object,
+	frame: WalkFrame,
 	key: PropertyKey,
 	state: WalkState,
-) => void;
+) => WalkFrame | undefined;
 
-/**
- * Write each key of source `s` into target `t` using `writeEntry`, one level deeper. An `existing`
- * target (one already in `target`, not a fresh copy) is walked once per source object. Charges the
- * revisit budget and grows an array target to match an array source's length.
- */
-function walkInto(
+function leaveFrame(frame: WalkFrame, state: WalkState): void {
+	if (frame.ownsCopy) state.copies.delete(frame.source);
+	exitDepth();
+}
+
+function enterFrame(
 	t: object,
 	s: object,
 	state: WalkState,
-	mode: WalkMode,
-	writeEntry: WriteEntry,
-): void {
-	if (mode === "existing" && markWalked(t, s, state)) return;
+	parent?: WalkFrame,
+	copy?: CopyCompletion,
+): WalkFrame | undefined {
+	if (copy === undefined && markWalked(t, s, state)) return;
 	const keys = enumerableKeys(s);
 	state.budget.note(s, keys.length);
 	enterDepth();
-	const previous = state.copies.get(s);
-	if (previous === undefined) state.copies.set(s, t);
+	const ownsCopy = state.copies.get(s) === undefined;
+	if (ownsCopy) state.copies.set(s, t);
+	const frame: WalkFrame = {
+		target: t,
+		source: s,
+		parent,
+		copy,
+		keys,
+		ownsCopy,
+		next: 0,
+	};
 	try {
 		if (Array.isArray(s)) {
 			assertNotHugeSparse(s);
 			if (Array.isArray(t)) {
-				if (mode === "copy") growArray(t, s.length, keys.length);
+				if (copy !== undefined) growArray(t, s.length, keys.length);
 				// Existing targets can be proxies with a length assignment trap.
 				else if (t.length < s.length) t.length = s.length;
 			}
 		}
-		for (const key of keys) writeEntry(t, s, key, state);
+		return frame;
+	} catch (error) {
+		leaveFrame(frame, state);
+		throw error;
+	}
+}
+
+function walkInto(
+	target: object,
+	source: object,
+	state: WalkState,
+	writeEntry: WriteEntry,
+	writeValue: typeof writeKey,
+): void {
+	let frame = enterFrame(target, source, state);
+	try {
+		while (frame !== undefined) {
+			if (frame.next < frame.keys.length) {
+				frame = writeEntry(frame, frame.keys[frame.next++], state) ?? frame;
+				continue;
+			}
+			const completed = frame;
+			frame = completed.parent;
+			leaveFrame(completed, state);
+			// Publish a copy after leaving its depth and restoring its prototype.
+			if (frame !== undefined && completed.copy !== undefined) {
+				const { key, arrayPrototype } = completed.copy;
+				if (arrayPrototype !== null && arrayPrototype !== Array.prototype)
+					Object.setPrototypeOf(completed.target, arrayPrototype);
+				writeValue(frame.target, key, completed.target);
+			}
+		}
 	} finally {
-		if (previous === undefined) state.copies.delete(s);
-		exitDepth();
+		while (frame !== undefined) {
+			leaveFrame(frame, state);
+			frame = frame.parent;
+		}
 	}
 }
 
 // Keep __proto__ skipped for arrays whose final prototype is non-null.
 const emptyArrayPrototype = Object.create(null) as object;
 
-/** Copy an array with a custom prototype before exposing it to inherited keys or accessors. */
-function copyContainer(
+function enterCopy(
+	parent: WalkFrame,
+	key: PropertyKey,
 	source: object,
 	state: WalkState,
-	writeEntry: WriteEntry,
-): object {
+): WalkFrame | undefined {
 	const proto = Object.getPrototypeOf(source) as object | null;
 	const array = Array.isArray(source);
 	const copy = array ? [] : (Object.create(proto) as object);
 	if (array && proto === null) Object.setPrototypeOf(copy, null);
 	else if (array && !isUnsubclassedArray(source))
 		Object.setPrototypeOf(copy, emptyArrayPrototype);
-	walkInto(copy, source, state, "copy", writeEntry);
-	if (array && proto !== null && proto !== Array.prototype)
-		Object.setPrototypeOf(copy, proto);
-	return copy;
+	return enterFrame(copy, source, state, parent, {
+		key,
+		arrayPrototype: array ? proto : null,
+	});
 }
 
 function isReadOnly(desc: PropertyDescriptor | undefined): boolean {
@@ -113,11 +168,11 @@ function isReadOnly(desc: PropertyDescriptor | undefined): boolean {
 }
 
 function mergeKey(
-	t: object,
-	s: object,
+	frame: WalkFrame,
 	key: PropertyKey,
 	state: WalkState,
-): void {
+): WalkFrame | undefined {
+	const { target: t, source: s } = frame;
 	const sv = (s as Record<PropertyKey, unknown>)[key];
 	assertArrayInRange(t, key, sv);
 	const special = DANGEROUS_KEYS.has(key);
@@ -149,10 +204,11 @@ function mergeKey(
 		(active === undefined ||
 			isReadOnly(Object.getOwnPropertyDescriptor(t, key)))
 	) {
-		walkInto(tv as object, source, state, "existing", mergeKey);
-		return;
+		return enterFrame(tv as object, source, state, frame);
 	}
-	writeKey(t, key, active ?? copyContainer(source, state, mergeKey));
+	if (active === undefined) return enterCopy(frame, key, source, state);
+	writeKey(t, key, active);
+	return undefined;
 }
 
 /**
@@ -190,8 +246,8 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 				target,
 				source,
 				{ copies: new WeakMap(), pairs: new WeakMap(), budget },
-				"existing",
 				mergeKey,
+				writeKey,
 			);
 		}
 		return target;
@@ -256,11 +312,11 @@ function writeDefault(target: object, key: PropertyKey, value: unknown): void {
 }
 
 function fillKey(
-	t: object,
-	s: object,
+	frame: WalkFrame,
 	key: PropertyKey,
 	state: WalkState,
-): void {
+): WalkFrame | undefined {
+	const { target: t, source: s } = frame;
 	if (skipsProto(t, key)) return;
 	const own = Object.getOwnPropertyDescriptor(t, key);
 	const specialAccessor =
@@ -271,12 +327,14 @@ function fillKey(
 		const sv = (s as Record<PropertyKey, unknown>)[key];
 		if (sv === undefined) return;
 		assertArrayInRange(t, key, sv);
-		const value =
-			Array.isArray(sv) || isPlainObject(sv)
-				? (state.copies.get(sv) ?? copyContainer(sv, state, fillKey))
-				: sv;
-		writeDefault(t, key, value);
-		return;
+		if (Array.isArray(sv) || isPlainObject(sv)) {
+			const active = state.copies.get(sv);
+			if (active === undefined) return enterCopy(frame, key, sv, state);
+			writeDefault(t, key, active);
+		} else {
+			writeDefault(t, key, sv);
+		}
+		return undefined;
 	}
 	if (own === undefined || specialAccessor) return;
 	const tvArray = Array.isArray(tv);
@@ -287,8 +345,9 @@ function fillKey(
 	const source = sv as object;
 	const active = state.copies.get(source);
 	if (active === undefined || isReadOnly(own))
-		walkInto(tv as object, source, state, "existing", fillKey);
-	else if (active !== tv) writeDefault(t, key, active);
+		return enterFrame(tv as object, source, state, frame);
+	if (active !== tv) writeDefault(t, key, active);
+	return undefined;
 }
 
 /**
@@ -329,7 +388,7 @@ export function defaultsDeep<T extends object>(
 				pairs: new WeakMap(),
 				budget,
 			};
-			walkInto(target, source, state, "existing", fillKey);
+			walkInto(target, source, state, fillKey, writeDefault);
 		}
 		return target;
 	});
