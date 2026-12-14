@@ -34,6 +34,7 @@ function search<T>(
 	end: number,
 	side: "left" | "right",
 ): number {
+	if (compareFn === defaultCompare && lo >= end) defaultCompare(value, value);
 	while (lo < end) {
 		const mid = lo + Math.floor((end - lo) / 2);
 		const goRight =
@@ -102,7 +103,6 @@ export function bisectLeft<T>(
  * @example
  * ```ts
  * bisectRight([1, 2, 2, 3], 2); // 3
- * bisect(["a", "c"], "b"); // 1
  * ```
  */
 export function bisectRight<T>(
@@ -122,7 +122,14 @@ export function bisectRight<T>(
 	);
 }
 
-export { bisectRight as bisect };
+/**
+ * The insertion index after any equal elements. Alias of {@link bisectRight}.
+ * @example
+ * ```ts
+ * bisect(["a", "c"], "b"); // 1
+ * ```
+ */
+export const bisect: typeof bisectRight = bisectRight;
 
 /**
  * Insert `value` into the sorted `array` after any equal elements, keeping it sorted, and return
@@ -150,7 +157,12 @@ export function insort<T>(
 ): T[] {
 	const end = searchBounds(array, lo, hi);
 	assertNotHugeSparse(array, hasArrayIndex);
-	array.splice(search(array, value, compareFn, lo, end, "right"), 0, value);
+	Array.prototype.splice.call(
+		array,
+		search(array, value, compareFn, lo, end, "right"),
+		0,
+		value,
+	);
 	return array;
 }
 
@@ -180,7 +192,12 @@ export function insortLeft<T>(
 ): T[] {
 	const end = searchBounds(array, lo, hi);
 	assertNotHugeSparse(array, hasArrayIndex);
-	array.splice(search(array, value, compareFn, lo, end, "left"), 0, value);
+	Array.prototype.splice.call(
+		array,
+		search(array, value, compareFn, lo, end, "left"),
+		0,
+		value,
+	);
 	return array;
 }
 

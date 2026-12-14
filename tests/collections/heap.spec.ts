@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Heap } from "../../src/collections/index.ts";
 
 const ascending = (a: number, b: number): number => a - b;
@@ -34,13 +34,130 @@ const throwsOnArmedCall = (n: number) => {
 	};
 };
 
+function heapWithHighIndex(compare: (a: number, b: number) => number) {
+	const items: number[] = [];
+	const from = vi.spyOn(Array, "from").mockReturnValueOnce(items);
+	let heap: Heap<number>;
+	try {
+		heap = new Heap<number>([], (a, b) => {
+			if (a === undefined || b === undefined)
+				throw new Error("comparison read an uninitialized slot");
+			return compare(a, b);
+		});
+	} finally {
+		from.mockRestore();
+	}
+	// Grow the sparse backing array after construction to avoid a full heapify scan.
+	const index = 2 ** 31 + 1;
+	const parent = 2 ** 30;
+	const grandparent = parent / 2 - 1;
+	items.length = index;
+	items[parent] = 4;
+	items[grandparent] = 3;
+	items[Math.floor((grandparent - 1) / 2)] = 1;
+	return { heap, items, index, parent, grandparent };
+}
+
 describe("Heap", () => {
+	it("preserves the comparator receiver for the parent check in delete", () => {
+		const receivers: (Heap<number> | undefined)[] = [];
+		const heap = new Heap(
+			[1, 2, 3],
+			function (this: Heap<number> | undefined, a, b) {
+				receivers.push(this);
+				return a - b;
+			},
+		);
+		expect(receivers.length).toBeGreaterThan(0);
+		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
+
+		receivers.length = 0;
+		expect(heap.delete(2)).toBe(true);
+		expect(receivers).toHaveLength(1);
+		expect(receivers[0]).toBe(heap);
+		expect([...heap]).toEqual([1, 3]);
+	});
+
+	it("allows deleting a missing item from the comparator", () => {
+		const deleted: boolean[] = [];
+		const heap = new Heap([1], (a, b) => {
+			deleted.push(heap.delete(99));
+			return a - b;
+		});
+		expect(heap.push(2)).toBe(2);
+		expect(deleted).toEqual([false]);
+		expect([...heap]).toEqual([1, 2]);
+	});
+
+	it("heapifies children above the signed 32-bit boundary", () => {
+		// Isolate indexing from materialization so no billions of items need to be allocated.
+		const length = 2 ** 32 - 1;
+		const items = new Array<number>(length);
+		items[length - 2] = 1;
+		items[length - 1] = 2;
+		const stop = new Error("first comparison");
+		const compare = vi.fn(() => {
+			throw stop;
+		});
+		const from = vi.spyOn(Array, "from").mockReturnValueOnce(items);
+		let error: unknown;
+		try {
+			new Heap([0], compare);
+		} catch (caught) {
+			error = caught;
+		} finally {
+			from.mockRestore();
+		}
+		expect(error).toBe(stop);
+		expect(compare).toHaveBeenCalledExactlyOnceWith(1, 2);
+	});
+
 	it("an empty heap has size 0 and peeks and pops undefined", () => {
 		const h = new Heap();
 		expect(h.size).toBe(0);
 		expect(h.peek()).toBeUndefined();
 		expect(h.pop()).toBeUndefined();
 		expect(h.has(1)).toBe(false);
+	});
+
+	it("sifts a push upward from above the signed 32-bit boundary", () => {
+		const { heap, items, index, parent, grandparent } =
+			heapWithHighIndex(ascending);
+		expect(heap.push(2)).toBe(index + 1);
+		expect(items[grandparent]).toBe(2);
+		expect(items[parent]).toBe(3);
+		expect(items[index]).toBe(4);
+	});
+
+	it("rolls back a batched push above the signed 32-bit boundary", () => {
+		const stop = new Error("second item");
+		const { heap, items, index, parent, grandparent } = heapWithHighIndex(
+			(a, b) => {
+				if (b === 3) throw stop;
+				return a - b;
+			},
+		);
+		expect(() => heap.push(2, 3)).toThrow(stop);
+		expect(heap.size).toBe(index);
+		expect(items[grandparent]).toBe(3);
+		expect(items[parent]).toBe(4);
+	});
+
+	it("compares the parent when deleting above the signed 32-bit boundary", () => {
+		const compare = vi.fn(ascending);
+		const { heap, items, index } = heapWithHighIndex(compare);
+		items[index] = 5;
+		items[index + 1] = 6;
+		// Isolate deletion from a linear search across the sparse backing array.
+		const findIndex = vi.spyOn(items, "findIndex").mockReturnValueOnce(index);
+		try {
+			expect(heap.delete(5)).toBe(true);
+		} finally {
+			findIndex.mockRestore();
+		}
+		expect(compare).toHaveBeenCalledExactlyOnceWith(4, 6);
+		expect(items[index]).toBe(6);
+		expect(heap.size).toBe(index + 1);
 	});
 
 	it("rejects length-driven array-likes before allocating", () => {

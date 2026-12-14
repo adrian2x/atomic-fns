@@ -334,7 +334,8 @@ throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other va
 ### Ordered maps and sets
 
 `SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at` and `rank` take O(log n);
-range queries take O(log n + k).
+read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for
+`k` entries in a nonempty range.
 
 ```ts
 import { SortedMap } from "atomic-fns/collections";

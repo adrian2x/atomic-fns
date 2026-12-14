@@ -45,6 +45,37 @@ function bounded(
 const ascending = (x: number, y: number): number => x - y;
 
 describe("bisect", () => {
+	it.each([
+		["bisectLeft", bisectLeft],
+		["bisectRight", bisectRight],
+		["binarySearch", binarySearch],
+		["insort", insort],
+		["insortLeft", insortLeft],
+	] as const)(
+		"%s validates default-order probes when the search is empty",
+		(_, search) => {
+			const items: unknown[] = [];
+			expect(() => search(items, NaN)).toThrow(RangeError);
+			expect(() => search(items, null)).toThrow(TypeError);
+			expect(items).toEqual([]);
+			expect(() => search([1], NaN, undefined, 0, 0)).toThrow(RangeError);
+		},
+	);
+
+	it.each([
+		["insort", insort],
+		["insortLeft", insortLeft],
+	] as const)("%s uses the intrinsic splice", (_, insert) => {
+		const items = [1, 3];
+		Object.defineProperty(items, "splice", {
+			value: () => {
+				throw new Error("called the override");
+			},
+		});
+		expect(insert(items, 2)).toBe(items);
+		expect([...items]).toEqual([1, 2, 3]);
+	});
+
 	it("matches Python bisect_left and bisect_right on every small sorted array", () => {
 		for (const arr of sortedArrays(7, 2)) {
 			for (let x = -1; x <= 3; x++) {

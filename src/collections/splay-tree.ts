@@ -28,7 +28,8 @@ class Node<K, V> {
  * always splay. With the default comparator, keys are numbers, bigints or strings: `NaN` throws
  * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
  * order them. Returning anything other than a finite number from the comparator throws
- * `TypeError`, and if the comparator throws, every entry is left in place.
+ * `TypeError`. A comparator may read the tree's size, but cannot traverse or modify the same
+ * tree. Such reentry throws `TypeError`. If the comparator throws, every entry is preserved.
  *
  * Iterators capture a structural version; splaying bumps it. A stale iterator re-seeks by splaying
  * the successor of its last yielded key (O(log n) amortized).
@@ -51,18 +52,23 @@ export class SplayTree<K, V = unknown> {
 	readonly #compareFn: Comparator<K>;
 	#size = 0;
 	#version = 0;
+	#comparing = false;
 
 	/**
 	 * Create a tree holding `entries`, inserted in order.
 	 * @param entries Initial `[key, value]` pairs. `null` means none, as for `Map`.
 	 * @param compareFn Key comparator. Defaults to the primitive order (numbers, bigints and strings).
-	 * @throws {TypeError} when `entries` is not iterable or holds something that is not an entry.
+	 * @throws {TypeError} when `entries` is not iterable, holds something that is not an entry or
+	 * `compareFn` is neither nullish nor a function.
 	 */
 	constructor(
 		entries?: Iterable<readonly [K, V]> | null,
 		compareFn?: ((a: K, b: K) => number) | null,
 	) {
 		this.#compareFn = compareFn ?? defaultCompare;
+		if (typeof this.#compareFn !== "function") {
+			throw new TypeError("comparator must be a function");
+		}
 		if (entries == null) return;
 		for (const entry of requireIterable<readonly [K, V]>(entries)) {
 			if (Object(entry) !== entry)
@@ -129,7 +135,11 @@ export class SplayTree<K, V = unknown> {
 	 * @returns Whether it was present.
 	 */
 	delete(key: K): boolean {
-		if (!this.#root) return false;
+		this.#assertNotComparing();
+		if (!this.#root) {
+			this.#validateDefaultProbe(key);
+			return false;
+		}
 		this.splay(key);
 		if (this.#cmp(key, this.#root.key) !== 0) return false;
 		if (!this.#root.left) {
@@ -145,6 +155,7 @@ export class SplayTree<K, V = unknown> {
 
 	/** Remove every entry. */
 	clear(): void {
+		this.#assertNotComparing();
 		this.#root = undefined;
 		this.#size = 0;
 		this.#version++;
@@ -152,6 +163,7 @@ export class SplayTree<K, V = unknown> {
 
 	/** The smallest key, or `undefined` when empty. Splays it to the root. */
 	firstKey(): K | undefined {
+		this.#assertNotComparing();
 		if (!this.#root) return undefined;
 		let n = this.#root;
 		while (n.left) n = n.left;
@@ -162,6 +174,7 @@ export class SplayTree<K, V = unknown> {
 
 	/** The largest key, or `undefined` when empty. Splays it to the root. */
 	lastKey(): K | undefined {
+		this.#assertNotComparing();
 		if (!this.#root) return undefined;
 		let n = this.#root;
 		while (n.right) n = n.right;
@@ -172,7 +185,11 @@ export class SplayTree<K, V = unknown> {
 
 	/** The entry with the greatest key below `key`, or `undefined`. Splays it to the root. */
 	lower(key: K): [K, V] | undefined {
-		if (!this.#root) return undefined;
+		this.#assertNotComparing();
+		if (!this.#root) {
+			this.#validateDefaultProbe(key);
+			return undefined;
+		}
 		this.splay(key);
 		if (this.#cmp(this.#root.key, key) < 0)
 			return [this.#root.key, this.#root.value];
@@ -185,7 +202,11 @@ export class SplayTree<K, V = unknown> {
 
 	/** The entry with the least key above `key`, or `undefined`. Splays it to the root. */
 	higher(key: K): [K, V] | undefined {
-		if (!this.#root) return undefined;
+		this.#assertNotComparing();
+		if (!this.#root) {
+			this.#validateDefaultProbe(key);
+			return undefined;
+		}
 		this.splay(key);
 		if (this.#cmp(this.#root.key, key) > 0)
 			return [this.#root.key, this.#root.value];
@@ -202,7 +223,11 @@ export class SplayTree<K, V = unknown> {
 	 * @see {@link https://doi.org/10.1145%2F3828.3835 Self-Adjusting Binary Search Trees}
 	 */
 	splay(key: K): void {
-		if (!this.#root) return;
+		this.#assertNotComparing();
+		if (!this.#root) {
+			this.#validateDefaultProbe(key);
+			return;
+		}
 
 		const header: Links<K, V> = {};
 		let left: Links<K, V> = header;
@@ -302,6 +327,7 @@ export class SplayTree<K, V = unknown> {
 		};
 
 		for (;;) {
+			this.#assertNotComparing();
 			if (version !== this.#version) reseek();
 			while (n) {
 				stack.push(n);
@@ -339,7 +365,11 @@ export class SplayTree<K, V = unknown> {
 	}
 
 	#lookup(key: K): Node<K, V> | undefined {
-		if (!this.#root) return undefined;
+		this.#assertNotComparing();
+		if (!this.#root) {
+			this.#validateDefaultProbe(key);
+			return undefined;
+		}
 		if (Math.random() < 0.5) {
 			this.splay(key);
 			return this.#cmp(key, this.#root.key) === 0 ? this.#root : undefined;
@@ -352,8 +382,24 @@ export class SplayTree<K, V = unknown> {
 		this.#cmp(key, key);
 	}
 
+	#validateDefaultProbe(key: K): void {
+		if (this.#compareFn === defaultCompare) defaultCompare(key, key);
+	}
+
+	#assertNotComparing(): void {
+		if (this.#comparing)
+			throw new TypeError("comparator cannot reenter the same SplayTree");
+	}
+
 	#cmp(a: K, b: K): number {
-		const c = this.#compareFn(a, b);
+		this.#assertNotComparing();
+		this.#comparing = true;
+		let c: number;
+		try {
+			c = this.#compareFn(a, b);
+		} finally {
+			this.#comparing = false;
+		}
 		if (typeof c !== "number" || !Number.isFinite(c)) {
 			throw new TypeError("comparator must return a finite number");
 		}

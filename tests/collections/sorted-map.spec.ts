@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
 import { injectSortedMapInspection } from "../../vitest.config.ts";
 import { seededRandom } from "../seededRandom.ts";
@@ -27,6 +27,115 @@ describe("SortedMap", () => {
 		expect(instrumented.split("\r\n")).toHaveLength(
 			source.split("\r\n").length,
 		);
+	});
+
+	it("checks the self-comparison of a replacement key before writing", () => {
+		const original = {};
+		const replacement = {};
+		const t = new SortedMap([[original, 1]], (a, b) =>
+			a === replacement && b === replacement ? 1 : 0,
+		);
+		const snapshot = t.clone();
+		expect(() => t.set(replacement, 2)).toThrow(SELF_COMPARE_ERROR);
+		expect(t.firstKey()).toBe(original);
+		expect(t.get(original)).toBe(1);
+		expect(snapshot.firstKey()).toBe(original);
+		expect(snapshot.get(original)).toBe(1);
+	});
+
+	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
+		const t = new SortedMap(
+			[
+				[-1, "low"],
+				[-0, "zero"],
+				[1, "high"],
+			],
+			(a, b) =>
+				a === 0 && b === 0
+					? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
+					: a - b,
+		);
+		expect(t.get(0)).toBe("zero");
+		expect(t.get(-0)).toBeUndefined();
+		expect(t.has(-0)).toBe(false);
+		expect(t.rank(-0)).toBe(1);
+		expect(t.lower(-0)).toEqual([-1, "low"]);
+		expect(t.floor(-0)).toEqual([-1, "low"]);
+		expect(t.ceiling(-0)).toEqual([0, "zero"]);
+		expect(t.higher(-0)).toEqual([0, "zero"]);
+		expect([...t.entries(-0)]).toEqual([
+			[0, "zero"],
+			[1, "high"],
+		]);
+		expect([...t.entriesDescending(-0)]).toEqual([[-1, "low"]]);
+		expect(t.entriesBetween(-0, -0, { inclusiveEnd: true })).toEqual([]);
+		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([
+			[0, "zero"],
+		]);
+		expect(
+			t.updateRange(-0, -0, () => ({ replace: "new" }), { inclusiveEnd: true }),
+		).toBe(0);
+		expect(t.removeRange(0, -0, { inclusiveEnd: true })).toBe(0);
+		expect(t.set(-0, "again").delete(-0)).toBe(false);
+		expect(t.get(0)).toBe("again");
+	});
+
+	it("keeps an inclusive lower bound that sorts after positive zero", () => {
+		const t = new SortedMap([[0, "zero"]], (a, b) =>
+			a === 0 && b === 0
+				? Number(Object.is(a, -0)) - Number(Object.is(b, -0))
+				: a - b,
+		);
+		expect(t.entriesBetween(-0, 0, { inclusiveEnd: true })).toEqual([]);
+	});
+
+	it("validates default-order range bounds with a zero limit", () => {
+		const t = new SortedMap<unknown>();
+		expect(() => t.entriesBetween(NaN, NaN, { limit: 0 })).toThrow(RangeError);
+		expect(() => t.entriesBetween(1, null, { limit: 0 })).toThrow(TypeError);
+		expect(t.entriesBetween(1, 2, { limit: 0 })).toEqual([]);
+	});
+
+	it("skips a custom comparator for a zero-limit range", () => {
+		const t = new SortedMap<number>([], () => {
+			throw new Error("unexpected comparison");
+		});
+		expect(t.entriesBetween(-0, 0, { limit: 0 })).toEqual([]);
+	});
+
+	it("validates default-order probes on an empty map", () => {
+		const t = new SortedMap<unknown>();
+		for (const probe of [
+			t.get,
+			t.has,
+			t.delete,
+			t.rank,
+			t.lower,
+			t.floor,
+			t.ceiling,
+			t.higher,
+		]) {
+			expect(() => probe.call(t, NaN)).toThrow(RangeError);
+			expect(() => probe.call(t, null)).toThrow(TypeError);
+		}
+		expect(() => t.entries(NaN).next()).toThrow(RangeError);
+		expect(() => t.entriesDescending(null).next()).toThrow(TypeError);
+	});
+
+	it("reads across leaves without copying the cursor branch stack", () => {
+		const entries = Array.from({ length: 4096 }, (_, i) => [i, i] as const);
+		const t = new SortedMap(entries);
+		const slice = vi.spyOn(Array.prototype, "slice");
+		let copies: number;
+		let range: [number, number][];
+		try {
+			range = t.entriesBetween(17, 4031);
+			copies = slice.mock.calls.length;
+		} finally {
+			slice.mockRestore();
+		}
+		expect(range).toEqual(entries.slice(17, 4031));
+		expect(copies).toBe(0);
 	});
 
 	it("get and has find each key set, and size counts them", () => {

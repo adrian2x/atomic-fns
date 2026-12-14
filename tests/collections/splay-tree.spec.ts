@@ -38,6 +38,105 @@ describe("SplayTree", () => {
 	});
 	afterEach(() => vi.restoreAllMocks());
 
+	it.each([
+		["firstKey", (tree: SplayTree<number, number>) => tree.firstKey()],
+		["clear", (tree: SplayTree<number, number>) => tree.clear()],
+		["iteration", (tree: SplayTree<number, number>) => tree.keys().next()],
+	] as const)(
+		"rejects comparator reentry through %s without losing entries",
+		(_, reenter) => {
+			let armed = false;
+			let sizeDuringComparison: number | undefined;
+			const tree = new SplayTree(
+				[
+					[0, 0],
+					[1, 1],
+				],
+				(a, b) => {
+					if (armed) {
+						armed = false;
+						sizeDuringComparison = tree.size;
+						reenter(tree);
+					}
+					return a - b;
+				},
+			);
+			armed = true;
+			expect(() => tree.splay(0)).toThrow(TypeError);
+			expect(sizeDuringComparison).toBe(2);
+			expect(tree.size).toBe(2);
+			expect([...tree]).toEqual([
+				[0, 0],
+				[1, 1],
+			]);
+			tree.set(2, 2);
+			expect([...tree.keys()]).toEqual([0, 1, 2]);
+		},
+	);
+
+	it("passes signed zeros to a custom comparator and keeps both keys", () => {
+		const tree = new SplayTree(
+			[
+				[-0, "negative"],
+				[0, "positive"],
+			],
+			(a, b) =>
+				a === 0 && b === 0
+					? Number(Object.is(b, -0)) - Number(Object.is(a, -0))
+					: a - b,
+		);
+		expect(tree.get(-0)).toBe("negative");
+		expect(tree.get(0)).toBe("positive");
+		expect(tree.lower(0)).toEqual([-0, "negative"]);
+		expect(tree.higher(-0)).toEqual([0, "positive"]);
+		expect(tree.delete(-0)).toBe(true);
+		expect(tree.has(-0)).toBe(false);
+		expect([...tree]).toEqual([[0, "positive"]]);
+	});
+
+	it("validates default-order probes on an empty tree", () => {
+		const tree = new SplayTree<unknown>();
+		for (const probe of [
+			tree.get,
+			tree.has,
+			tree.delete,
+			tree.lower,
+			tree.higher,
+			tree.splay,
+		]) {
+			expect(() => probe.call(tree, NaN)).toThrow(RangeError);
+			expect(() => probe.call(tree, null)).toThrow(TypeError);
+		}
+	});
+
+	it.each(["delete", "lower", "higher", "set"] as const)(
+		"rejects comparator reentry through %s during the first insertion",
+		(method) => {
+			let armed = true;
+			const tree = new SplayTree<number, number>([], (a, b) => {
+				if (armed) {
+					armed = false;
+					if (method === "set") tree.set(2, 2);
+					else tree[method](a);
+				}
+				return a - b;
+			});
+			expect(() => tree.set(1, 1)).toThrow(TypeError);
+			expect(tree.size).toBe(0);
+			expect([...tree]).toEqual([]);
+		},
+	);
+
+	it("rejects a non-function comparator before reading entries", () => {
+		const entries = {
+			get [Symbol.iterator](): never {
+				throw new Error("read iterator");
+			},
+		};
+		expect(() => new SplayTree([], 0 as never)).toThrow(TypeError);
+		expect(() => new SplayTree(entries, 0 as never)).toThrow(TypeError);
+	});
+
 	it("an empty tree has size 0, iterates nothing and misses every key", () => {
 		const tree = new SplayTree<number, number>();
 		expect(tree.size).toBe(0);

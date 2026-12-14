@@ -95,8 +95,8 @@ export class Deque<T> {
 
 	/** Remove all elements and release the buffer grown by a burst. */
 	clear(): void {
+		this.#buf = this.#alloc(MIN_CAPACITY);
 		this.#cap = MIN_CAPACITY;
-		this.#buf = this.#alloc(this.#cap);
 		this.#head = 0;
 		this.#size = 0;
 	}

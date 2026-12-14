@@ -18,13 +18,13 @@ function siftUp<T>(
 ): number {
 	let pos = start;
 	while (pos > 0) {
-		const parent = (pos - 1) >> 1;
+		const parent = Math.floor((pos - 1) / 2);
 		if (compareFn(heap[parent], item) <= 0) break;
 		pos = parent;
 	}
 	let hole = start;
 	while (hole > pos) {
-		const parent = (hole - 1) >> 1;
+		const parent = Math.floor((hole - 1) / 2);
 		heap[hole] = heap[parent];
 		hole = parent;
 	}
@@ -38,7 +38,7 @@ function siftUp<T>(
  */
 function undoSiftUp<T>(heap: T[], start: number, pos: number): void {
 	const path: number[] = [];
-	for (let index = start; index > pos; index = (index - 1) >> 1)
+	for (let index = start; index > pos; index = Math.floor((index - 1) / 2))
 		path.push(index);
 	path.push(pos);
 	for (let k = path.length - 1; k > 0; --k) heap[path[k]] = heap[path[k - 1]];
@@ -55,9 +55,9 @@ function siftDown<T>(
 ): void {
 	const path: number[] = [];
 	let pos = start;
-	const half = end >> 1;
+	const half = Math.floor(end / 2);
 	while (pos < half) {
-		let child = (pos << 1) | 1;
+		let child = pos * 2 + 1;
 		const right = child + 1;
 		if (right < end && compareFn(heap[child], heap[right]) > 0) child = right;
 		if (compareFn(heap[child], item) >= 0) break;
@@ -114,7 +114,7 @@ export class Heap<T> {
 		this.#checksItems = compareFn == null;
 		const heap = arrayFromIterable<T>(items ?? []);
 		if (this.#checksItems) for (const item of heap) defaultCompare(item, item);
-		for (let parent = (heap.length - 1) >> 1; parent >= 0; --parent) {
+		for (let parent = Math.floor(heap.length / 2) - 1; parent >= 0; --parent) {
 			siftDown(heap, parent, heap.length, heap[parent], this.#compare);
 		}
 		this.#heap = heap;
@@ -188,7 +188,7 @@ export class Heap<T> {
 		const end = heap.length - 1;
 		if (index < end) {
 			const last = heap[end];
-			const parent = (index - 1) >> 1;
+			const parent = Math.floor((index - 1) / 2);
 			if (this.#compare(heap[parent], last) > 0)
 				siftUp(heap, index, last, this.#compare);
 			else siftDown(heap, index, end, last, this.#compare);
