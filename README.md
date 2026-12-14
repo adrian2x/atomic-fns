@@ -1,37 +1,336 @@
-# atomic-fns
+# `atomic-fns`
 
-A utility library with no runtime dependencies that fills the gaps the platform leaves: collection helpers and data structures, object paths, deep equality and cloning, exact decimal arithmetic, array operations, function and async helpers, strings, numbers, ids, hashing and encoding.
+`atomic-fns` is a utility library for collections, objects, exact decimals and jobs that take more
+than one native call. It has no runtime dependencies. The helpers use familiar lodash names with
+JavaScript's own rules for callbacks, equality and errors. Type and range checks throw native
+`TypeError` and `RangeError`, with no custom error classes.
 
-Install from npm with `npm install atomic-fns`, or from JSR with `deno add jsr:@atomic-stack/atomic-fns`.
+## Install and import
 
-## Import
-
-```ts
-import { Decimal, keys, Heap } from 'atomic-fns'
-import { SortedMap } from 'atomic-fns/collections'
+```sh
+npm install atomic-fns
 ```
 
-Every export is available from the root and its area subpath. [docs/design.md](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) describes the API and its rules.
+For JSR, use `deno add jsr:@atomic-stack/atomic-fns`.
 
-Supports Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at Baseline and workers. Published types support TypeScript 6.0 and later.
+```ts
+import { groupBy } from 'atomic-fns'
+import { SortedMap } from 'atomic-fns/collections'
+import { Decimal } from 'atomic-fns/decimal'
+```
 
-The 1.x line lives on the [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
+Every export is available from the root and its area subpath. The [API
+design](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) covers the full API and its
+rules.
 
-## Collections
+The package uses no Node APIs. It supports Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at
+Baseline and workers. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
+[`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
 
-Sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect: the data structures the platform does not ship. No dependencies, no Node APIs.
+## Collections and objects
 
-### Conventions
+### Iterate, group and sort
 
-- Classes use `Map` and `Set` method names where the concept matches: `get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach(callback(value, key, collection))` and `[Symbol.iterator]`. `Deque` follows Array's names instead: `push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)` and `includes`.
-- Sorted structures and the bisect functions take an optional comparator `(a, b) => number`. The default orders numbers and bigints by value (compared exactly with each other) and strings by UTF-16 code units, as `<` does. `NaN` throws `RangeError`; mixed strings and numbers, `null`, `undefined` and every other value throw `TypeError` asking for a comparator. Keys the comparator calls equal are the same key.
-- `Heap`, `Deque` and `FrozenSet` membership is SameValueZero, as in `Set` and `includes`.
-- Errors are native `TypeError` and `RangeError`, never custom classes.
+The helpers in `atomic-fns/collections` work on arrays, typed arrays, strings, maps, sets, other
+iterables and objects. Callbacks receive `(value, key, collection)`.
+
+```ts
+import { countBy, groupBy } from 'atomic-fns/collections'
+
+const tickets = [
+  { id: 1042, status: 'open' },
+  { id: 1043, status: 'closed' },
+  { id: 1044, status: 'open' }
+]
+countBy(tickets, (ticket) => ticket.status) // { open: 2, closed: 1 }
+groupBy(tickets, (ticket) => ticket.status).closed // [{ id: 1043, status: 'closed' }]
+```
+
+`groupBy`, `countBy` and `keyBy` return objects with a null prototype.
+
+The keys depend on the collection: indices for arrays and typed arrays, positions for strings and
+other iterables, map keys for a `Map`, members for a `Set`, and own enumerable string keys for other
+objects. The helpers skip array holes, read strings by code point, and treat `null`, `undefined` and
+other primitives as empty.
+
+```ts
+import { entries, filter, includes, map, size } from 'atomic-fns/collections'
+
+entries({ pending: 3 }) // [['pending', 3]]
+map(new Map([['pending', 3]]), (value, key) => `${key}=${value}`) // ['pending=3']
+filter({ pending: 3, failed: 0 }, (count) => count > 0) // [3]
+size('e\u0301') // 2 code points
+includes(new Set([NaN]), NaN) // true
+```
+
+`keys`, `values`, `entries`, `size`, `isEmpty` and `includes` inspect a collection. `map`, `filter`,
+`reject`, `flatMap`, `reduce` and `reduceRight` build results from it. `forEach` visits every entry,
+as the native method does. `forEachRight` reads every entry, then visits in reverse. `findLast`
+reads every entry, then searches from the end. `some`, `every` and `find` stop once they have an
+answer.
+
+`partition` splits values by a predicate. `sortBy` and `orderBy` sort stably by one or more keys,
+and `minBy`, `maxBy`, `sumBy` and `meanBy` pick or aggregate by a callback.
+
+```ts
+import { sortBy } from 'atomic-fns/collections'
+
+const users = [
+  { name: 'Sam', age: 32 },
+  { name: 'Alex', age: 40 },
+  { name: 'Alex', age: 28 }
+]
+sortBy(users, [(user) => user.name, (user) => user.age])
+// [{ name: 'Alex', age: 28 }, { name: 'Alex', age: 40 }, { name: 'Sam', age: 32 }]
+```
+
+Ordering helpers compare numbers and bigints by value, exactly across the two types, and strings by
+UTF-16 code units. `null` and `undefined` sort last; `minBy` and `maxBy` skip them. Comparing a
+`NaN` key throws `RangeError`. Comparing any other type, or a string against a number or bigint,
+throws `TypeError`.
+
+Every callback is a function. Replace lodash's `'name'` shorthand with `(user) => user.name`, and
+`{ active: true }` with `matches({ active: true })` from `atomic-fns/object`.
+
+### Read and write object paths
+
+`get`, `set`, `has` and `unset` in `atomic-fns/object` take dotted paths, bracket paths or arrays of
+keys. `set` changes the object and returns it.
+
+```ts
+import { get, has, set, unset } from 'atomic-fns/object'
+
+const settings = { alerts: [{ channel: 'email' }], 'log.level': 'info' }
+get(settings, 'alerts[0].channel') // 'email'
+get(settings, "['log.level']") // 'info'
+has(settings, 'alerts[0].channel') // true
+set({}, 'alerts.channel', 'email') // { alerts: { channel: 'email' } }
+unset(settings, "['log.level']") // true
+```
+
+A `__proto__`, `constructor` or `prototype` segment reads as missing unless it's an own data
+property of an object that isn't a function.
+
+For writes through those segments, `set` throws `TypeError` and `unset` returns `false` unless the
+property is own data of a plain object or array. Both also refuse inherited intermediate steps. A
+final `constructor` or `prototype` is an exception for `set`: it writes own data, but refuses an
+existing own accessor or non-writable property.
+
+### Pick, copy, merge and match
+
+`pick` and `omit` keep or remove paths. `pickBy` and `omitBy` select properties by a predicate.
+
+```ts
+import { omit, pick } from 'atomic-fns/object'
+
+const user = { name: 'Alex', address: { city: 'Oslo', postcode: '0150' }, password: 'secret' }
+pick(user, 'address.city') // { address: { city: 'Oslo' } }
+omit(user, 'password') // { name: 'Alex', address: { city: 'Oslo', postcode: '0150' } }
+```
+
+`omit` copies own enumerable string and symbol keys of objects, and elements and own enumerable
+symbol keys of arrays.
+
+`pick` and `omit` return exact `Pick` and `Omit` types for a non-null, non-array object with no
+string, numeric or symbol index signature when you pass a literal tuple of individual top-level
+keys without `.`, `[` or `]`. Union keys and non-tuple lists of those keys give partial results.
+Other calls return `Partial<T>`.
+
+`merge` changes its target, merging plain objects and arrays by key. `defaults` fills missing
+values, and `defaultsDeep` fills them recursively. Both default helpers read own enumerable string
+and symbol keys from each source.
+
+```ts
+import { merge } from 'atomic-fns/object'
+
+merge({ alerts: [{ channel: 'email' }] }, { alerts: [{ enabled: true }] })
+// { alerts: [{ channel: 'email', enabled: true }] }
+```
+
+`merge` copies `__proto__`, `constructor` and `prototype` as own data, and refuses to replace an own
+`constructor` function with an object. `defaults` and `defaultsDeep` fill `constructor` and
+`prototype` as own data, but skip `__proto__` unless the target has a null prototype. `defaultsDeep`
+never descends into inherited values.
+
+`cloneDeep` copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`,
+buffers and boxed primitives, keeping their prototypes and own enumerable symbol keys. It keeps
+class instances, functions, errors and promises by reference.
+
+```ts
+import { cloneDeep } from 'atomic-fns/object'
+
+const draft = { updated: new Date('2026-01-15T10:00:00Z'), tags: new Set(['billing']) }
+const copy = cloneDeep(draft)
+copy.updated === draft.updated // false
+copy.tags.has('billing') // true
+```
+
+`cloneDeep` keeps cycles and shared references. `merge` and `defaultsDeep` keep cycles but give each
+key its own copy of a shared source plain object or array. Walking deeper than 1000 levels throws
+`RangeError`.
+
+`isMatch` checks a partial shape; `matches` builds a predicate from one. `flattenObject`, `invert`,
+`mapKeys` and `mapValues` reshape objects.
+
+```ts
+import { matches } from 'atomic-fns/object'
+
+const users = [
+  { name: 'Alex', address: { city: 'Oslo' } },
+  { name: 'Sam', address: { city: 'Bergen' } }
+]
+users.filter(matches({ address: { city: 'Oslo' } }))
+// [{ name: 'Alex', address: { city: 'Oslo' } }]
+```
+
+### Arrays
+
+Use `atomic-fns/array` for `chunk`, `zip`, `range`, `remove`, `dropWhile` and `takeWhile`.
+
+```ts
+import { chunk, range, zip } from 'atomic-fns/array'
+
+chunk(['inv-1042', 'inv-1043', 'inv-1044'], 2) // [['inv-1042', 'inv-1043'], ['inv-1044']]
+zip(range(1, 10, 3), ['queued', 'running', 'done']) // [[1, 'queued'], [4, 'running'], [7, 'done']]
+```
+
+`uniqBy`, `uniqWith` and the `difference`, `intersection`, `union` and `xor` families keep the order
+of first appearance and drop duplicates. They compare with SameValueZero unless you give them a key
+or equality function.
+
+```ts
+import { difference, uniqBy, xor } from 'atomic-fns/array'
+
+difference(['email', 'sms', 'email', 'push'], ['email']) // ['sms', 'push']
+xor(['email', 'sms'], ['email', 'push']) // ['sms', 'push']
+uniqBy([{ id: 1042 }, { id: 1043 }, { id: 1042 }], (invoice) => invoice.id)
+// [{ id: 1042 }, { id: 1043 }]
+```
+
+`remove` changes the array and returns the removed elements.
+
+```ts
+import { remove } from 'atomic-fns/array'
+
+const quantities = [0, 3, 0, 2]
+remove(quantities, (quantity) => quantity === 0) // [0, 0]
+quantities // [3, 2]
+```
+
+For jobs one native call already handles:
+
+| Job                        | Use                                               |
+| -------------------------- | ------------------------------------------------- |
+| `uniq`                     | `[...new Set(xs)]`                                |
+| `compact`                  | `xs.filter(Boolean)`                              |
+| `without`                  | `xs.filter((x) => x !== y)`                       |
+| `flatten`                  | `xs.flat()`                                       |
+| `insert`                   | `xs.toSpliced(i, 0, x)`                           |
+| `times`                    | `Array.from({ length: n }, (_, i) => fn(i))`      |
+| `unzip`                    | `zip(...rows)`                                    |
+| Numeric `sort` or `sorted` | `xs.toSorted((a, b) => a - b)`                    |
+
+Without a comparator, `toSorted` orders by string.
+
+## Equality and hashing
+
+### Deep equality
+
+`isEqual` in `atomic-fns/object` compares primitives with SameValueZero: `NaN` equals `NaN`, and `0`
+equals `-0`.
+
+```ts
+import { isEqual } from 'atomic-fns/object'
+
+isEqual({ readings: [1, { value: NaN }] }, { readings: [1, { value: NaN }] }) // true
+isEqual(new Map([[1042, 'paid']]), new Map([[1042, 'paid']])) // true
+isEqual(new Set([{}]), new Set([{}])) // false
+```
+
+Plain objects, arrays, `arguments`, dates, regular expressions, typed arrays, `DataView`, buffers,
+boxed primitives and errors compare by content, including across realms. Regular expressions compare
+source, flags and `lastIndex`, using SameValueZero for `lastIndex`. Errors compare `name`,
+`message`, own `cause` and `errors`, and own enumerable properties, excluding `stack` and
+JavaScriptCore's `line`, `column` and `sourceURL`.
+
+A `Map` compares key membership and then values; a `Set` compares membership. Both match keys or
+members with SameValueZero, so objects there match by identity. Other class instances also compare
+by identity. Use `isEqualWith` to give those values a comparison rule.
+
+```ts
+import { isEqual, isEqualWith } from 'atomic-fns/object'
+
+class Point {
+  x: number
+  y: number
+  constructor(x: number, y: number) {
+    this.x = x
+    this.y = y
+  }
+  equals(other: Point): boolean {
+    return this.x === other.x && this.y === other.y
+  }
+}
+
+isEqual(new Point(1, 2), new Point(1, 2)) // false
+isEqualWith([new Point(1, 2)], [new Point(1, 2)], (a, b) =>
+  a instanceof Point && b instanceof Point ? a.equals(b) : undefined
+) // true
+```
+
+`isEqual` compares each cycle once. Nesting past 1000 levels throws `RangeError`.
+
+### Hashes and stable JSON
+
+`hash` in `atomic-fns/hash` is consistent with `isEqual`: equal values have the same hash. It reads
+at most 8 levels below the root, so deep, cyclic and huge sparse inputs do not trigger a
+nesting-limit error. `hashString` uses FNV-1a over UTF-8.
+
+```ts
+import { digest, hash, hashString, stableStringify } from 'atomic-fns/hash'
+
+hash({ page: 1, sort: 'date' }) === hash({ sort: 'date', page: 1 }) // true
+hashString('a') // 3826002220
+stableStringify({ page: 1, filter: 'paid' }) // '{"filter":"paid","page":1}'
+await digest('SHA-256', 'abc') // 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+```
+
+`stableStringify` sorts object keys and calls `toJSON`, as `JSON.stringify` does. For a
+cryptographic digest, use `digest`.
+
+### Type checks
+
+`atomic-fns/is` has the checks that take more than one native call. `isPlainObject` is also
+available from `atomic-fns/object`.
+
+```ts
+import { isArrayLike, isError, isNil, isPlainObject } from 'atomic-fns/is'
+
+isPlainObject(Object.create(null)) // true
+isArrayLike('invoice') // true
+isError(new TypeError('Invalid invoice')) // true, including errors from another realm
+isNil(undefined) // true
+```
+
+## Sorted collections and other data structures
+
+The data structures in `atomic-fns/collections` use `Map` and `Set` names where the concepts match:
+`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`,
+`forEach(callback(value, key, collection))` and `[Symbol.iterator]`. `Deque` uses array names:
+`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)` and `includes`.
+
+Sorted structures and bisect functions take an optional comparator `(a, b) => number`. By default,
+numbers and bigints compare exactly by value, and strings by UTF-16 code units, as `<` does. `NaN`
+throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other values throw
+`TypeError` asking for a comparator. Values the comparator calls equal count as the same key.
 
 ### Ordered maps and sets
 
+`SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at` and `rank` take O(log n);
+range queries take O(log n + k).
+
 ```ts
-import { SortedMap, SortedSet, SplayTree } from 'atomic-fns/collections'
+import { SortedMap } from 'atomic-fns/collections'
 
 const scores = new SortedMap([
   ['carol', 7],
@@ -43,49 +342,95 @@ scores.at(-1) // ['carol', 7]
 scores.rank('bob') // 1
 scores.ceiling('b') // ['bob', 8]
 scores.entriesBetween('a', 'c') // [['alice', 9], ['bob', 8]]
-scores.removeRange('a', 'b') // 1 (alice)
-const snapshot = scores.clone() // O(1), copy-on-write
+scores.removeRange('a', 'b') // 1
+const snapshot = scores.clone()
+snapshot.size // 2
+```
 
-const ids = new SortedSet([30, 10, 20])
-ids.higher(10) // 20
+`clone` takes O(1) and shares nodes until a write copies the changed path. `updateRange` and
+`removeRange` are atomic: if a callback or comparator throws, the map stays unchanged. The map
+rejects a non-finite comparator result, or a nonzero result for a key against itself, before making
+changes.
+
+`SortedSet` has the same ordered queries over values: `first`, `last`, `lower`, `higher`, `floor`,
+`ceiling`, `at`, `rank` and `valuesBetween`. Pass a comparator to order other types.
+
+```ts
+import { SortedMap, SortedSet } from 'atomic-fns/collections'
+
+const invoiceIds = new SortedSet([1044, 1042, 1043])
+invoiceIds.higher(1042) // 1043
 
 const byDate = new SortedMap<Date, string>(undefined, (a, b) => a.getTime() - b.getTime())
+byDate.set(new Date('2026-01-15'), 'invoice-1042')
+byDate.get(new Date('2026-01-15')) // 'invoice-1042'
 ```
 
-`SortedMap` is a copy-on-write B+ tree with subtree counts: lookups, `at` and `rank` take O(log n), range queries O(log n + k), and `updateRange` and `removeRange` are atomic, so a throwing callback or comparator leaves the map unchanged. A comparator that returns a non-finite number, or does not return 0 for a key against itself, is rejected before anything changes. `SortedSet` has the same ordered queries over values (`first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`, `valuesBetween`). `SplayTree` is an ordered map on a randomized splay tree, for skewed access patterns: `get` and `has` move the key they find to the root with probability 0.5, and `firstKey`, `lastKey`, `lower` and `higher` always do.
+`SplayTree` is an ordered map on a randomized splay tree for skewed access patterns. `get` and `has`
+move a found key to the root with probability 0.5. `firstKey`, `lastKey`, `lower` and `higher`
+always splay.
 
-### Heap, Deque, LRUCache
+### Queues, heaps and caches
+
+`Heap` is a min-heap by default. Pass `(a, b) => b - a` for a numeric max-heap. Membership checks on
+`Heap`, `Deque` and `FrozenSet` use SameValueZero, as `Set` and `includes` do.
 
 ```ts
-import { Deque, Heap, LRUCache } from 'atomic-fns/collections'
+import { Heap } from 'atomic-fns/collections'
 
-const tasks = new Heap([5, 1, 3]) // pass (a, b) => b - a for a max-heap
-tasks.pop() // 1
-
-const recent = new Deque<number>([], { maxlen: 3 })
-recent.push(1, 2, 3, 4) // 3, the new size
-;[...recent] // [2, 3, 4]
-recent.unshift(0) // 3
-;[...recent] // [0, 2, 3]
-
-const cache = new LRUCache<string, string>(100)
-cache.set('/a', '<html>')
-cache.get('/a') // refreshes recency; has() does not
+const priorities = new Heap([5, 1, 3])
+priorities.pop() // 1
 ```
 
-### Trie and FrozenSet
+`Deque` is a ring-buffer double-ended queue. A bounded deque drops values from the opposite end
+when it fills. `push` and `unshift` return the new size.
 
 ```ts
-import { FrozenSet, Trie } from 'atomic-fns/collections'
+import { Deque } from 'atomic-fns/collections'
 
-const words = new Trie(['car', 'cart', 'cat'])
-;[...words.withPrefix('car')] // ['car', 'cart']
+const recent = new Deque<string>([], { maxlen: 3 })
+recent.push('opened', 'edited', 'saved', 'closed') // 3
+;[...recent] // ['edited', 'saved', 'closed']
+recent.unshift('reopened') // 3
+;[...recent] // ['reopened', 'edited', 'saved']
+```
+
+`LRUCache` evicts the least recently used entry when you add a new key at capacity. `get` marks an
+entry as recently used; `has` doesn't.
+
+```ts
+import { LRUCache } from 'atomic-fns/collections'
+
+const pages = new LRUCache<string, string>(100)
+pages.set('/invoices', '<h1>Invoices</h1>')
+pages.get('/invoices') // '<h1>Invoices</h1>'
+```
+
+### Prefix lookup and frozen sets
+
+`Trie` stores strings and finds them by prefix.
+
+```ts
+import { Trie } from 'atomic-fns/collections'
+
+const commands = new Trie(['open', 'open-recent', 'save'])
+;[...commands.withPrefix('open')] // ['open', 'open-recent']
+```
+
+`FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`.
+
+```ts
+import { FrozenSet } from 'atomic-fns/collections'
 
 const roles = new FrozenSet(['admin', 'editor'])
-roles.add('guest') // throws TypeError
+roles.has('editor') // true
 ```
 
-### Bisect
+### Binary search and sorted insertion
+
+`bisectLeft` and `bisectRight` find insertion positions before or after equal values. `bisect` is
+`bisectRight`. `insort` inserts after equal values, and `insortLeft` inserts before them; both
+change the array and return it.
 
 ```ts
 import { binarySearch, bisectLeft, bisectRight, insort } from 'atomic-fns/collections'
@@ -93,274 +438,238 @@ import { binarySearch, bisectLeft, bisectRight, insort } from 'atomic-fns/collec
 bisectLeft([1, 2, 2, 3], 2) // 1
 bisectRight([1, 2, 2, 3], 2) // 3
 insort([1, 3], 2) // [1, 2, 3]
-binarySearch([1, 3, 5], 4) // -3: absent, belongs at index 2
-const rows = [{ id: 1 }, { id: 4 }]
-bisectLeft(rows, { id: 3 }, (a, b) => a.id - b.id) // 1; lo and hi follow the comparator
+binarySearch([1, 3, 5], 4) // -3
+
+const invoices = [{ id: 1042 }, { id: 1044 }]
+bisectLeft(invoices, { id: 1043 }, (a, b) => a.id - b.id) // 1
 ```
 
-## Objects, arrays and helpers
+`binarySearch` returns `-(insertion index) - 1` when the value is missing, so `-3` means index 2.
+Pass a comparator for objects, followed by optional `lo` and `hi` search bounds.
 
-Lodash's intent on today's platform: object paths, deep equality and cloning, iteration over every shape, array set operations, function and async helpers, strings, numbers, ids, hashing and encoding.
+## Functions and async
 
-### Collections, objects and arrays
+### Wrap functions
 
-#### Iteration over every shape (`atomic-fns/collections`)
+`debounce` in `atomic-fns/function` waits until calls stop for `wait` milliseconds. `maxWait` limits
+how long a burst can delay a call.
 
 ```ts
-import {
-  countBy,
-  entries,
-  filter,
-  groupBy,
-  includes,
-  map,
-  size,
-  sortBy
-} from 'atomic-fns/collections'
+import { debounce } from 'atomic-fns/function'
 
-entries({ a: 1 }) // [['a', 1]]
-countBy(['one', 'two', 'three'], (s) => s.length) // { 3: 2, 5: 1 }, null prototype
-map(new Map([['x', 1]]), (value, key) => `${key}=${value}`) // ['x=1']
-size('👍🏽') // 2 code points
-includes(new Set([NaN]), NaN) // true: SameValueZero
-filter({ a: 1, b: 2 }, (value) => value > 1) // [2]
-groupBy([6.1, 4.2, 6.3], Math.floor) // { 4: [4.2], 6: [6.1, 6.3] }, null prototype
-sortBy(users, [(u) => u.name, (u) => u.age]) // stable; null and undefined keys last
+const saved: string[] = []
+const save = debounce((draft: string) => saved.push(draft), 300, { maxWait: 2000 })
+save('Invoice draft')
+save.flush()
+saved // ['Invoice draft']
 ```
 
-One rule per shape: arrays and typed arrays give their indices (holes skipped), strings their code points, a `Map` its keys, a `Set` its members, any other iterable its positions, and any other object its own enumerable string keys; `null`, `undefined` and other primitives are empty. Callbacks receive `(value, key, collection)`. `forEach` visits every entry, as the native method does; `some`, `every` and `find` stop early. Key helpers (`sortBy`, `orderBy`, `minBy`, `maxBy`) order numbers, bigints and strings; `null` and `undefined` keys sort last, and `minBy` and `maxBy` skip them. Comparing a `NaN` key throws `RangeError`, and comparing a key of any other type, or a string against a number, throws `TypeError`. Every callback is a function: lodash's `'name'` and `{ active: true }` shorthands are `(u) => u.name` and `matches({ active: true })`.
+`debounce` takes `leading`, `trailing` and `maxWait`. `throttle` takes `leading` and `trailing`,
+both on by default: it runs at the start of a window and once at the end if more calls arrived. Both
+return functions with `cancel`, `flush` and `pending`.
 
-#### Objects (`atomic-fns/object`)
+Both measure idle windows with `performance.now()` and hold no timer for them when `wait > 0`. Held
+trailing calls use timers; `wait === 0` keeps a timer until the next macrotask.
+
+`memoize` keys on the first argument, or the value its `resolver` returns. Its `cache` is a `Map`
+and doesn't evict entries. Clear it or replace it with a store that has the `Map` interface.
 
 ```ts
-import { cloneDeep, get, matches, merge, omit, pick, set } from 'atomic-fns/object'
+import { memoize } from 'atomic-fns/function'
 
-get({ a: [{ b: 1 }] }, 'a[0].b') // 1
-get({ 'a.b': 1 }, "['a.b']") // 1
-set({}, 'a.b', 1) // { a: { b: 1 } }
-pick({ a: { b: 1, c: 2 } }, 'a.b') // { a: { b: 1 } }
-omit({ user: { name: 'a', password: 'p' } }, 'user.password') // { user: { name: 'a' } }
-merge({ a: [{ b: 2 }] }, { a: [{ c: 3 }] }) // { a: [{ b: 2, c: 3 }] }
-cloneDeep({ when: new Date(0), tags: new Set(['a']) })
-users.filter(matches({ address: { city: 'Oslo' } }))
+const parseSettings = memoize((text: string) => JSON.parse(text))
+const settings = parseSettings('{"theme":"dark"}')
+parseSettings('{"theme":"dark"}') === settings // true
 ```
 
-A `__proto__`, `constructor` or `prototype` path segment that is not own data of a non-function object reads as missing. `set` throws `TypeError` and `unset` returns `false` for these segments unless they are own data of a plain object or array, and for inherited intermediate steps. `set` writes a terminal `constructor` or `prototype` as own data, refusing an existing own accessor or non-writable property. `merge` copies these three keys as own data and refuses to replace an own `constructor` function with an object. `defaults` and `defaultsDeep` fill `constructor` and `prototype` as own data but skip `__proto__` unless the target has a null prototype; `defaultsDeep` never descends into inherited values. `cloneDeep` copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`, buffers and boxed primitives with their prototype and symbol keys, and keeps class instances, functions, errors and promises by reference. `cloneDeep` keeps cycles and shared references; `merge` and `defaultsDeep` keep cycles but give each key its own copy of a shared source plain object or array. Deep walks stop past 1000 levels of nesting with a `RangeError`.
-
-`omit` copies own enumerable string and symbol keys of objects, and elements and own enumerable symbol keys of arrays; `defaults` and `defaultsDeep` consider own enumerable string and symbol keys of each source.
-
-For non-null objects other than arrays and without string, numeric or symbol index signatures, literal tuples of individual top-level keys without `.`, `[` or `]` give `pick` and `omit` exact `Pick` and `Omit` result types; union keys and non-tuple lists of those keys give partial results, and other calls return `Partial<T>`.
-
-#### Arrays (`atomic-fns/array`)
+`once` calls a function the first time and returns its result on later calls. Reentrant calls, and
+calls after the first call threw, return `undefined`. `curry` collects arguments across calls.
+`flow` composes left to right; `compose` goes right to left.
 
 ```ts
-import { chunk, difference, range, remove, uniqBy, xor, zip } from 'atomic-fns/array'
+import { flow } from 'atomic-fns/function'
 
-range(1, 10, 3) // [1, 4, 7]
-chunk([1, 2, 3, 4, 5], 2) // [[1, 2], [3, 4], [5]]
-zip(['a', 'b'], [1, 2]) // [['a', 1], ['b', 2]]
-difference([2, 1, 2, 3], [2]) // [1, 3]
-uniqBy([2.1, 1.2, 2.3], Math.floor) // [2.1, 1.2]
-xor([2, 1], [2, 3]) // [1, 3]
-remove(xs, (n) => n % 2 === 0) // removes in place, returns the removed
+const normalizeName = flow(
+  (name: string) => name.trim(),
+  (name: string) => name.toLowerCase()
+)
+normalizeName(' Alex ') // 'alex'
 ```
 
-Set operations keep the order of first appearance, drop duplicates and compare with SameValueZero unless a key or equality function is given. Where one native call does the job, use it: `[...new Set(xs)]` for `uniq`, `xs.filter(Boolean)` for `compact`, `xs.filter((x) => x !== y)` for `without`, `xs.flat()` for `flatten`, `xs.toSpliced(i, 0, x)` for `insert`, `Array.from({ length: n }, (_, i) => fn(i))` for `times`, `zip(...rows)` for `unzip`, and `xs.toSorted((a, b) => a - b)` for `sort` and `sorted` on numbers (without a comparator, `toSorted` orders by string).
+### Wait, time out and retry
 
-### Equality, hashing, ids, encoding and type checks
-
-#### Deep equality (`atomic-fns/object`)
+`sleep`, `timeout` and `retry` in `atomic-fns/async` accept an `AbortSignal` through `{ signal }`.
+`sleep` rejects with `signal.reason` on abort.
 
 ```ts
-import { isEqual, isEqualWith } from 'atomic-fns/object'
+import { sleep, timeout } from 'atomic-fns/async'
 
-class Point {
-  constructor(
-    public x: number,
-    public y: number
-  ) {}
-  equals(other: Point): boolean {
-    return this.x === other.x && this.y === other.y
-  }
-}
-
-isEqual({ a: [1, { b: NaN }] }, { a: [1, { b: NaN }] }) // true: SameValueZero at the leaves
-isEqual(new Map([[1, 'x']]), new Map([[1, 'x']])) // true
-isEqual(new Set([{}]), new Set([{}])) // false: members are matched by SameValueZero
-isEqual(new Point(1, 2), new Point(1, 2)) // false: class instances compare by identity
-isEqualWith([new Point(1, 2)], [new Point(1, 2)], (x, y) =>
-  x instanceof Point && y instanceof Point ? x.equals(y) : undefined
-) // true
+const controller = new AbortController()
+await sleep(100, { signal: controller.signal })
+await timeout(Promise.resolve({ status: 'paid' }), 5000) // { status: 'paid' }
 ```
 
-Plain objects, arrays, `arguments`, Dates, RegExps (source, flags and `lastIndex`, with SameValueZero for `lastIndex`), typed arrays, `DataView` and buffers, boxed primitives and errors (name, message, own `cause` and `errors`, and own enumerable properties, not `stack`) compare by content, from any realm. `Map` compares by key membership and then value, `Set` by membership; both match by SameValueZero, so object keys and members match by identity. Other class instances compare by identity. Cycles are compared once, and nesting past 1000 levels throws `RangeError`.
+`timeout` settles as its promise does, or rejects with a `DOMException` named `TimeoutError`. It
+stops waiting, not the work. Give the work its own signal to cancel it.
 
-#### `atomic-fns/hash`
+`retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
+by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
+`jitter` is on by default and scales each delay by a random factor in `[0.5, 1)`.
 
 ```ts
-import { digest, hash, hashString, stableStringify } from 'atomic-fns/hash'
+import { retry } from 'atomic-fns/async'
 
-hash({ a: 1, b: 2 }) === hash({ b: 2, a: 1 }) // true: isEqual(a, b) implies hash(a) === hash(b)
-hashString('a') // 3826002220, FNV-1a over UTF-8
-stableStringify({ b: 1, a: 2 }) // '{"a":2,"b":1}'
-await digest('SHA-256', 'abc') // 'ba7816bf...'
+await retry(
+  (attempt) => {
+    if (attempt < 3) throw new Error('Invoice is still processing')
+    return { id: 'inv-1042', status: 'paid' }
+  },
+  { retries: 5 }
+) // { id: 'inv-1042', status: 'paid' }
 ```
 
-`hash` reads at most 8 levels deep, so it never throws on deep, cyclic or huge sparse input (no 1000-level `RangeError`). `stableStringify` calls `toJSON`, as `JSON.stringify` does.
+`shouldRetry(error, attempt)` decides which errors get another attempt. `signal` stops the loop, but
+a running attempt must settle first. To abort a slow fetch before the next attempt starts, give each
+attempt its own deadline: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
 
-#### `atomic-fns/id`
+## Strings and numbers
 
-```ts
-import { nanoid, uniqueId, uuid, uuidv7 } from 'atomic-fns/id'
+### Split and format strings
 
-`user_${uniqueId()}` // 'user_1'
-uuid() // random v4
-uuidv7() // time-ordered: sorts by creation time to the millisecond, and in creation order within one process
-nanoid() // 21 URL-safe characters
-```
-
-`uniqueId()` takes no prefix and returns the next id from a realm-wide counter as a decimal string; like `crypto.randomUUID`, it ignores arguments passed at runtime, so add a prefix with a template string.
-
-#### `atomic-fns/encoding`
+`words` in `atomic-fns/string` uses `Intl.Segmenter` with identifier rules. `camelCase`,
+`pascalCase`, `snakeCase`, `kebabCase` and `startCase` build on those words. `capitalize`
+title-cases the first code point and lowercases the rest, keeping separators.
 
 ```ts
-import { fromBase64, fromHex, toBase64, toHex } from 'atomic-fns/encoding'
+import { camelCase, capitalize, kebabCase, startCase, words } from 'atomic-fns/string'
 
-const bytes = new Uint8Array([251, 255])
-
-toBase64('hi') // 'aGk='
-toBase64(bytes, { alphabet: 'base64url', omitPadding: true }) // '-_8'
-fromBase64('aGk=') // Uint8Array [104, 105]
-toHex(new Uint8Array([0, 255])) // '00ff'
-fromHex('00ff') // Uint8Array [0, 255]
-```
-
-#### `atomic-fns/is`
-
-```ts
-import { isArrayLike, isError, isNil, isPlainObject } from 'atomic-fns/is'
-
-isPlainObject(Object.create(null)) // true
-isArrayLike('abc') // true
-isError(new TypeError('x')) // true, from any realm
-isNil(undefined) // true
-```
-
-### Functions, async, strings, numbers and random
-
-#### Functions (`atomic-fns/function`)
-
-```ts
-import { debounce, flow, memoize, once, throttle } from 'atomic-fns/function'
-
-const save = debounce(persist, 300, { maxWait: 2000 }) // 300 ms after the last call, 2 s after the first at most
-const onScroll = throttle(update, 100) // once per 100 ms at most, on the leading and trailing edge
-save()
-save.flush() // runs the pending call now
-const square = memoize((n: number) => n * n) // square(4) is 16, then read from square.cache
-const init = once(setup) // calls setup the first time, then returns its result
-flow(Math.abs, String)(-3) // '3'
-```
-
-`debounce` takes `leading`, `trailing` and `maxWait`; `throttle` takes `leading` and `trailing`. Both return a function with `cancel`, `flush` and `pending`. `memoize` keys on the first argument, or on what its `resolver` returns, and never evicts: `cache` is a `Map` you can clear or replace with any store that has the `Map` interface. `curry` and `compose` complete the module.
-
-`debounce` and `throttle` measure idle windows with `performance.now()` and hold no timer for them when `wait > 0`; held trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask.
-
-#### Async (`atomic-fns/async`)
-
-```ts
-import { retry, sleep, timeout } from 'atomic-fns/async'
-
-await sleep(100, { signal }) // resolves after 100 ms, rejects with signal.reason on abort
-await timeout(job, 5000) // settles as job does, or rejects with a TimeoutError DOMException
-await retry(() => fetch('/api', { signal: AbortSignal.timeout(5000) }), { retries: 5 }) // 6 attempts at most
-```
-
-`retry` waits `minDelay` (100 ms) before the first retry and multiplies the delay by `factor` (2) up to `maxDelay` (10 s), with `jitter` on by default. `shouldRetry(error, attempt)` decides which errors earn another attempt, and `signal` stops the loop. `timeout` stops the wait, not the work: give the work its own signal, as `fetch` gets above, so a timed-out attempt is aborted before the next one starts.
-
-#### Strings (`atomic-fns/string`)
-
-```ts
-import {
-  camelCase,
-  capitalize,
-  kebabCase,
-  slugify,
-  startCase,
-  truncate,
-  words
-} from 'atomic-fns/string'
-
-words('fooBar HTTPServer 11th IDs') // ['foo', 'Bar', 'HTTP', 'Server', '11th', 'IDs']
+words('invoiceID HTTPServer 11th IDs') // ['invoice', 'ID', 'HTTP', 'Server', '11th', 'IDs']
 camelCase('HTTPServer error') // 'httpServerError'
-kebabCase('fooBar baz') // 'foo-bar-baz'
-startCase('--foo-bar--') // 'Foo Bar'
-capitalize('FRED') // 'Fred'
-slugify('Antoine de Saint-Exupéry') // 'antoine-de-saint-exupery'
-truncate('hi-diddly-ho there, neighborino', { length: 24 }) // 'hi-diddly-ho there, n...'
+kebabCase('invoiceID pending') // 'invoice-id-pending'
+startCase('--invoice-paid--') // 'Invoice Paid'
+capitalize('PENDING') // 'Pending'
 ```
 
-`words` splits on `Intl.Segmenter` with identifier rules, and `camelCase`, `pascalCase`, `snakeCase`, `kebabCase` and `startCase` build on it. `capitalize` title-cases the first code point and lowercases the rest, so separators stay. `deburr` folds Latin accents, `slugify` makes URL slugs, and `truncate` cuts on grapheme boundaries.
+`deburr` folds Latin accents. `slugify` makes URL slugs, and `truncate` cuts on grapheme boundaries,
+so it keeps a character and its combining marks together.
 
-#### Numbers (`atomic-fns/number`)
+```ts
+import { slugify, truncate } from 'atomic-fns/string'
+
+slugify('Antoine de Saint-Exupéry') // 'antoine-de-saint-exupery'
+truncate('Payment received for invoice 1042', { length: 24 }) // 'Payment received for ...'
+```
+
+### Round and format numbers
+
+`round`, `floor` and `ceil` in `atomic-fns/number` work on the printed decimal, so `1.005` rounds as
+written. `clamp` limits a value, `inRange` checks a range, and `sum` and `mean` aggregate numbers.
 
 ```ts
 import { clamp, formatBytes, mean, round } from 'atomic-fns/number'
 
 round(1.005, 2) // 1.01
 clamp(15, 0, 10) // 10
-mean([1, 2, 3]) // 2
+mean([120, 180, 240]) // 180
 formatBytes(1536) // '1.54 kB'
 formatBytes(1536, { binary: true }) // '1.5 KiB'
 ```
 
-`round`, `floor` and `ceil` work on the printed decimal, so `1.005` rounds as written. `inRange` and `sum` complete the module.
+### Random values and samples
 
-#### Random (`atomic-fns/random`)
+`random` and `randomInt` in `atomic-fns/random` draw numbers. `randomInt` is uniform over any span
+of safe integers, including both ends. `sample`, `sampleSize` and `shuffle` draw from every
+collection shape. `sampleSize` chooses distinct positions; `shuffle` returns a new array.
 
 ```ts
 import { randomInt, sample, sampleSize, shuffle } from 'atomic-fns/random'
 
-randomInt(1, 6) // 1 to 6, both included
-sample({ a: 1, b: 2 }) // 1 or 2
-sampleSize([1, 2, 3, 4, 5], 2) // two values at distinct positions, such as [4, 1]
-shuffle(new Set(['a', 'b', 'c'])) // a new array, such as ['c', 'a', 'b']
+randomInt(1, 6) // an integer from 1 to 6
+sample({ primary: 'email', backup: 'sms' }) // 'email' or 'sms'
+sampleSize(['Alex', 'Sam', 'Jo'], 2) // two names, such as ['Jo', 'Alex']
+shuffle(new Set(['email', 'sms', 'push'])) // a new array in random order
 randomInt(1, 6, { random: () => 0 }) // 1
 ```
 
-`random` and `randomInt` (uniform over any span of safe integers) draw numbers; `sample`, `sampleSize` and `shuffle` draw from every collection shape. Each takes `{ random }` to replace `Math.random`. `Math.random` is not cryptographically secure, so never use these for secrets, tokens or one-time codes: use `atomic-fns/id` or `crypto.getRandomValues`.
+Each helper takes `{ random }` to replace `Math.random`. These draws aren't cryptographically
+secure. For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or
+`crypto.getRandomValues`.
 
-`sample` and `sampleSize` draw from arrays and typed arrays by reading only selected positions unless an array hole triggers a full scan, but `sampleSize` copies all values for full samples and when `n >= 5 && n >= length / 2`; sparse arrays may consume extra draws, so seeded results can differ from sampling their collected values, and `sampleSize(xs, 0)` reads no values.
+For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only selected
+positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
+and when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
+differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
+
+## IDs and encoding
+
+### Generate IDs
+
+`uniqueId` in `atomic-fns/id` returns the next decimal string from a realm-wide counter, starting at
+`'1'`. It takes no prefix and ignores arguments passed at runtime, like `crypto.randomUUID`. Add a
+prefix with a template string.
+
+```ts
+import { nanoid, uniqueId, uuid, uuidv7 } from 'atomic-fns/id'
+
+const userId = `user_${uniqueId()}`
+uuid() // a random v4 UUID
+nanoid() // 21 URL-safe characters
+const first = uuidv7()
+const second = uuidv7()
+first < second // true
+```
+
+`uuidv7` sorts by creation time to the millisecond, and in creation order within one process,
+including when the clock moves backwards.
+
+### Encode bytes and UTF-8 strings
+
+`atomic-fns/encoding` has base64, base64url and hex conversions. Decoding returns bytes.
+
+```ts
+import { fromBase64, fromHex, toBase64, toHex } from 'atomic-fns/encoding'
+
+toBase64('hi') // 'aGk='
+toBase64(new Uint8Array([251, 255]), { alphabet: 'base64url', omitPadding: true }) // '-_8'
+fromBase64('aGk=') // new Uint8Array([104, 105])
+toHex(new Uint8Array([0, 255])) // '00ff'
+fromHex('00ff') // new Uint8Array([0, 255])
+```
 
 ## Decimal
 
-Exact decimal arithmetic shaped after the TC39 Decimal draft, with Currency.
+`Decimal` is an immutable exact decimal number, with methods shaped after the TC39 Decimal draft.
+Arithmetic uses methods instead of operators, so it doesn't round through a binary `Number`.
+`Currency` pairs a `Decimal` amount with a currency code.
+
+### Exact arithmetic
 
 ```ts
-import { Currency, Decimal } from 'atomic-fns/decimal'
-```
+import { Decimal } from 'atomic-fns/decimal'
 
-No runtime dependencies, no Node APIs: it runs on the platforms listed above.
-
-### Decimal
-
-A `Decimal` is an immutable exact decimal number. Methods replace operators, so nothing rounds through a binary `Number`.
-
-```ts
-const a = new Decimal('0.1')
-a.add('0.2').toString() // '0.3'
-a.add('0.2').equals('0.3') // true
+const amount = new Decimal('0.1')
+amount.add('0.2').toString() // '0.3'
+amount.add('0.2').equals('0.3') // true
 new Decimal('19.99').multiply(3).toString() // '59.97'
 new Decimal('7.5').remainder(2).toString() // '1.5'
 ```
 
-The constructor and every operand take a `Decimal`, a decimal string (`'-1.5'`, `'.5'`, `'2e-3'`), a bigint, or a finite number, which enters through its shortest round-trip string (`new Decimal(0.1)` is exactly `0.1`). A malformed string or a non-finite number throws `RangeError`; any other type throws `TypeError`.
+The constructor and operands take a `Decimal`, a decimal string such as `'-1.5'`, `'.5'` or
+`'2e-3'`, a bigint, or a finite number. Numbers enter through their shortest round-trip string, so
+`new Decimal(0.1)` is exactly `0.1`. A malformed string or non-finite number throws `RangeError`;
+any other type throws `TypeError`.
 
-#### Rounding
+### Rounding
 
-`divide` and `sqrt` round to `precision` significant digits (default 34, as the TC39 draft does), while `round` and `toFixed` take fractional `digits`. Each takes one of the `Intl.NumberFormat` rounding modes: `ceil`, `floor`, `expand`, `trunc`, `halfCeil`, `halfFloor`, `halfExpand`, `halfTrunc` and `halfEven` (the default, except for `toFixed`, which defaults to `halfExpand`).
+`divide` and `sqrt` round to `precision` significant digits, defaulting to 34 as the draft does.
+`round` and `toFixed` take `digits` after the decimal point. `round` also accepts negative values to
+round to tens, hundreds and so on. All four accept the `Intl.NumberFormat` rounding modes: `ceil`,
+`floor`, `expand`, `trunc`, `halfCeil`, `halfFloor`, `halfExpand`, `halfTrunc` and `halfEven`. The
+default is `halfEven`, except `toFixed` uses `halfExpand`.
 
 ```ts
+import { Decimal } from 'atomic-fns/decimal'
+
 new Decimal(1).divide(3).toString() // '0.3333333333333333333333333333333333'
 new Decimal('1e-30').divide(3, { precision: 3 }).toString() // '0.000000000000000000000000000000333'
 new Decimal(2).divide(3, { precision: 2, roundingMode: 'trunc' }).toString() // '0.66'
@@ -370,25 +679,34 @@ new Decimal('1234').round(-2).toString() // '1200'
 new Decimal(2).sqrt({ precision: 5 }).toString() // '1.4142'
 ```
 
-Dividing by zero throws `RangeError`, and so does a quotient too small for the exponent bound.
+Dividing by zero throws `RangeError`, as does a quotient too small for the exponent bound.
 
-#### Comparing
+### Compare values
 
-`compare` returns -1, 0 or 1, `equals` ignores the written form, and `lessThan`, `lessThanOrEqual`, `greaterThan` and `greaterThanOrEqual` answer the rest. `Decimal.compare` sorts:
+`compare` returns `-1`, `0` or `1`. `equals` ignores the written form. `lessThan`,
+`lessThanOrEqual`, `greaterThan` and `greaterThanOrEqual` return booleans. Use `Decimal.compare` to
+sort.
 
 ```ts
+import { Decimal } from 'atomic-fns/decimal'
+
 ;['10', '9', '9.5']
-  .map((s) => new Decimal(s))
+  .map((price) => new Decimal(price))
   .toSorted(Decimal.compare)
   .map(String)
 // ['9', '9.5', '10']
 ```
 
-`valueOf` throws, so `<`, `+` and `==` cannot silently compare or add a Decimal as a `Number`. Between two Decimals, `==` and `===` compare identity, so use `equals`. Template literals and `String()` still work. In Node, Deno and Bun, `console.log` shows `Decimal { 1.5 }`, through the runtime's `Symbol.for('nodejs.util.inspect.custom')` hook.
+`valueOf` throws, so `<`, `+` and comparisons with a `Number` can't silently convert a `Decimal`.
+Between two `Decimal` objects, `==` and `===` compare identity; use `equals` for value equality.
+Template literals and `String()` work. In Node, Deno and Bun, `console.log` shows `Decimal { 1.5 }`
+through `Symbol.for('nodejs.util.inspect.custom')`.
 
-#### Converting
+### Convert and format
 
 ```ts
+import { Decimal } from 'atomic-fns/decimal'
+
 new Decimal('1.50').toString() // '1.5'
 new Decimal('1e100').toString() // '1e+100'
 new Decimal('1e5').toPlainString() // '100000'
@@ -399,17 +717,31 @@ new Decimal('1.2e3').toBigInt() // 1200n
 JSON.stringify({ price: new Decimal('9.90') }) // '{"price":"9.9"}'
 ```
 
-`toString` and `toJSON` switch to scientific form once plain notation would pad more than 64 zeros; `toPlainString` always expands. A short input such as `'1e10000'` becomes 10,001 characters, so prefer `toString` for untrusted values. `toFixed` rounds ties half away from zero, as `Number.prototype.toFixed` does, unless given a rounding mode.
+`toString` and `toJSON` switch to scientific form when plain notation would pad more than 64 zeros.
+`toPlainString` always expands: `'1e10000'` becomes 10,001 characters. Prefer `toString` for
+untrusted values. `toFixed` rounds ties half away from zero, as `Number.prototype.toFixed` does,
+unless you give it a rounding mode.
 
-#### Bounds
+### Bounds
 
-A Decimal holds at most `Decimal.MAX_DIGITS` (10,000) significant digits, and the exponent of its integer coefficient lies within `Decimal.MAX_EXPONENT` (10,000) either way: `'1.5e-10000'`, stored as 15e-10001, is out of range. `divide` and `sqrt` take a `precision` up to `Decimal.MAX_DIGITS`, and `round` and `toFixed` take `digits` up to `Decimal.MAX_PRECISION` (10,000). Inputs and results past a bound throw `RangeError`, and so do strings longer than 30,032 characters, so a short untrusted string such as `'1e1000000000'` cannot allocate without limit and parse cost is bounded. Each operation still costs time that grows with its operands' digits, so size-limit untrusted lists before summing them.
+A `Decimal` holds at most `Decimal.MAX_DIGITS` (10,000) significant digits. The exponent of its
+integer coefficient must stay within `Decimal.MAX_EXPONENT` (10,000) in either direction. For
+example, `'1.5e-10000'` is stored as `15e-10001`, which is out of range.
 
-### Currency
+`divide` and `sqrt` accept `precision` up to `Decimal.MAX_DIGITS`. `round` and `toFixed` accept
+`digits` up to `Decimal.MAX_PRECISION` (10,000). Inputs and results beyond a bound, and strings
+longer than 30,032 characters, throw `RangeError`. The bounds and the length cap stop a short input
+such as `'1e1000000000'` from allocating without limit, and they bound parsing cost. Operations
+still take more time as operands gain digits; limit untrusted list sizes before summing them.
 
-A `Currency` is an exact `amount` (a `Decimal`) and a `currency` code. The code must be three ASCII letters, as ISO 4217 codes are, but the constructor does not check it against the ISO 4217 list.
+### `Currency`
+
+A `Currency` holds an exact `amount` as a `Decimal` and a `currency` code. The constructor requires
+three ASCII letters and uppercases them. It doesn't check whether ISO 4217 lists the code.
 
 ```ts
+import { Currency } from 'atomic-fns/decimal'
+
 const price = new Currency('19.99', 'usd')
 price.currency // 'USD'
 price.multiply(3).format('en-US') // '$59.97'
@@ -418,18 +750,30 @@ new Currency(10, 'USD').divide(3).round().toString() // '3.33 USD'
 new Currency('1234.5', 'JPY').round().toString() // '1234 JPY'
 ```
 
-`add`, `subtract`, `compare` and the relational methods take another `Currency` and throw `RangeError` when the codes differ; `equals` answers false. `multiply` and `divide` take a plain factor. `round()` rounds to the currency's ISO 4217 minor unit, half to even, not to the digits `Intl` displays, and throws `RangeError` for a code that ISO 4217 gives no minor unit, such as `XAU`, or does not list; `round(digits)` takes any code.
+`add`, `subtract`, `compare` and the relational methods take another `Currency` and throw
+`RangeError` when codes differ; `equals` returns `false`. `multiply` and `divide` take a plain
+factor.
 
-`format(locale, options)`, also `toLocaleString`, formats with `Intl.NumberFormat` in currency style. Unless the options set `maximumFractionDigits`, a significant-digit option, `roundingIncrement` or a non-standard `notation`, the amount keeps its own fraction digits, up to 20:
+`round()` uses the currency's ISO 4217 minor unit and half-even rounding, independently of the
+digits `Intl` displays. It throws `RangeError` for codes with no minor unit, such as `XAU`, or codes
+ISO 4217 does not list. `round(digits)` accepts any code.
+
+`format(locale, options)` and `toLocaleString` use `Intl.NumberFormat` in currency style. By
+default, the amount keeps its own fraction digits, up to 20. Setting `maximumFractionDigits`, a
+significant-digit option, a `roundingIncrement` other than 1, or a `notation` other than
+`'standard'` lets those options control the displayed precision.
 
 ```ts
+import { Currency } from 'atomic-fns/decimal'
+
 new Currency('0.125', 'USD').format('en-US') // '$0.125'
 new Currency('0.125', 'USD').format('en-US', { maximumFractionDigits: 2 }) // '$0.13'
 new Currency(-5, 'USD').format('en-US', { currencySign: 'accounting' }) // '($5.00)'
 new Currency(5, 'USD').format('en-US', { currencyDisplay: 'name' }) // '5.00 US dollars'
 ```
 
-`toString` and `toJSON` give `'12.5 USD'`, and in Node, Deno and Bun `console.log` shows `Currency { 12.5 USD }`. Like `Decimal`, `valueOf` throws.
+`toString` and `toJSON` return a string such as `'12.5 USD'`. In Node, Deno and Bun, `console.log`
+shows `Currency { 12.5 USD }`. As with `Decimal`, `valueOf` throws.
 
 ## Development
 
@@ -438,7 +782,9 @@ npm install
 npm run check
 ```
 
-`check` runs Biome, the type check, tests with coverage thresholds (90% lines, statements and functions; 85% branches), the build, dist export checks, packed consumer runtime and type checks, publint, Are the Types Wrong? (`attw`), `deno doc --lint`, and a JSR dry run.
+`check` runs Biome, type checking, coverage tests (90% lines, statements and functions; 85%
+branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
+the Types Wrong? (`attw`), `deno doc --lint` and a JSR dry run.
 
 ## License
 
