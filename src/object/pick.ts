@@ -1,5 +1,5 @@
 import { isPlainObject } from "./isPlainObject.ts";
-import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
+import { enumerableKeys } from "../internal/keys.ts";
 import {
 	ArrayIndexCursor,
 	assertNotHugeSparse,
@@ -169,19 +169,17 @@ export function pick<T>(obj: T, paths: Paths): Partial<T> {
 	return root.out as Partial<T>;
 }
 
-/** An own `toJSON` function or accessor, which a copy would lose or keep bound to the source. */
-function hasOwnToJSON(x: object): boolean {
-	const desc = Object.getOwnPropertyDescriptor(x, "toJSON");
-	if (desc === undefined) return false;
+function isToJSONHook(descriptor: PropertyDescriptor): boolean {
 	return (
-		desc.get !== undefined ||
-		desc.set !== undefined ||
-		typeof desc.value === "function"
+		!Object.hasOwn(descriptor, "value") ||
+		typeof descriptor.value === "function"
 	);
 }
 
 function isOmitContainer(x: unknown): x is object {
-	return (isUnsubclassedArray(x) || isPlainObject(x)) && !hasOwnToJSON(x);
+	if (!isUnsubclassedArray(x) && !isPlainObject(x)) return false;
+	const descriptor = Object.getOwnPropertyDescriptor(x, "toJSON");
+	return descriptor === undefined || !isToJSONHook(descriptor);
 }
 
 interface OmitParent {
@@ -249,6 +247,15 @@ function openOmitChild(
 	return openOmitFrame(value, trie, { frame, key });
 }
 
+function writeOmitValue(out: object, key: PropertyKey, value: unknown): void {
+	Object.defineProperty(out, key, {
+		value,
+		enumerable: true,
+		writable: true,
+		configurable: true,
+	});
+}
+
 function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
 	const { source, kids } = frame;
 	if (frame.keys === undefined && frame.indices !== undefined) {
@@ -263,11 +270,13 @@ function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
 			const element = source[index];
 			if (child?.kids && isObjectOrFunction(element))
 				return openOmitChild(element, child, frame, index);
-			out[index] = element;
+			writeOmitValue(out, index, element);
 		}
 		if (out.length < length) growArray(out, length, Object.keys(out).length);
-		frame.keys = Object.getOwnPropertySymbols(source).filter((key) =>
-			isEnumerable(source, key),
+		frame.keys = Reflect.ownKeys(source).filter(
+			(key) =>
+				typeof key === "symbol" ||
+				(key !== "length" && !isCanonicalArrayIndex(key)),
 		);
 	}
 	const { keys, out } = frame;
@@ -275,10 +284,16 @@ function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
 		const key = keys[frame.offset++];
 		const child = kids?.get(key);
 		if (child?.leaf) continue;
+		const descriptor = Object.getOwnPropertyDescriptor(source, key);
+		if (!descriptor?.enumerable) continue;
+		if (key === "toJSON" && isToJSONHook(descriptor))
+			throw new TypeError("omit cannot copy a toJSON function or accessor");
 		const element = source[key];
+		if (key === "toJSON" && typeof element === "function")
+			throw new TypeError("omit cannot copy a toJSON function");
 		if (child?.kids && isObjectOrFunction(element))
 			return openOmitChild(element, child, frame, key);
-		writeKey(out, key, element);
+		writeOmitValue(out, key, element);
 	}
 	return undefined;
 }
@@ -297,11 +312,8 @@ function omitIn(value: object, trie: Trie): object {
 			const out = frame.out;
 			frame = parent?.frame;
 			exitDepth();
-			if (parent !== undefined) {
-				const { key } = parent;
-				if (typeof key === "number") (parent.frame.out as unknown[])[key] = out;
-				else writeKey(parent.frame.out, key, out);
-			}
+			if (parent !== undefined)
+				writeOmitValue(parent.frame.out, parent.key, out);
 		}
 		return root.out;
 	} finally {
@@ -313,18 +325,22 @@ function omitIn(value: object, trie: Trie): object {
 }
 
 /**
- * Returns a copy of `obj` without the values at `paths`. For an object, copies own enumerable
- * string and symbol keys; for an array, copies its elements and own enumerable symbol keys. Plain
- * objects and arrays along each path are also copied so `obj` is never modified; every other value
- * is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples of
- * individual plain keys produce precise result types; union keys and index signatures produce
+ * Returns a copy of `obj` without the values at `paths`. Copies own enumerable string and symbol
+ * properties as own data properties. Arrays keep their length even when a path requests `"length"`
+ * and keep holes, including holes left by omitted elements. Paths can also omit named or symbol
+ * properties of arrays or their descendants.
+ * Plain objects and arrays along each path are also copied so `obj` is never modified; every other
+ * value is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples
+ * of individual plain keys produce precise result types; union keys and index signatures produce
  * partial results.
  * @param obj A plain object or array.
  * @param paths A path, or a list of paths or keys.
  * @returns A new plain object or array.
  * @throws {TypeError} when `obj` or any value a path traverses is not a plain object or array, or
  * has an own `toJSON` function or accessor. Copying a class instance into a plain object would lose
- * its prototype, and a copy would lose or misbind any `toJSON` that hides fields.
+ * its prototype, and a copy would lose or misbind any `toJSON` that hides fields. An own `toJSON`
+ * function or accessor encountered among the retained enumerable properties is rejected without
+ * invoking it.
  * @throws {RangeError} for a path more than 1000 levels deep.
  * @example
  * ```ts

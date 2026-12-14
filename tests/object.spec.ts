@@ -459,6 +459,20 @@ describe("unset", () => {
 		expect(unset(frozen, "a")).toBe(false);
 	});
 
+	it.each([
+		{ path: "0", expected: false },
+		{ path: "length", expected: false },
+		{ path: "0.length", expected: false },
+		{ path: "toString.name", expected: false },
+		{ path: "constructor", expected: false },
+		{ path: "missing", expected: true },
+	])("reports string deletion at $path", ({ path, expected }) => {
+		const source = { text: "abc" };
+		expect(unset(source.text, path)).toBe(expected);
+		expect(unset(source, `text.${path}`)).toBe(expected);
+		expect(source.text).toBe("abc");
+	});
+
 	test.for(["__proto__", "constructor", "prototype"])(
 		"refuses %s at every position",
 		(key) => {
@@ -750,14 +764,13 @@ describe("omit", () => {
 		{ array: true, nested: false },
 		{ array: true, nested: true },
 	])(
-		"keeps enumerable symbols: array=$array, nested=$nested",
+		"keeps enumerable metadata: array=$array, nested=$nested",
 		({ array, nested }) => {
 			const kept = Symbol("kept");
 			const dropped = Symbol("dropped");
 			const hidden = Symbol("hidden");
-			const value = array
-				? Object.assign([1], { named: "not an element" })
-				: { keep: 1 };
+			const metadata = { named: "kept" };
+			const value = array ? Object.assign([1], metadata) : { keep: 1 };
 			let reads = 0;
 			Object.defineProperties(value, {
 				[kept]: {
@@ -783,7 +796,10 @@ describe("omit", () => {
 			const out = nested
 				? omit({ child: value }, [["child", dropped]])
 				: omit(value, [dropped]);
-			const expected = Object.assign(array ? [1] : { keep: 1 }, { [kept]: 2 });
+			const expected = Object.assign(
+				array ? Object.assign([1], metadata) : { keep: 1 },
+				{ [kept]: 2 },
+			);
 
 			expect(out).toStrictEqual(nested ? { child: expected } : expected);
 			expect(reads).toBe(1);
@@ -805,6 +821,99 @@ describe("omit", () => {
 			expect(child).toStrictEqual({ keep: 1, drop: 2 });
 		},
 	);
+
+	it("omits nested array fields without compacting holes or reading omitted metadata", () => {
+		const tag = Symbol("tag");
+		const details = { keep: 1, drop: 2 };
+		const rows = Object.assign(sparse(5, { 1: "remove", 2: undefined }), {
+			"01": details,
+			[tag]: details,
+		});
+		Object.defineProperty(rows, "secret", {
+			enumerable: true,
+			get() {
+				throw new Error("read omitted array metadata");
+			},
+		});
+
+		const { rows: copy } = omit({ rows }, [
+			["rows", 1],
+			["rows", "length"],
+			["rows", "secret"],
+			["rows", "01", "drop"],
+			["rows", tag, "drop"],
+		]);
+
+		expect(copy).toStrictEqual(
+			Object.assign(sparse(5, { 2: undefined }), {
+				"01": { keep: 1 },
+				[tag]: { keep: 1 },
+			}),
+		);
+		expect(rows[1]).toBe("remove");
+		expect(details).toStrictEqual({ keep: 1, drop: 2 });
+	});
+
+	it("skips array metadata removed or hidden during copying", () => {
+		const tag = Symbol("removed");
+		const rows = [1];
+		const unreadable = {
+			configurable: true,
+			enumerable: true,
+			get() {
+				throw new Error("read deleted or hidden array metadata");
+			},
+		};
+		Object.defineProperties(rows, {
+			first: {
+				enumerable: true,
+				get() {
+					Reflect.deleteProperty(rows, tag);
+					Object.defineProperty(rows, "hidden", { enumerable: false });
+					return 2;
+				},
+			},
+			hidden: unreadable,
+			[tag]: unreadable,
+		});
+
+		expect(omit(rows, [])).toStrictEqual(Object.assign([1], { first: 2 }));
+	});
+
+	it("defines copied array entries and record fields without calling inherited setters", () => {
+		const key = "omitSetterProbe";
+		const source = sparse(611, {
+			607: 1,
+			608: { [key]: 2, drop: 3 },
+		});
+		const forbidden = {
+			configurable: true,
+			set() {
+				throw new Error("called an inherited setter");
+			},
+		};
+		let copy: Partial<typeof source>;
+		Object.defineProperties(Array.prototype, {
+			607: forbidden,
+			608: forbidden,
+		});
+		try {
+			Object.defineProperty(Object.prototype, key, forbidden);
+			copy = omit(source, [[608, "drop"]]);
+		} finally {
+			Reflect.deleteProperty(Object.prototype, key);
+			Reflect.deleteProperty(Array.prototype, 607);
+			Reflect.deleteProperty(Array.prototype, 608);
+		}
+
+		expect(copy).toStrictEqual(sparse(611, { 607: 1, 608: { [key]: 2 } }));
+		expect(Object.getOwnPropertyDescriptor(copy, "608")).toStrictEqual({
+			value: { [key]: 2 },
+			enumerable: true,
+			configurable: true,
+			writable: true,
+		});
+	});
 
 	it("copies everything but the paths", () => {
 		expect(omit({ a: 1, b: 2, c: 3 }, ["a", "c"])).toEqual({ b: 2 });
@@ -922,6 +1031,40 @@ describe("omit", () => {
 		expect(() => omit({ a: accessor }, "a.password")).toThrow(TypeError);
 		const data = JSON.parse('{"toJSON": "x", "password": "p"}') as object;
 		expect(omit(data, ["password"])).toEqual({ toJSON: "x" });
+	});
+
+	it("rejects a toJSON function added while copying an array", () => {
+		const rows = [{ secret: "s" }];
+		Object.defineProperty(rows, 0, {
+			get() {
+				Object.defineProperty(rows, "toJSON", {
+					enumerable: true,
+					value() {
+						throw new Error("called toJSON");
+					},
+				});
+				return { secret: "s" };
+			},
+		});
+
+		expect(() => omit(rows, "0.secret")).toThrow(TypeError);
+	});
+
+	it("rejects a toJSON accessor installed while copying a record without reading it", () => {
+		const record = {
+			get kept() {
+				Object.defineProperty(this, "toJSON", {
+					get() {
+						throw new Error("read toJSON");
+					},
+				});
+				return true;
+			},
+			toJSON: null,
+			secret: "s",
+		};
+
+		expect(() => omit(record, "secret")).toThrow(TypeError);
 	});
 
 	it("stops a path deeper than the nesting limit", () => {
