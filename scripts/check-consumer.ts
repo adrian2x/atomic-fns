@@ -187,6 +187,28 @@ const picked: Record<string, 1 | 2> = pickBy(array, explicitArray);
 const omitted: Record<string, 1 | 2> = omitBy(array, explicitArray);
 pickBy<typeof array>(array, explicitArray);
 omitBy<typeof array>(array, explicitArray);
+const mutableArray = [1];
+pickBy(mutableArray, (_value, key) => {
+	const legacyKey: keyof number[] & string = key;
+	return legacyKey === "length";
+});
+omitBy(mutableArray, (_value, key) => {
+	const legacyKey: keyof number[] & string = key;
+	return legacyKey === "length";
+});
+const labeled = Object.assign([1], { label: "x" });
+const onlyNumber = (value: number) => value.toFixed();
+// @ts-expect-error The predicate also receives the string label.
+pickBy(labeled, onlyNumber);
+// @ts-expect-error The predicate also receives the string label.
+omitBy(labeled, onlyNumber);
+// @ts-expect-error An explicit array type also retains the label.
+pickBy<typeof labeled>(labeled, onlyNumber);
+// @ts-expect-error An explicit array type also retains the label.
+omitBy<typeof labeled>(labeled, onlyNumber);
+const ranked = Object.assign([1], { rank: 2 });
+pickBy(ranked, onlyNumber);
+omitBy(ranked, onlyNumber);
 `;
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
@@ -258,7 +280,11 @@ try {
 			"\n",
 		),
 	);
-	writeFileSync(join(app, "compatibility.ts"), compatibilityCalls);
+	const include = ["index.ts"];
+	if (pkg.name === "atomic-fns") {
+		writeFileSync(join(app, "compatibility.ts"), compatibilityCalls);
+		include.push("compatibility.ts");
+	}
 	for (const [file, options] of Object.entries(projects)) {
 		writeJson(join(app, file), {
 			compilerOptions: {
@@ -268,7 +294,7 @@ try {
 				noEmit: true,
 				...options,
 			},
-			include: ["index.ts", "compatibility.ts"],
+			include,
 		});
 	}
 

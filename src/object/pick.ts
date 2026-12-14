@@ -326,9 +326,22 @@ export function pickBy<T extends object>(
 	obj: T | null | undefined,
 	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T>;
-/** {@link pickBy} with a callback typed for array elements and string keys. */
+/** {@link pickBy} with an element-typed callback when additional string properties fit the element type. */
 export function pickBy<T extends readonly unknown[]>(
-	obj: T | null | undefined,
+	obj:
+		| (T &
+				([
+					T extends readonly unknown[]
+						? T[Exclude<
+								keyof T & string,
+								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
+							>]
+						: never,
+				] extends [T[number]]
+					? unknown
+					: never))
+		| null
+		| undefined,
 	predicate: (value: T[number], key: string, obj: T) => unknown,
 ): PickedBy<T>;
 /** {@link pickBy} also accepts callbacks typed with the original string keys. */
@@ -362,9 +375,22 @@ export function omitBy<T extends object>(
 	obj: T | null | undefined,
 	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
 ): PickedBy<T>;
-/** {@link omitBy} with a callback typed for array elements and string keys. */
+/** {@link omitBy} with an element-typed callback when additional string properties fit the element type. */
 export function omitBy<T extends readonly unknown[]>(
-	obj: T | null | undefined,
+	obj:
+		| (T &
+				([
+					T extends readonly unknown[]
+						? T[Exclude<
+								keyof T & string,
+								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
+							>]
+						: never,
+				] extends [T[number]]
+					? unknown
+					: never))
+		| null
+		| undefined,
 	predicate: (value: T[number], key: string, obj: T) => unknown,
 ): PickedBy<T>;
 /** {@link omitBy} also accepts callbacks typed with the original string keys. */
