@@ -10,9 +10,13 @@ describe("construction", () => {
 	it("counts coefficient digits on both sides of the 64-bit boundary", () => {
 		for (const value of [2n ** 64n - 1n, 2n ** 64n, 2n ** 64n + 1n]) {
 			expect(d(value).compare(10n ** 19n)).toBe(1);
-			expect(d(value).compare(10n ** 20n)).toBe(-1);
+			expect(d(value).compare(2n * 10n ** 19n)).toBe(-1);
 			expect(d(-value).divide(value).toString()).toBe("-1");
 		}
+	});
+
+	it("counts coefficient digits without rounding up to a power of ten", () => {
+		expect(d(10n ** 19n - 1n).compare("9999999999999999999.1")).toBe(-1);
 	});
 
 	it("reads decimal strings, with or without exponent", () => {
