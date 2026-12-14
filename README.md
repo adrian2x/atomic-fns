@@ -24,9 +24,11 @@ design](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) covers 
 rules.
 
 The package uses no Node APIs. It requires Node 26.15.0 or later, Deno 2.9.9 or later, or Bun 1.4.5
-or later. Browser pages and workers target December 2026 Baseline Newly Available features.
-Published types require TypeScript 7 or later. The `1.x` line lives on the
-[`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
+or later. Browser pages and workers target December 2026 Baseline Newly Available features,
+including native byte codecs and `Float16Array`. Published types require TypeScript 7 or later.
+The `1.x` line lives on the [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x). See
+[Upgrading from 2.x](https://github.com/adrian2x/atomic-fns/blob/main/docs/upgrade-3.md) for
+breaking changes and migration steps.
 
 ## Collections and objects
 
@@ -143,10 +145,8 @@ omit(user, "password"); // { name: "Alex", address: { city: "Oslo", postcode: "0
 their length and holes, including holes left by omitted elements. You can omit named or symbol
 properties of arrays or paths within those properties.
 
-`pick` and `omit` return exact `Pick` and `Omit` types under two conditions: the input is a
-non-null, non-array object with no string, numeric or symbol index signature, and you pass a literal
-tuple of individual top-level keys without `.`, `[` or `]`. Union keys and non-tuple lists of those
-keys give partial results; other calls return `Partial<T>`.
+Selected and copied keys can be absent, even when the input type declares them. Check for missing
+entries before reading a result.
 
 `merge` changes its target, merging plain objects and arrays by key. `defaults` fills missing
 values, and `defaultsDeep` fills them recursively. Both read own enumerable string and symbol keys
@@ -170,7 +170,8 @@ instances, functions, errors and promises are kept by reference.
 
 `cloneDeep` copies typed arrays and `DataView` instances as fixed-length snapshots, even over
 resizable or growable buffers. It preserves the view's offset and length when readable and within
-the copied buffer's bounds.
+the copied buffer's bounds. A required read of detached storage or an out-of-bounds `DataView` throws
+`TypeError`.
 
 ```ts
 import { cloneDeep } from "atomic-fns/object";
@@ -320,7 +321,8 @@ stableStringify({ page: 1, filter: "paid" }); // '{"filter":"paid","page":1}'
 await digest("SHA-256", "abc"); // "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 ```
 
-`stableStringify` sorts object keys and calls `toJSON`, as `JSON.stringify` does. For a
+`stableStringify` sorts object keys and calls `toJSON`, as `JSON.stringify` does. It allows
+250,000 units of repeated expansion per call and throws `RangeError` beyond that. For a
 cryptographic digest, use `digest`.
 
 ### Type checks
@@ -353,9 +355,9 @@ throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other va
 
 ### Ordered maps and sets
 
-`SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at` and `rank` take O(log n);
-read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for
-`k` entries in a nonempty range.
+`SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at` and `rank` take O(log n).
+Read-only range queries take O(log n + k) for `k` results, `updateRange` takes O(k log n) for `k`
+visited entries in a nonempty range, and `removeRange` takes O(log n).
 
 ```ts
 import { SortedMap } from "atomic-fns/collections";
@@ -379,10 +381,12 @@ const snapshot = scores.clone();
 snapshot.size; // 2
 ```
 
-`clone` takes O(1) and shares nodes until a write copies the changed path. `updateRange` and
-`removeRange` are atomic: if a callback or comparator throws, the map stays unchanged. Before making
-changes, the map rejects any non-finite comparator result, as well as a nonzero result when
-comparing a key against itself.
+`clone` takes O(1) and shares nodes until a write copies the changed path. `updateRange` visits
+live entries. It finds the first entry before starting the transaction. An exception during the
+transaction rolls back its writes. `removeRange` runs
+all comparisons before editing the tree. If a comparator mutates the map and returns, `removeRange`
+throws `TypeError` and the comparator's writes remain. Comparators must be pure. `SortedMap`
+rejects non-finite comparator results. Insertion checks that each key compares equal to itself.
 
 `SortedSet` has the same ordered queries over values: `first`, `last`, `lower`, `higher`, `floor`,
 `ceiling`, `at`, `rank` and `valuesBetween`. It also supports O(1) copies with `clone` and atomic
@@ -509,12 +513,14 @@ save.flush();
 saved; // ["Invoice draft"]
 ```
 
-`debounce` takes `leading`, `trailing` and `maxWait`. `throttle` takes `leading` and `trailing`,
-both on by default: it runs at the start of a window and once at the end if more calls arrived. Both
-return functions with `cancel`, `flush` and `pending`.
+`debounce` takes `leading`, `trailing`, `maxWait` and `signal`. `throttle` takes `leading` and
+`trailing`, both on by default, plus `signal`. It runs at the start of a window and once at the end
+if more calls arrived. Both return functions with `cancel`, `flush` and `pending`. Aborting `signal`
+drops pending calls and disables the wrapper permanently.
 
 Both measure idle windows with `performance.now()` and don't hold a timer for them when `wait > 0`.
-Pending trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask.
+Pending trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask. A
+trailing-only debounce with `wait === 0` and `maxWait === 0` keeps its first timer.
 
 `memoize` keys on the first argument, or the value its `resolver` returns. Its `cache` is a `Map`
 and doesn't evict entries. Clear it or replace it with a store that implements the `Map` interface.
@@ -560,7 +566,7 @@ stops waiting, but doesn't cancel the work; pass the work its own signal to canc
 `retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
 by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
 `jitter` is on by default and scales each delay by a random factor from 0.5 up to 1.
-Floating-point rounding can yield the unscaled delay.
+Floating-point rounding can yield the unscaled delay. Setup failures reject the returned promise.
 
 ```ts
 import { retry } from "atomic-fns/async";
@@ -652,6 +658,10 @@ For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or `cry
 For arrays and typed arrays, `sample` and partial `sampleSize` calls draw positions before reading
 the selected values. A missing position triggers a full scan and can run getters again or consume
 extra draws. Full samples collect all values before drawing. `sampleSize(xs, 0)` reads no values.
+
+Strings and generic finite iterables use reservoir sampling. `sample` retains one value and
+`sampleSize` retains up to `n`, at the cost of more draws on long streams. Records and recognized
+maps and sets still collect their values before drawing.
 
 ## IDs and encoding
 
