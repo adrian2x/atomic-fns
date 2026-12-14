@@ -649,10 +649,9 @@ randomInt(1, 6, { random: () => 0 }); // 1
 Each helper takes `{ random }` to replace `Math.random`. The source must return numbers in `[0, 1)`.
 For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or `crypto.getRandomValues`.
 
-For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only the selected
-positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
-or when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
-differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
+For arrays and typed arrays, `sample` and partial `sampleSize` calls draw positions before reading
+the selected values. A missing position triggers a full scan and can run getters again or consume
+extra draws. Full samples collect all values before drawing. `sampleSize(xs, 0)` reads no values.
 
 ## IDs and encoding
 

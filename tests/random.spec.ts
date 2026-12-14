@@ -303,6 +303,19 @@ describe("sample, sampleSize and shuffle shapes", () => {
 });
 
 describe("sample", () => {
+	it("redraws when the selected typed array index goes out of bounds", () => {
+		const buffer = new ArrayBuffer(4, { maxByteLength: 4 });
+		const source = new Uint8Array(buffer);
+		source.set([1, 2, 3, 4]);
+		const random = vi.fn(fixed(0)).mockImplementationOnce(() => {
+			buffer.resize(2);
+			return 0.75;
+		});
+
+		expect(sample(source, { random })).toBe(1);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads only the element it returns", () => {
 		const reads = [0, 0, 0, 0];
 		const source = reads.map((_, i) => i);
@@ -342,6 +355,29 @@ describe("sample", () => {
 });
 
 describe("sampleSize", () => {
+	it("samples the values of other collection shapes", () => {
+		const random = fixed(0);
+		expect(sampleSize("a😀b", 2, { random })).toStrictEqual(["a", "😀"]);
+		expect(
+			sampleSize(
+				new Map([
+					["a", 1],
+					["b", 2],
+				]),
+				1,
+				{ random },
+			),
+		).toStrictEqual([1]);
+		expect(sampleSize(new Set([1, 2]), 1, { random })).toStrictEqual([1]);
+		expect(sampleSize({ a: 1, b: 2 }, 1, { random })).toStrictEqual([1]);
+		const iterable = (function* () {
+			yield 1;
+			yield 2;
+		})();
+		expect(sampleSize(iterable, 1, { random })).toStrictEqual([1]);
+		expect(sampleSize(undefined, 1, { random })).toStrictEqual([]);
+	});
+
 	it("draws n values at distinct positions without changing the source", () => {
 		const source = [1, 2, 3, 4, 5];
 		expect(sampleSize(source, 3, { random: fixed(0.5) })).toStrictEqual([
@@ -423,6 +459,71 @@ describe("sampleSize", () => {
 		expect(reads).toStrictEqual([1, 0, 1, 0]);
 	});
 
+	it.each([5, 9])(
+		"draws all %i positions before reading selected values",
+		(n) => {
+			const source = Array.from({ length: 10 }, (_, index) => index);
+			const reads: number[] = [];
+			const random = vi.fn(fixed(0));
+			for (const index of source) {
+				Object.defineProperty(source, index, {
+					get: () => {
+						if (index >= n) throw new Error("unselected read");
+						expect(random).toHaveBeenCalledTimes(n);
+						reads.push(index);
+						return index;
+					},
+				});
+			}
+
+			const expected = Array.from({ length: n }, (_, index) => index);
+			expect(sampleSize(source, n, { random })).toStrictEqual(expected);
+			expect(reads).toStrictEqual(expected);
+		},
+	);
+
+	it.each([
+		[0, [], 0],
+		[5, [15, 2, 3, 4, 5], 5],
+		[10, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 9],
+	] as const)(
+		"samples %i typed array values in draw order",
+		(n, expected, draws) => {
+			const source = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+			let calls = 0;
+			const random = () => {
+				source[0] = 10 + ++calls;
+				return 0;
+			};
+
+			expect(sampleSize(source, n, { random })).toStrictEqual(expected);
+			expect(calls).toBe(draws);
+		},
+	);
+
+	it("collects full array samples before the first draw", () => {
+		const source = [0, 1, 2];
+		const random = vi.fn(() => {
+			source.fill(9);
+			return 0;
+		});
+
+		expect(sampleSize(source, source.length, { random })).toStrictEqual([
+			0, 1, 2,
+		]);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
+	it("bounds a huge request by the values in a huge sparse array", () => {
+		const source = sparse(2 ** 32 - 1, { 1: 10, [2 ** 32 - 2]: 20 });
+		const random = vi.fn(fixed(0.5));
+
+		expect(
+			sampleSize(source, Number.MAX_SAFE_INTEGER, { random }),
+		).toStrictEqual([20, 10]);
+		expect(random).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps seeded draws from dense arrays unchanged", () => {
 		const random = seeded32(17);
 		const source = [10, 20, 30, 40, 50];
@@ -463,6 +564,122 @@ describe("sampleSize", () => {
 		expect(calls).toBe(6);
 		expect(reads).toBe(1);
 	});
+
+	it("restarts a large partial draw when a later draw deletes a selected index", () => {
+		const source = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+		const random = vi
+			.fn(fixed(0))
+			.mockReturnValueOnce(0)
+			.mockImplementationOnce(() => {
+				delete source[0];
+				return 0;
+			});
+
+		expect(sampleSize(source, 5, { random })).toStrictEqual([2, 3, 4, 5, 6]);
+		expect(random).toHaveBeenCalledTimes(10);
+	});
+
+	it.each(["non-enumerable", "inherited"] as const)(
+		"restarts a small partial draw when a selected getter leaves a %s index",
+		(shape) => {
+			const source = [1, 2, 3, 4];
+			const random = vi.fn(fixed(0));
+			const missing = {
+				get: () => {
+					throw new Error("missing position read");
+				},
+			};
+			if (shape === "inherited") {
+				const prototype = Object.create(Array.prototype);
+				Object.defineProperty(prototype, 1, missing);
+				Object.setPrototypeOf(source, prototype);
+			}
+			const read = vi.fn(() => {
+				expect(random).toHaveBeenCalledTimes(2);
+				if (shape === "inherited") delete source[1];
+				else
+					Object.defineProperty(source, 1, { ...missing, enumerable: false });
+				return 1;
+			});
+			Object.defineProperty(source, 0, { get: read });
+
+			expect(sampleSize(source, 2, { random })).toStrictEqual([1, 3]);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(random).toHaveBeenCalledTimes(4);
+		},
+	);
+
+	it("keeps undefined values at present positions", () => {
+		const random = vi.fn(fixed(0));
+
+		expect(sampleSize([undefined, 2, 3], 2, { random })).toStrictEqual([
+			undefined,
+			2,
+		]);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
+	it("restarts immediately when a draw selects a missing typed array position", () => {
+		const buffer = new ArrayBuffer(4, { maxByteLength: 4 });
+		const source = new Uint8Array(buffer);
+		source.set([1, 2, 3, 4]);
+		const random = vi
+			.fn(fixed(0))
+			.mockImplementationOnce(() => {
+				buffer.resize(2);
+				return 0.75;
+			})
+			.mockReturnValueOnce(0.75);
+
+		expect(sampleSize(source, 2, { random })).toStrictEqual([2, 1]);
+		expect(random).toHaveBeenCalledTimes(2);
+	});
+
+	it("returns the remaining typed array values when the buffer shrinks", () => {
+		const buffer = new ArrayBuffer(10, { maxByteLength: 10 });
+		const source = new Uint8Array(buffer);
+		source.set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+		const random = vi
+			.fn(fixed(0))
+			.mockReturnValueOnce(0)
+			.mockImplementationOnce(() => {
+				buffer.resize(2);
+				return 0;
+			});
+
+		expect(sampleSize(source, 5, { random })).toStrictEqual([1, 2]);
+	});
+
+	it.each(["hole", "non-enumerable", "inherited"] as const)(
+		"falls back on a late %s position in a large partial sample",
+		(shape) => {
+			const source = sparse(10, { 0: 10, 1: 20, 2: 30, 3: 40, 9: 50 });
+			const hiddenPosition = {
+				get: () => {
+					throw new Error("missing position read");
+				},
+			};
+			if (shape === "non-enumerable")
+				Object.defineProperty(source, 4, hiddenPosition);
+			if (shape === "inherited") {
+				const prototype = Object.create(Array.prototype);
+				Object.defineProperty(prototype, 4, hiddenPosition);
+				Object.setPrototypeOf(source, prototype);
+			}
+			const random = vi.fn(fixed(0));
+			const read = vi.fn(() => {
+				expect(random).toHaveBeenCalledTimes(5);
+				return 10;
+			});
+			Object.defineProperty(source, 0, { get: read });
+
+			expect(sampleSize(source, 5, { random })).toStrictEqual([
+				10, 20, 30, 40, 50,
+			]);
+			expect(random).toHaveBeenCalledTimes(9);
+			expect(read).toHaveBeenCalledTimes(1);
+		},
+	);
 
 	it.each([
 		[sparse(4, {}), 5, []],
