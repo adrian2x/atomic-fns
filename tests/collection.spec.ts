@@ -2,6 +2,7 @@ import vm from "node:vm";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
 	countBy,
+	Deque,
 	entries,
 	every,
 	filter,
@@ -12,6 +13,7 @@ import {
 	forEachRight,
 	FrozenSet,
 	groupBy,
+	Heap,
 	includes,
 	isEmpty,
 	keyBy,
@@ -29,6 +31,8 @@ import {
 	size,
 	some,
 	sortBy,
+	SortedMap,
+	SortedSet,
 	SplayTree,
 	sumBy,
 	Trie,
@@ -122,6 +126,27 @@ describe("keys, values, entries", () => {
 		]);
 	});
 
+	it("retains live sparse callback edits and sorts sparse snapshot keys", () => {
+		const source = sparse(600, { 300: "start", 301: "removed", 500: "end" });
+		const scrambled = new Proxy(source, {
+			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
+		});
+		expect(entries(scrambled)).toEqual([
+			[300, "start"],
+			[301, "removed"],
+			[500, "end"],
+		]);
+		expect(
+			map(scrambled, (value, key) => {
+				if (key === 300) {
+					Reflect.deleteProperty(source, "301");
+					source[302] = "added";
+				}
+				return value;
+			}),
+		).toEqual(["start", "added", "end"]);
+	});
+
 	it("read a typed array by index", () => {
 		const bytes = new Uint8Array([7, 8]);
 
@@ -199,6 +224,21 @@ describe("keys, values, entries", () => {
 			number
 		>;
 		expect(entries(foreign)).toEqual([[1, 2]]);
+	});
+
+	it("reads native Map and Set entries after their prototypes are replaced", () => {
+		const nativeMap = Object.setPrototypeOf(new Map([["x", 1]]), null);
+		const nativeSet = Object.setPrototypeOf(new Set(["x"]), Object.prototype);
+		expect([entries(nativeMap), size(nativeMap), isEmpty(nativeMap)]).toEqual([
+			[["x", 1]],
+			1,
+			false,
+		]);
+		expect([entries(nativeSet), size(nativeSet), isEmpty(nativeSet)]).toEqual([
+			[["x", "x"]],
+			1,
+			false,
+		]);
 	});
 
 	it("reads the iterator method once and closes it on early exit", () => {
@@ -613,9 +653,15 @@ describe("groupBy, countBy, keyBy and partition", () => {
 
 describe("callback validation", () => {
 	it.each(
-		[new Trie(), new LRUCache(1)].map(
-			(collection) => [collection.constructor.name, collection] as const,
-		),
+		[
+			new Trie(),
+			new LRUCache(1),
+			new Heap(),
+			new Deque(),
+			new SortedMap(),
+			new SortedSet(),
+			new SplayTree(),
+		].map((collection) => [collection.constructor.name, collection] as const),
 	)("%s rejects a non-function callback when empty", (_name, collection) => {
 		expect(() => collection.forEach("bad" as never)).toThrow(TypeError);
 	});
@@ -702,6 +748,23 @@ describe("sortBy and orderBy", () => {
 		expect(() => orderBy([], hole)).toThrow(TypeError);
 		expect(() => sortBy([], [key, "key" as never])).toThrow(TypeError);
 		expect(() => orderBy(null, [key, "key" as never])).toThrow(TypeError);
+	});
+
+	it("rejects a huge sparse sort key list before filling default directions", () => {
+		const keyFns = new Array<() => number>(2 ** 32 - 1);
+		const push = Array.prototype.push;
+		expect(() => {
+			// Bound a regression so the test cannot exhaust memory.
+			Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
+				if (this.length === 1024) throw new Error("filled default directions");
+				return Reflect.apply(push, this, items);
+			};
+			try {
+				sortBy([], keyFns);
+			} finally {
+				Array.prototype.push = push;
+			}
+		}).toThrow(TypeError);
 	});
 
 	it("validates indexed directions even when their iterator skips an invalid entry", () => {

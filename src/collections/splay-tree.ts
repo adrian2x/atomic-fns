@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import { type Comparator, defaultCompare } from "../internal/compare.ts";
 import { requireIterable } from "./internal/iterable.ts";
 
@@ -296,6 +297,7 @@ export class SplayTree<K, V = unknown> {
 		callback: (value: V, key: K, tree: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (const [k, v] of this.entries())
 			Reflect.apply(callback, thisArg, [v, k, this]);
 	}

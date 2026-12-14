@@ -180,6 +180,12 @@ describe("inRange", () => {
 });
 
 describe("sum and mean", () => {
+	it("rounds halfway subnormal means to even", () => {
+		const tiny = Number.MIN_VALUE;
+		expect(mean([0, tiny])).toBe(0);
+		expect(mean([tiny, 2 * tiny])).toBe(2 * tiny);
+	});
+
 	it("cancels the rounding remainder after finite overflow", () => {
 		const max = Number.MAX_VALUE;
 		expect(mean([max, max, max, -max, -max, -max])).toBe(0);

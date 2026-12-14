@@ -6,7 +6,6 @@ import {
 	type CollectionKey,
 	type CollectionValue,
 	eachEntry,
-	mayBeMapOrSet,
 } from "./shape.ts";
 
 /**
@@ -30,9 +29,13 @@ export function keys<C extends Collection | number | boolean | bigint | symbol>(
 export function keys<C extends Collection>(collection: C): CollectionKey<C>[];
 export function keys(collection: unknown): unknown[] {
 	const out: unknown[] = [];
-	eachEntry(collection, (_value, key) => {
-		out.push(key);
-	});
+	eachEntry(
+		collection,
+		(_value, key) => {
+			out.push(key);
+		},
+		true,
+	);
 	return out;
 }
 
@@ -51,9 +54,13 @@ export function values<C extends Collection>(
 	collection: C,
 ): CollectionValue<C>[] {
 	const out: unknown[] = [];
-	eachEntry(collection, (value) => {
-		out.push(value);
-	});
+	eachEntry(
+		collection,
+		(value) => {
+			out.push(value);
+		},
+		true,
+	);
 	return out as CollectionValue<C>[];
 }
 
@@ -72,9 +79,13 @@ export function entries<C extends Collection>(
 	collection: C,
 ): [CollectionKey<C>, CollectionValue<C>][] {
 	const out: [unknown, unknown][] = [];
-	eachEntry(collection, (value, key) => {
-		out.push([key, value]);
-	});
+	eachEntry(
+		collection,
+		(value, key) => {
+			out.push([key, value]);
+		},
+		true,
+	);
 	return out as [CollectionKey<C>, CollectionValue<C>][];
 }
 
@@ -96,15 +107,17 @@ export function size(collection: Collection): number {
 	if (typeof collection === "object" && collection !== null) {
 		const length = typedArrayLength(collection);
 		if (length !== undefined) return length;
-		if (mayBeMapOrSet(collection)) {
-			if (isMap(collection)) return mapSize(collection);
-			if (isSet(collection)) return setSize(collection);
-		}
+		if (isMap(collection)) return mapSize(collection);
+		if (isSet(collection)) return setSize(collection);
 	}
 	let n = 0;
-	eachEntry(collection, () => {
-		n++;
-	});
+	eachEntry(
+		collection,
+		() => {
+			n++;
+		},
+		true,
+	);
 	return n;
 }
 
@@ -123,7 +136,7 @@ export function size(collection: Collection): number {
  * ```
  */
 export function isEmpty(collection: Collection): boolean {
-	return !eachEntry(collection, () => true);
+	return !eachEntry(collection, () => true, true);
 }
 
 /** A nullish collection is empty and accepts any search value. */
@@ -152,7 +165,7 @@ export function includes<C extends Collection>(
 export function includes(collection: Collection, value: unknown): boolean {
 	if (typeof collection === "string")
 		return collection.includes(value as string);
-	if (mayBeMapOrSet(collection) && isSet(collection))
+	if (isSet(collection))
 		return Set.prototype.has.call(collection, value);
-	return eachEntry(collection, (v) => sameValueZero(v, value));
+	return eachEntry(collection, (v) => sameValueZero(v, value), true);
 }

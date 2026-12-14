@@ -154,8 +154,8 @@ function directionsOf(
 			`${orderCount} sort orders given for ${keyCount} key functions`,
 		);
 	const directions: (1 | -1)[] = [];
-	for (let i = 0; i < keyCount; i++) {
-		const order = i < orderCount ? orders[i] : "asc";
+	for (let i = 0; i < orderCount; i++) {
+		const order = orders[i];
 		if (order !== "asc" && order !== "desc")
 			throw new TypeError(`unknown sort order ${String(order)}`);
 		directions.push(order === "desc" ? -1 : 1);
@@ -193,7 +193,8 @@ function sortEntries(
 	});
 	rows.sort((x, y) => {
 		for (let i = 0; i < keyCount; i++) {
-			const c = compareKeys(x.keys[i], y.keys[i], directions[i]);
+			const direction = i < directions.length ? directions[i] : 1;
+			const c = compareKeys(x.keys[i], y.keys[i], direction);
 			if (c !== 0) return c;
 		}
 		return 0;

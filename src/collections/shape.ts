@@ -1,7 +1,6 @@
 import { withIterator } from "./internal/iterable.ts";
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import { walkArray } from "../internal/sparse.ts";
-import { isPlainObject } from "../is/isPlainObject.ts";
 
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
@@ -72,21 +71,6 @@ export type CollectionCallback<C, R> = (
 const mapEntries = Map.prototype.entries;
 const setValues = Set.prototype.values;
 
-/** Ordinary records can skip the Map and Set slot probes, which throw on a non-match. */
-export function mayBeMapOrSet(value: unknown): boolean {
-	if (value === null || typeof value !== "object") return false;
-	try {
-		return (
-			Symbol.toStringTag in value ||
-			Object.getPrototypeOf(value) === null ||
-			!isPlainObject(value)
-		);
-	} catch {
-		// If a proxy prevents classification, the slot probes can still run.
-		return true;
-	}
-}
-
 /** A visitor taking `(value, key)`; returning `true` stops the walk. */
 export type Visit = (
 	value: unknown,
@@ -98,14 +82,18 @@ export type Visit = (
  * After enough holes, snapshot the remaining keys. Recheck presence and read each value
  * at visit time, skipping deleted indices and ignoring additions after the snapshot.
  */
-export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
+export function eachIndex(
+	arr: readonly unknown[],
+	visit: Visit,
+	snapshot = true,
+): boolean {
 	let stopped = false;
 	walkArray(arr, (event) => {
 		if (event.kind === "value" && visit(event.value, event.index) === true) {
 			stopped = true;
 			return false;
 		}
-	});
+	}, { snapshot });
 	return stopped;
 }
 
@@ -113,8 +101,13 @@ export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
  * Visit the entries of `collection` as `(value, key)` following the shape rules of
  * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
  * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
+ * Use a sparse array snapshot when the visitor does not invoke a caller-supplied callback.
  */
-export function eachEntry(collection: unknown, visit: Visit): boolean {
+export function eachEntry(
+	collection: unknown,
+	visit: Visit,
+	snapshot = false,
+): boolean {
 	if (collection === null || collection === undefined) return false;
 	if (typeof collection === "string") {
 		let i = 0;
@@ -123,7 +116,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 	}
 	if (typeof collection !== "object" && typeof collection !== "function")
 		return false;
-	if (Array.isArray(collection)) return eachIndex(collection, visit);
+	if (Array.isArray(collection)) return eachIndex(collection, visit, snapshot);
 	const length = typedArrayLength(collection);
 	if (length !== undefined) {
 		const view = collection as ArrayLike<unknown>;
@@ -131,8 +124,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 			if (visit(view[i], i) === true) return true;
 		return false;
 	}
-	const probeSlots = mayBeMapOrSet(collection);
-	if (probeSlots && isMap(collection)) {
+	if (isMap(collection)) {
 		for (const [key, value] of mapEntries.call(collection) as MapIterator<
 			[unknown, unknown]
 		>) {
@@ -140,7 +132,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	if (probeSlots && isSet(collection)) {
+	if (isSet(collection)) {
 		for (const value of setValues.call(collection) as SetIterator<unknown>) {
 			if (visit(value, value) === true) return true;
 		}
@@ -167,8 +159,12 @@ export function entryList(
 	collection: unknown,
 ): [key: unknown, value: unknown][] {
 	const out: [unknown, unknown][] = [];
-	eachEntry(collection, (value, key) => {
-		out.push([key, value]);
-	});
+	eachEntry(
+		collection,
+		(value, key) => {
+			out.push([key, value]);
+		},
+		true,
+	);
 	return out;
 }

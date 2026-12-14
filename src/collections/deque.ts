@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import { sameValueZero } from "../internal/compare.ts";
 import { MAX_ECHO } from "../internal/truncate.ts";
 import { checkedIterable } from "./internal/iterable.ts";
@@ -181,6 +182,7 @@ export class Deque<T> {
 		callback: (value: T, index: number, deque: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (let i = 0; i < this.#size; i++) {
 			Reflect.apply(callback, thisArg, [this.#buf[this.#phys(i)], i, this]);
 		}
