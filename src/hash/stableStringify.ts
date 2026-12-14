@@ -21,11 +21,11 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 	}
 	if (typeof value !== "object" || value === null || Array.isArray(value))
 		return value;
-	const primitive = unbox(value);
+	const primitive = unbox(value, "json");
 	// JSON coerces number and string wrappers, but reads boolean and bigint slots directly.
 	if (typeof primitive === "number") return +(value as Number);
 	if (typeof primitive === "string") return String(value);
-	return typeof primitive === "symbol" ? value : primitive;
+	return primitive;
 }
 
 function writeIfSerializable(

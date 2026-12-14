@@ -98,18 +98,18 @@ export function isDate(value: object): value is Date {
 	return hasSlot(dateTime, value);
 }
 
-const unboxers = [
+const jsonUnboxers = [
 	Number.prototype.valueOf,
 	String.prototype.valueOf,
 	Boolean.prototype.valueOf,
 	BigInt.prototype.valueOf,
-	Symbol.prototype.valueOf,
 ];
+const unboxers = [...jsonUnboxers, Symbol.prototype.valueOf];
 
 /** Read the primitive slot of a wrapper, leaving other values unchanged. */
-export function unbox(value: unknown): unknown {
+export function unbox(value: unknown, mode: "all" | "json" = "all"): unknown {
 	if (value === null || typeof value !== "object") return value;
-	for (const read of unboxers) {
+	for (const read of mode === "json" ? jsonUnboxers : unboxers) {
 		try {
 			return Reflect.apply(read, value, []);
 		} catch {
