@@ -6,6 +6,13 @@ type AnyFunction = (...args: never[]) => unknown;
  * A curried function over the parameters `A`: each call takes any leading slice of the remaining
  * parameters and returns the result once no required parameters are left, or another `Curried`
  * otherwise.
+ * @example
+ * ```ts
+ * const add: Curried<[number, number], number> = curry(
+ * 	(a: number, b: number) => a + b,
+ * );
+ * add(2)(3); // 5
+ * ```
  */
 export type Curried<A extends unknown[], R> = <P extends Partial<A>>(
 	...args: P
@@ -21,6 +28,11 @@ export type Curried<A extends unknown[], R> = <P extends Partial<A>>(
 /**
  * A function curried to an explicit arity, which the type system does not track: every call is
  * typed as returning another `LooseFunction`, so narrow the final result yourself.
+ * @example
+ * ```ts
+ * const add: LooseFunction = curry((a: number, b: number) => a + b, 2);
+ * add(2)(3); // 5 at runtime
+ * ```
  */
 export type LooseFunction = (...args: unknown[]) => LooseFunction;
 
@@ -108,6 +120,7 @@ function pipeThrough(
  * 	(s: string) => s.toUpperCase(),
  * );
  * shout(" hi "); // "HI"
+ * flow([(n: number) => String(n), (s: string) => s.length])(123); // 3
  * ```
  */
 export function flow(): <T>(value: T) => T;
@@ -154,6 +167,47 @@ export function flow<A extends unknown[], B, C, D, E, F, G>(
 export function flow<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
 ): (value: T) => T;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], R>(
+	fns: readonly [(...a: A) => R],
+): (...a: A) => R;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], B, C>(
+	fns: readonly [(...a: A) => B, (b: B) => C],
+): (...a: A) => C;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], B, C, D>(
+	fns: readonly [(...a: A) => B, (b: B) => C, (c: C) => D],
+): (...a: A) => D;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E>(
+	fns: readonly [(...a: A) => B, (b: B) => C, (c: C) => D, (d: D) => E],
+): (...a: A) => E;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E, F>(
+	fns: readonly [
+		(...a: A) => B,
+		(b: B) => C,
+		(c: C) => D,
+		(d: D) => E,
+		(e: E) => F,
+	],
+): (...a: A) => F;
+/** Flow over a tuple of stages, typed from first to last. */
+export function flow<A extends unknown[], B, C, D, E, F, G>(
+	fns: readonly [
+		(...a: A) => B,
+		(b: B) => C,
+		(c: C) => D,
+		(d: D) => E,
+		(e: E) => F,
+		(f: F) => G,
+	],
+): (...a: A) => G;
+/** The homogeneous overload also supplies the parameter types for `Parameters<typeof flow>`. */
+export function flow<T>(
+	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
+): (value: T) => T;
 export function flow(
 	...fns: (AnyFunction | readonly AnyFunction[])[]
 ): (...a: never[]) => unknown {
@@ -174,6 +228,7 @@ export function flow(
  * 	(s: string) => s.trim(),
  * );
  * shout(" hi "); // "HI"
+ * compose([(s: string) => s.length, (n: number) => String(n)])(123); // 3
  * ```
  */
 export function compose(): <T>(value: T) => T;
@@ -220,6 +275,47 @@ export function compose<A extends unknown[], B, C, D, E, F, G>(
 export function compose<T>(
 	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
 ): (value: T) => T;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], R>(
+	fns: readonly [(...a: A) => R],
+): (...a: A) => R;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C>(
+	fns: readonly [(b: B) => C, (...a: A) => B],
+): (...a: A) => C;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D>(
+	fns: readonly [(c: C) => D, (b: B) => C, (...a: A) => B],
+): (...a: A) => D;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E>(
+	fns: readonly [(d: D) => E, (c: C) => D, (b: B) => C, (...a: A) => B],
+): (...a: A) => E;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E, F>(
+	fns: readonly [
+		(e: E) => F,
+		(d: D) => E,
+		(c: C) => D,
+		(b: B) => C,
+		(...a: A) => B,
+	],
+): (...a: A) => F;
+/** Compose a tuple of stages, typed from last to first. */
+export function compose<A extends unknown[], B, C, D, E, F, G>(
+	fns: readonly [
+		(f: F) => G,
+		(e: E) => F,
+		(d: D) => E,
+		(c: C) => D,
+		(b: B) => C,
+		(...a: A) => B,
+	],
+): (...a: A) => G;
+/** The homogeneous overload also supplies the parameter types for `Parameters<typeof compose>`. */
+export function compose<T>(
+	...fns: (((value: T) => T) | readonly ((value: T) => T)[])[]
+): (value: T) => T;
 export function compose(
 	...fns: (AnyFunction | readonly AnyFunction[])[]
 ): (...a: never[]) => unknown {
@@ -231,6 +327,12 @@ export function compose(
 
 /**
  * The store a memoized function reads from and writes to: a `Map` or anything with its interface.
+ * @example
+ * ```ts
+ * const cache: MemoizeCache<string, number> = new Map();
+ * cache.set("invoice", 1042);
+ * cache.get("invoice"); // 1042
+ * ```
  */
 export interface MemoizeCache<K, V> {
 	/** Returns the stored value for `key`. */
@@ -247,7 +349,15 @@ export interface MemoizeCache<K, V> {
 	readonly size: number;
 }
 
-/** A memoized function and its replaceable `cache`. */
+/**
+ * A memoized function and its replaceable `cache`.
+ * @example
+ * ```ts
+ * const square: Memoized<(n: number) => number> = memoize((n: number) => n * n);
+ * square(4); // 16
+ * square.cache.clear();
+ * ```
+ */
 export type Memoized<F extends (...args: never[]) => unknown> = ((
 	this: ThisParameterType<F>,
 	...args: Parameters<F>

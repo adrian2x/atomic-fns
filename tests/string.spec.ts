@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	camelCase,
@@ -16,6 +17,50 @@ import * as wordModule from "../src/string/words.ts";
 afterEach(() => vi.restoreAllMocks());
 
 describe("words", () => {
+	it("recognizes fully qualified emoji inside ICU word segments", () => {
+		expect(words("🅰️")).toEqual(["🅰️"]);
+		expect(words("aℹ️b")).toEqual(["a", "ℹ️", "b"]);
+		expect(words("a🅰️b")).toEqual(["a", "🅰️", "b"]);
+	});
+
+	it("keeps emoji runs whole and drops joiners before non-RGI pictographs", () => {
+		expect(words("A\u200D😀🏿")).toEqual(["A", "😀🏿"]);
+		expect(words("A\u200D♥")).toEqual(["A"]);
+	});
+
+	it("looks past combining marks at acronym boundaries", () => {
+		const decomposed = "HTTPS\u0301erver";
+		expect(words(decomposed)).toEqual(["HTTP", "S\u0301erver"]);
+		expect(words(decomposed.normalize())).toEqual(["HTTP", "Śerver"]);
+	});
+
+	it("looks past combining marks after a potential plural acronym", () => {
+		const decomposed = "APIs\u0301foo";
+		expect(words(decomposed)).toEqual(["AP", "Is\u0301foo"]);
+		expect(words(decomposed.normalize())).toEqual(["AP", "Iśfoo"]);
+		expect(words("IDs\u0338foo")).toEqual(["I", "Ds\u0338foo"]);
+	});
+
+	it("keeps an uppercase ordinal before a capitalized word", () => {
+		expect(words("1STBlue 22NDS\u0301erver 1STX")).toEqual([
+			"1ST",
+			"Blue",
+			"22ND",
+			"S\u0301erver",
+			"1",
+			"STX",
+		]);
+	});
+
+	it("uses intrinsic RegExp state across realms", () => {
+		const pattern = runInNewContext("/a/i") as RegExp;
+		Object.defineProperties(pattern, {
+			source: { value: "b" },
+			flags: { value: "g" },
+		});
+		expect(words("AaBb", pattern)).toEqual(["A", "a"]);
+	});
+
 	it("splits on case changes, separators and digits", () => {
 		expect(words("equipmentClassName")).toEqual(["equipment", "Class", "Name"]);
 		expect(words("equipment class name")).toEqual([
@@ -455,6 +500,23 @@ describe("slugify", () => {
 });
 
 describe("truncate", () => {
+	it("uses the default length when options are omitted", () => {
+		Object.defineProperty(Object.prototype, "length", {
+			configurable: true,
+			value: 1,
+		});
+		try {
+			expect(truncate("abcdef")).toBe("abcdef");
+		} finally {
+			Reflect.deleteProperty(Object.prototype, "length");
+		}
+	});
+
+	it("preserves RangeError for nonnumeric lengths and defaults nullish lengths", () => {
+		expect(() => truncate("abc", { length: "2" as never })).toThrow(RangeError);
+		expect(truncate("abc", { length: null as never })).toBe("abc");
+	});
+
 	it("keeps a string that fits", () => {
 		expect(truncate("hi-diddly-ho")).toBe("hi-diddly-ho");
 		expect(truncate("abcd", { length: 4, omission: "\u2026" })).toBe("abcd");

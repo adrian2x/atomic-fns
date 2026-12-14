@@ -1,26 +1,34 @@
 /** Longest joined locale list that `Intl` is asked to canonicalize. */
 const MAX_LOCALE_LENGTH = 255;
 
+const localeToString = Intl.Locale.prototype.toString;
+
+function assertLocaleLength(length: number): void {
+	if (length > MAX_LOCALE_LENGTH) {
+		throw new RangeError("locale is longer than 255 characters");
+	}
+}
+
 /**
- * Canonical tags for `locales`; an empty list means the runtime's locale.
- * @throws {TypeError} for an entry that is neither a string nor an `Intl.Locale`.
- * @throws {RangeError} for a malformed tag, or a list longer than 255 characters (which the engine
- * canonicalizes in quadratic time).
+ * Collects bounded locale tags for Intl to canonicalize, accepting Intl.Locale across realms.
+ * The length bound includes the separators for sparse lists.
  */
-export function canonicalLocales(locales: Intl.LocalesArgument): string[] {
+export function boundedLocales(locales: Intl.LocalesArgument): string[] {
 	if (locales === undefined) return [];
 	const entries: readonly unknown[] = Array.isArray(locales)
 		? locales
 		: [locales];
-	const tags = entries.map((entry) => {
-		if (typeof entry === "string") return entry;
-		if (entry instanceof Intl.Locale) return entry.toString();
-		throw new TypeError("locale must be a string or an Intl.Locale");
-	});
-	if (tags.join().length > MAX_LOCALE_LENGTH) {
-		throw new RangeError(
-			`locale is longer than ${String(MAX_LOCALE_LENGTH)} characters`,
-		);
+	const count = +entries.length;
+	let length = count - 1;
+	assertLocaleLength(length);
+	const tags: string[] = [];
+	for (let i = 0; i < count; i++) {
+		if (!(i in entries)) continue;
+		const entry = entries[i];
+		const tag = typeof entry === "string" ? entry : localeToString.call(entry);
+		length += tag.length;
+		assertLocaleLength(length);
+		tags.push(tag);
 	}
-	return Intl.getCanonicalLocales(tags);
+	return tags;
 }

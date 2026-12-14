@@ -86,7 +86,14 @@ const MID_WORD_APOSTROPHE =
 	/(?<=[\p{L}\p{N}]\p{M}*)['\u2019](?=[\p{L}\p{N}])/gu;
 const ORPHAN_MARKS = /(^|-)\p{M}+/gu;
 
-/** Options for {@link slugify}. */
+/**
+ * Options for {@link slugify}.
+ * @example
+ * ```ts
+ * const options: SlugifyOptions = { lower: false };
+ * slugify("Café Menu", options); // "Cafe-Menu"
+ * ```
+ */
 export interface SlugifyOptions {
 	/** Lowercase the slug (default `true`); `false` keeps the case of the input. */
 	lower?: boolean;

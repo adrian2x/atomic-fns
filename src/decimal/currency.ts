@@ -2,6 +2,7 @@ import {
 	Decimal,
 	type DecimalInput,
 	type DivideOptions,
+	formatDecimal,
 	type RoundingMode,
 } from "./decimal.ts";
 import { truncateForError } from "../internal/truncate.ts";
@@ -24,14 +25,58 @@ function minorUnitDigits(code: string): number {
 	return digits;
 }
 
-function leavesDigitsUnset(options: Intl.NumberFormatOptions): boolean {
-	return (
-		options.maximumFractionDigits === undefined &&
-		options.minimumSignificantDigits === undefined &&
-		options.maximumSignificantDigits === undefined &&
-		(options.roundingIncrement ?? 1) === 1 &&
-		(options.notation ?? "standard") === "standard"
+function currencyFormatter(
+	locales: string[],
+	options: Intl.NumberFormatOptions | undefined,
+	currency: string,
+): Intl.NumberFormat {
+	const style = "currency";
+	if (options === undefined) {
+		return new Intl.NumberFormat(locales, {
+			style,
+			currency,
+			maximumFractionDigits: EXACT_FRACTION_DIGITS,
+		});
+	}
+	const supplied = Object(options) as Intl.NumberFormatOptions;
+	let hasPrecision = false;
+	const format = new Intl.NumberFormat(
+		locales,
+		new Proxy(
+			{},
+			{
+				get(_target, key) {
+					if (key === "style") return style;
+					if (key === "currency") return currency;
+					const value: unknown = Reflect.get(supplied, key);
+					if (
+						value !== undefined &&
+						(key === "maximumFractionDigits" ||
+							key === "minimumSignificantDigits" ||
+							key === "maximumSignificantDigits")
+					) {
+						hasPrecision = true;
+					}
+					return value;
+				},
+			},
+		),
 	);
+	if (hasPrecision) return format;
+	// Intl has read and validated the options. Reuse its resolved values to apply the cap
+	// without reading caller-owned options or locales again.
+	const resolved = format.resolvedOptions();
+	if (resolved.roundingIncrement !== 1 || resolved.notation !== "standard") {
+		return format;
+	}
+	return new Intl.NumberFormat(resolved.locale, {
+		...resolved,
+		maximumFractionDigits: Math.max(
+			EXACT_FRACTION_DIGITS,
+			resolved.minimumFractionDigits ?? 0,
+		),
+		roundingMode: "halfExpand",
+	});
 }
 
 function assertCurrency(value: unknown): asserts value is Currency {
@@ -65,7 +110,7 @@ export class Currency {
 	 */
 	static compare(a: Currency, b: Currency): -1 | 0 | 1 {
 		assertCurrency(a);
-		return a.compare(b);
+		return a.#compare(b);
 	}
 
 	readonly #amount: Decimal;
@@ -129,7 +174,9 @@ export class Currency {
 	 * ```
 	 */
 	add(other: Currency): Currency {
-		return this.#with(this.#amount.add(this.#sameCurrencyAmount(other)));
+		return this.#with(
+			Decimal.prototype.add.call(this.#amount, this.#sameCurrencyAmount(other)),
+		);
 	}
 
 	/**
@@ -142,7 +189,12 @@ export class Currency {
 	 * ```
 	 */
 	subtract(other: Currency): Currency {
-		return this.#with(this.#amount.subtract(this.#sameCurrencyAmount(other)));
+		return this.#with(
+			Decimal.prototype.subtract.call(
+				this.#amount,
+				this.#sameCurrencyAmount(other),
+			),
+		);
 	}
 
 	/**
@@ -153,7 +205,7 @@ export class Currency {
 	 * ```
 	 */
 	multiply(factor: DecimalInput): Currency {
-		return this.#with(this.#amount.multiply(factor));
+		return this.#with(Decimal.prototype.multiply.call(this.#amount, factor));
 	}
 
 	/**
@@ -166,7 +218,9 @@ export class Currency {
 	 * ```
 	 */
 	divide(divisor: DecimalInput, options?: DivideOptions): Currency {
-		return this.#with(this.#amount.divide(divisor, options));
+		return this.#with(
+			Decimal.prototype.divide.call(this.#amount, divisor, options),
+		);
 	}
 
 	/**
@@ -177,7 +231,7 @@ export class Currency {
 	 * ```
 	 */
 	negate(): Currency {
-		return this.#with(this.#amount.negate());
+		return this.#with(Decimal.prototype.negate.call(this.#amount));
 	}
 
 	/**
@@ -188,7 +242,7 @@ export class Currency {
 	 * ```
 	 */
 	abs(): Currency {
-		return this.#with(this.#amount.abs());
+		return this.#with(Decimal.prototype.abs.call(this.#amount));
 	}
 
 	/**
@@ -210,7 +264,9 @@ export class Currency {
 		digits: number = minorUnitDigits(this.#currency),
 		roundingMode?: RoundingMode,
 	): Currency {
-		return this.#with(this.#amount.round(digits, roundingMode));
+		return this.#with(
+			Decimal.prototype.round.call(this.#amount, digits, roundingMode),
+		);
 	}
 
 	/**
@@ -223,7 +279,11 @@ export class Currency {
 	 * ```
 	 */
 	compare(other: Currency): -1 | 0 | 1 {
-		return this.#amount.compare(this.#sameCurrencyAmount(other));
+		return this.#compare(other);
+	}
+
+	#compare(other: Currency): -1 | 0 | 1 {
+		return Decimal.compare(this.#amount, this.#sameCurrencyAmount(other));
 	}
 
 	/**
@@ -238,7 +298,7 @@ export class Currency {
 		return (
 			other instanceof Currency &&
 			other.#currency === this.#currency &&
-			this.#amount.equals(other.#amount)
+			Decimal.compare(this.#amount, other.#amount) === 0
 		);
 	}
 
@@ -252,7 +312,7 @@ export class Currency {
 	 * ```
 	 */
 	lessThan(other: Currency): boolean {
-		return this.compare(other) < 0;
+		return this.#compare(other) < 0;
 	}
 
 	/**
@@ -265,7 +325,7 @@ export class Currency {
 	 * ```
 	 */
 	lessThanOrEqual(other: Currency): boolean {
-		return this.compare(other) <= 0;
+		return this.#compare(other) <= 0;
 	}
 
 	/**
@@ -278,7 +338,7 @@ export class Currency {
 	 * ```
 	 */
 	greaterThan(other: Currency): boolean {
-		return this.compare(other) > 0;
+		return this.#compare(other) > 0;
 	}
 
 	/**
@@ -291,18 +351,19 @@ export class Currency {
 	 * ```
 	 */
 	greaterThanOrEqual(other: Currency): boolean {
-		return this.compare(other) >= 0;
+		return this.#compare(other) >= 0;
 	}
 
 	/**
 	 * Formats with `Intl.NumberFormat` in currency style. Unless `options` specifies digits, the
 	 * amount keeps its own fraction digits (up to 20) instead of rounding to the minor unit, so
 	 * `0.125` dollars show as `$0.125`. Pass `{ maximumFractionDigits: 2 }` or call
-	 * {@link Currency.round} first for minor units. Passing `roundingMode` alone has no effect because
-	 * no digits are dropped; pair it with `maximumFractionDigits`. `style` and `currency` always come
-	 * from this amount.
-	 * @throws {RangeError} when the amount is beyond `Number.MAX_VALUE` (which `Intl` shows as `∞`),
-	 * or when the locale is malformed or longer than 255 characters.
+	 * {@link Currency.round} first for minor units. The default cap rounds with `'halfExpand'`.
+	 * Pair `roundingMode` with `maximumFractionDigits` to choose another mode.
+	 * `style` and `currency` always come from this amount.
+	 * @throws {RangeError} when the magnitude exceeds the exact value of `Number.MAX_VALUE`, a
+	 * nonzero amount rounds to zero as a `Number`, or the locale is malformed or longer than 255
+	 * characters.
 	 * @example
 	 * ```ts
 	 * new Currency("1234.5", "EUR").format("de-DE"); // "1.234,50 €"
@@ -311,20 +372,18 @@ export class Currency {
 	 */
 	format(
 		locale?: Intl.LocalesArgument,
-		options: Intl.NumberFormatOptions = {},
+		options?: Intl.NumberFormatOptions,
 	): string {
-		const merged: Intl.NumberFormatOptions = {
-			...options,
-			style: "currency",
-			currency: this.#currency,
-		};
-		if (leavesDigitsUnset(merged)) {
-			merged.maximumFractionDigits = Math.max(
-				EXACT_FRACTION_DIGITS,
-				merged.minimumFractionDigits ?? 0,
-			);
-		}
-		return this.#amount.toLocaleString(locale, merged);
+		return this.#format(locale, options);
+	}
+
+	#format(
+		locale: Intl.LocalesArgument,
+		options: Intl.NumberFormatOptions | undefined,
+	): string {
+		return formatDecimal(this.#amount, locale, (tags) =>
+			currencyFormatter(tags, options, this.#currency),
+		);
 	}
 
 	/**
@@ -338,7 +397,7 @@ export class Currency {
 		locales?: Intl.LocalesArgument,
 		options?: Intl.NumberFormatOptions,
 	): string {
-		return this.format(locales, options);
+		return this.#format(locales, options);
 	}
 
 	/**
@@ -349,12 +408,16 @@ export class Currency {
 	 * ```
 	 */
 	toString(): string {
-		return `${this.#amount.toString()} ${this.#currency}`;
+		return this.#toString();
+	}
+
+	#toString(): string {
+		return `${Decimal.prototype.toString.call(this.#amount)} ${this.#currency}`;
 	}
 
 	/** The same string as {@link Currency.toString}, so `JSON.stringify` keeps every digit. */
 	toJSON(): string {
-		return this.toString();
+		return this.#toString();
 	}
 
 	/**
@@ -367,7 +430,7 @@ export class Currency {
 	 * ```
 	 */
 	[Symbol.for("nodejs.util.inspect.custom")](): string {
-		return `Currency { ${this.toString()} }`;
+		return `Currency { ${this.#toString()} }`;
 	}
 
 	/**

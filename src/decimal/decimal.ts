@@ -1,7 +1,7 @@
 import { bitLength } from "./internal/bits.ts";
 import { truncateForError } from "../internal/truncate.ts";
 import { isqrtRoot } from "./internal/isqrt.ts";
-import { canonicalLocales } from "./internal/locale.ts";
+import { boundedLocales } from "./internal/locale.ts";
 import { pow10, pow10Squares } from "./internal/pow10.ts";
 
 /**
@@ -15,7 +15,12 @@ import { pow10, pow10Squares } from "./internal/pow10.ts";
  * - `halfFloor`: nearest, ties toward -Infinity.
  * - `halfExpand`: nearest, ties away from zero (like `Number.prototype.toFixed`).
  * - `halfTrunc`: nearest, ties toward zero.
- * - `halfEven`: nearest, ties to the even neighbor (the default).
+ * - `halfEven`: nearest, ties to the even neighbor (the default for divide, round and sqrt).
+ * @example
+ * ```ts
+ * const mode: RoundingMode = "halfFloor";
+ * new Decimal("2.5").round(0, mode).toString(); // "2"
+ * ```
  */
 export type RoundingMode =
 	| "ceil"
@@ -41,7 +46,14 @@ const ROUNDING_MODES: Readonly<Record<RoundingMode, true>> = {
 	halfEven: true,
 };
 
-/** Options for {@link Decimal.divide} and {@link Decimal.sqrt}. */
+/**
+ * Options for {@link Decimal.divide} and {@link Decimal.sqrt}.
+ * @example
+ * ```ts
+ * const options: DivideOptions = { precision: 3, roundingMode: "trunc" };
+ * new Decimal(2).divide(3, options).toString(); // "0.666"
+ * ```
+ */
 export interface DivideOptions {
 	/**
 	 * Significant digits in the result, from 1 to `Decimal.MAX_DIGITS` (default 34, matching the TC39
@@ -229,6 +241,15 @@ function assertOptions(options: unknown): void {
 	if (options !== undefined && Object(options) !== options) {
 		throw new TypeError("options must be an object");
 	}
+}
+
+function readDivideOptions(options: DivideOptions | undefined) {
+	assertOptions(options);
+	const precision = options?.precision ?? DEFAULT_PRECISION;
+	const mode = options?.roundingMode ?? "halfEven";
+	assertIntegerIn("precision", precision, 1, MAX_DIGITS);
+	assertRoundingMode(mode);
+	return { precision, mode };
 }
 
 function assertIntegerIn(
@@ -445,12 +466,15 @@ export class Decimal {
 	 * ```
 	 */
 	add(other: DecimalInput): Decimal {
-		const b = Decimal.#from(other);
-		if (this.#i === 0n) return b;
-		if (b.#i === 0n) return this;
-		const e = Math.min(this.#e, b.#e);
+		return this.#add(Decimal.#from(other));
+	}
+
+	#add(other: Decimal): Decimal {
+		if (this.#i === 0n) return other;
+		if (other.#i === 0n) return this;
+		const e = Math.min(this.#e, other.#e);
 		return Decimal.#fromIE(
-			this.#i * pow10(this.#e - e) + b.#i * pow10(b.#e - e),
+			this.#i * pow10(this.#e - e) + other.#i * pow10(other.#e - e),
 			e,
 		);
 	}
@@ -463,7 +487,7 @@ export class Decimal {
 	 * ```
 	 */
 	subtract(other: DecimalInput): Decimal {
-		return this.add(Decimal.#from(other).negate());
+		return this.#add(Decimal.#from(other).#negate());
 	}
 
 	/**
@@ -494,11 +518,7 @@ export class Decimal {
 	 * ```
 	 */
 	divide(other: DecimalInput, options?: DivideOptions): Decimal {
-		assertOptions(options);
-		const precision = options?.precision ?? DEFAULT_PRECISION;
-		const mode = options?.roundingMode ?? "halfEven";
-		assertIntegerIn("precision", precision, 1, MAX_DIGITS);
-		assertRoundingMode(mode);
+		const { precision, mode } = readDivideOptions(options);
 		const b = Decimal.#from(other);
 		if (b.#i === 0n) throw new RangeError("division by zero");
 		if (this.#i === 0n) return this;
@@ -557,6 +577,10 @@ export class Decimal {
 	 * ```
 	 */
 	negate(): Decimal {
+		return this.#negate();
+	}
+
+	#negate(): Decimal {
 		return Decimal.#of(-this.#i, this.#e, this.#digits);
 	}
 
@@ -568,7 +592,7 @@ export class Decimal {
 	 * ```
 	 */
 	abs(): Decimal {
-		return this.#i < 0n ? this.negate() : this;
+		return this.#i < 0n ? this.#negate() : this;
 	}
 
 	/**
@@ -586,6 +610,10 @@ export class Decimal {
 	 * ```
 	 */
 	round(digits = 0, roundingMode: RoundingMode = "halfEven"): Decimal {
+		return this.#round(digits, roundingMode);
+	}
+
+	#round(digits: number, roundingMode: RoundingMode): Decimal {
 		assertIntegerIn("digits", digits, -MAX_EXPONENT, MAX_PRECISION);
 		assertRoundingMode(roundingMode);
 		if (-this.#e <= digits) return this;
@@ -606,11 +634,7 @@ export class Decimal {
 	 * ```
 	 */
 	sqrt(options?: DivideOptions): Decimal {
-		assertOptions(options);
-		const precision = options?.precision ?? DEFAULT_PRECISION;
-		const mode = options?.roundingMode ?? "halfEven";
-		assertIntegerIn("precision", precision, 1, MAX_DIGITS);
-		assertRoundingMode(mode);
+		const { precision, mode } = readDivideOptions(options);
 		if (this.#i < 0n) throw new RangeError("square root of a negative number");
 		if (this.#i === 0n) return this;
 		// The root's order of magnitude is half this value's, rounded down.
@@ -642,6 +666,10 @@ export class Decimal {
 	 * ```
 	 */
 	compare(other: DecimalInput): -1 | 0 | 1 {
+		return this.#compare(other);
+	}
+
+	#compare(other: DecimalInput): -1 | 0 | 1 {
 		return compareIE(
 			{ i: this.#i, e: this.#e, digits: this.#digits },
 			Decimal.#operand(other),
@@ -656,7 +684,7 @@ export class Decimal {
 	 * ```
 	 */
 	equals(other: DecimalInput): boolean {
-		return this.compare(other) === 0;
+		return this.#compare(other) === 0;
 	}
 
 	/**
@@ -667,7 +695,7 @@ export class Decimal {
 	 * ```
 	 */
 	lessThan(other: DecimalInput): boolean {
-		return this.compare(other) < 0;
+		return this.#compare(other) < 0;
 	}
 
 	/**
@@ -678,7 +706,7 @@ export class Decimal {
 	 * ```
 	 */
 	lessThanOrEqual(other: DecimalInput): boolean {
-		return this.compare(other) <= 0;
+		return this.#compare(other) <= 0;
 	}
 
 	/**
@@ -689,7 +717,7 @@ export class Decimal {
 	 * ```
 	 */
 	greaterThan(other: DecimalInput): boolean {
-		return this.compare(other) > 0;
+		return this.#compare(other) > 0;
 	}
 
 	/**
@@ -700,7 +728,7 @@ export class Decimal {
 	 * ```
 	 */
 	greaterThanOrEqual(other: DecimalInput): boolean {
-		return this.compare(other) >= 0;
+		return this.#compare(other) >= 0;
 	}
 
 	/**
@@ -714,8 +742,12 @@ export class Decimal {
 	 * ```
 	 */
 	toString(): string {
+		return this.#toString();
+	}
+
+	#toString(): string {
 		const padding = this.#e > 0 ? this.#e : -this.#e - this.#digits;
-		if (padding <= MAX_PLAIN_PADDING) return this.toPlainString();
+		if (padding <= MAX_PLAIN_PADDING) return this.#toPlainString();
 		const digits = absBig(this.#i).toString();
 		const fraction = digits.length > 1 ? `.${digits.slice(1)}` : "";
 		const exponent = this.#e + digits.length - 1;
@@ -734,6 +766,10 @@ export class Decimal {
 	 * ```
 	 */
 	toPlainString(): string {
+		return this.#toPlainString();
+	}
+
+	#toPlainString(): string {
 		const digits = absBig(this.#i).toString();
 		const sign = this.#i < 0n ? "-" : "";
 		if (this.#e >= 0) return sign + digits + "0".repeat(this.#e);
@@ -759,8 +795,8 @@ export class Decimal {
 	 */
 	toFixed(digits = 0, roundingMode: RoundingMode = "halfExpand"): string {
 		assertIntegerIn("digits", digits, 0, MAX_PRECISION);
-		const [whole, fraction = ""] = this.round(digits, roundingMode)
-			.toPlainString()
+		const [whole, fraction = ""] = this.#round(digits, roundingMode)
+			.#toPlainString()
 			.split(".");
 		return digits === 0 ? whole : `${whole}.${fraction.padEnd(digits, "0")}`;
 	}
@@ -769,14 +805,14 @@ export class Decimal {
 	 * The same canonical string as {@link Decimal.toString}, so `JSON.stringify` keeps every digit.
 	 */
 	toJSON(): string {
-		return this.toString();
+		return this.#toString();
 	}
 
 	/**
 	 * Formats the exact value with `Intl.NumberFormat`, which reads decimal strings without going
 	 * through a `Number`, so digits past 2^53 survive.
-	 * @throws {RangeError} when the value is beyond `Number.MAX_VALUE` (which `Intl` shows as `∞`), or
-	 * so close to zero that it rounds to zero as a `Number` (which `Intl` may show as `0`).
+	 * @throws {RangeError} when the magnitude exceeds the exact value of `Number.MAX_VALUE`, or a
+	 * nonzero value rounds to zero as a `Number`.
 	 * @throws {RangeError} for a malformed locale tag, or a locale list longer than 255 characters
 	 * when joined (which `Intl` canonicalizes in quadratic time).
 	 * @throws {TypeError} for a locale that is neither a string nor an `Intl.Locale`.
@@ -792,15 +828,11 @@ export class Decimal {
 		locales?: Intl.LocalesArgument,
 		options?: Intl.NumberFormatOptions,
 	): string {
-		const nearest = this.toNumber();
-		if (!Number.isFinite(nearest) || (nearest === 0 && this.#i !== 0n)) {
-			throw new RangeError(
-				"value is outside the range Intl.NumberFormat can show",
-			);
-		}
-		const format = new Intl.NumberFormat(canonicalLocales(locales), options);
-		// toString always prints a StringNumericLiteral, which the type cannot express.
-		return format.format(this.toString() as Intl.StringNumericLiteral);
+		return formatDecimal(
+			this,
+			locales,
+			(tags) => new Intl.NumberFormat(tags, options),
+		);
 	}
 
 	/**
@@ -842,7 +874,7 @@ export class Decimal {
 	 * ```
 	 */
 	[Symbol.for("nodejs.util.inspect.custom")](): string {
-		return `Decimal { ${this.toString()} }`;
+		return `Decimal { ${this.#toString()} }`;
 	}
 
 	/**
@@ -855,4 +887,30 @@ export class Decimal {
 			"Decimal cannot be converted to a primitive implicitly; use compare(), toNumber() or toString()",
 		);
 	}
+}
+
+/** Formats the stored value with a caller-provided Intl formatter. */
+export function formatDecimal(
+	value: Decimal,
+	locales: Intl.LocalesArgument,
+	createFormat: (tags: string[]) => Intl.NumberFormat,
+): string {
+	const text = Decimal.prototype.toString.call(value);
+	const nearest = Number(text);
+	if (
+		!Number.isFinite(nearest) ||
+		(nearest === 0 && text !== "0") ||
+		(nearest === Number.MAX_VALUE &&
+			Decimal.compare(value, BigInt(nearest)) > 0) ||
+		(nearest === -Number.MAX_VALUE &&
+			Decimal.compare(value, BigInt(nearest)) < 0)
+	) {
+		throw new RangeError(
+			"value is outside the range Intl.NumberFormat can show",
+		);
+	}
+	// toString always prints a StringNumericLiteral, which the type cannot express.
+	return createFormat(boundedLocales(locales)).format(
+		text as Intl.StringNumericLiteral,
+	);
 }

@@ -125,6 +125,49 @@ function typeProbes(
 	return probes;
 }
 
+// Exercise inference and extracted signatures against the declarations in the tarball.
+const compatibilityCalls = `
+import { compose, flow } from "atomic-fns/function";
+import { mapKeys, mapValues, omitBy, pickBy } from "atomic-fns/object";
+
+type Stage = (value: unknown) => unknown;
+type Stages = (Stage | readonly Stage[])[];
+const flowArgs: Parameters<typeof flow> = [];
+const composeArgs: Parameters<typeof compose> = [(value) => value, [(value) => value]];
+const stages: Stages = [...flowArgs, ...composeArgs];
+flow(...stages)(1);
+compose(...stages)(1);
+const add = (value: number) => value + 1;
+const homogeneous = [add, add] as const;
+const oldFlow: number = flow<number>(homogeneous, add)(1);
+const oldCompose: number = compose(homogeneous, add)(1);
+const constantFlow: number = flow([() => 1])(2);
+const constantCompose: number = compose([() => 1])(2);
+const contextualFlow: number = flow([add, (value) => value * 2])(1);
+const contextualCompose: number = compose([(value) => value * 2, add])(1);
+const toText = (value: number, suffix: string) => value + suffix;
+const length = (value: string) => value.length;
+const forward: (value: number, suffix: string) => boolean =
+	flow([toText, length, (value) => value > 2]);
+const backward: (value: number, suffix: string) => boolean =
+	compose([(value) => value > 2, length, toText]);
+
+const pickSource: Parameters<typeof pickBy>[0] = { x: 1 };
+const omitSource: Parameters<typeof omitBy>[0] = [1];
+const pickPredicate: Parameters<typeof pickBy>[1] = (_value: never, _key: never, obj: object) => obj;
+const omitPredicate: Parameters<typeof omitBy>[1] = pickPredicate;
+pickBy(pickSource, pickPredicate);
+omitBy(omitSource, omitPredicate);
+const onlyName = (_value: string | number, key: "name" | "age") => key === "name";
+pickBy({ name: "Ada", age: 30 }, onlyName);
+omitBy({ name: "Ada", age: 30 }, onlyName);
+const numericKey = (_value: number, key: never) => key;
+const numericValue: number = mapValues({ 0: 1 }, (_value, key) => key)[0];
+mapKeys({ 0: 1 }, numericKey);
+pickBy({ 0: 1 }, numericKey);
+omitBy({ 0: 1 }, numericKey);
+`;
+
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
 	const tarballs = join(work, "tarballs");
@@ -194,6 +237,7 @@ try {
 			"\n",
 		),
 	);
+	writeFileSync(join(app, "compatibility.ts"), compatibilityCalls);
 	for (const [file, options] of Object.entries(projects)) {
 		writeJson(join(app, file), {
 			compilerOptions: {
@@ -203,7 +247,7 @@ try {
 				noEmit: true,
 				...options,
 			},
-			include: ["index.ts"],
+			include: ["index.ts", "compatibility.ts"],
 		});
 	}
 

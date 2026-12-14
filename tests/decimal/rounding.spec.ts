@@ -21,6 +21,45 @@ const everyMode = (value: string, digits: number) =>
 	) as Record<RoundingMode, string>;
 
 describe("rounding modes", () => {
+	it("uses default divide and sqrt options when omitted", () => {
+		Object.defineProperty(Object.prototype, "precision", {
+			configurable: true,
+			value: 1,
+		});
+		try {
+			expect(d(1).divide(3).toString()).toBe(
+				"0.3333333333333333333333333333333333",
+			);
+			expect(d(2).sqrt().toString()).toBe(
+				"1.414213562373095048801688724209698",
+			);
+		} finally {
+			Reflect.deleteProperty(Object.prototype, "precision");
+		}
+	});
+
+	it("preserves RangeError for invalid digits, precision and modes", () => {
+		const value = d(2);
+		expect(() => value.round("2" as never)).toThrow(RangeError);
+		expect(() => value.toFixed("2" as never)).toThrow(RangeError);
+		expect(() => value.divide(3, { precision: "2" as never })).toThrow(
+			RangeError,
+		);
+		expect(() => value.sqrt({ precision: "2" as never })).toThrow(RangeError);
+		expect(() => value.round(0, 2 as never)).toThrow(RangeError);
+		expect(() => value.toFixed(0, 2 as never)).toThrow(RangeError);
+		expect(() => value.divide(3, { roundingMode: 2 as never })).toThrow(
+			RangeError,
+		);
+		expect(() => value.sqrt({ roundingMode: 2 as never })).toThrow(RangeError);
+	});
+
+	it("preserves the default precision and mode for nullish option fields", () => {
+		const options = { precision: null, roundingMode: null } as never;
+		expect(d(1).divide(3, options).toString()).toBe(d(1).divide(3).toString());
+		expect(d(2).sqrt(options).toString()).toBe(d(2).sqrt().toString());
+	});
+
 	it("round ties and remainders as Intl.NumberFormat names them", () => {
 		expect(everyMode("2.5", 0)).toEqual({
 			ceil: "3",
@@ -268,6 +307,24 @@ describe("round", () => {
 });
 
 describe("toFixed", () => {
+	it("rounds the stored value without calling a subclass round override", () => {
+		class Overridden extends Decimal {
+			override round(): Decimal {
+				return d(100);
+			}
+		}
+		expect(new Overridden("1.25").toFixed(1)).toBe("1.3");
+	});
+
+	it("prints the stored value without calling a subclass toPlainString override", () => {
+		class Overridden extends Decimal {
+			override toPlainString(): string {
+				return "100";
+			}
+		}
+		expect(new Overridden("1.25").toFixed(2)).toBe("1.25");
+	});
+
 	it("pads or rounds to exactly the given digits, half away from zero", () => {
 		expect(d("2.5").toFixed()).toBe("3");
 		expect(d("-2.5").toFixed()).toBe("-3");

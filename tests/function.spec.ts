@@ -1267,3 +1267,73 @@ describe("wrappers", () => {
 		}
 	});
 });
+
+it("infers heterogeneous flow and compose tuples and contextually types their stages", () => {
+	const toText = (a: number, b: string) => a + b;
+	const length = (s: string) => s.length;
+	const forward = flow([
+		toText,
+		length,
+		(n) => {
+			expectTypeOf(n).toEqualTypeOf<number>();
+			return n > 2;
+		},
+	]);
+	const backward = compose([
+		(n) => {
+			expectTypeOf(n).toEqualTypeOf<number>();
+			return n > 2;
+		},
+		length,
+		toText,
+	]);
+	expectTypeOf(forward).toEqualTypeOf<(a: number, b: string) => boolean>();
+	expectTypeOf(backward).toEqualTypeOf<(a: number, b: string) => boolean>();
+	expect(forward(1, "23")).toBe(true);
+	expect(backward(1, "2")).toBe(false);
+	expectTypeOf(flow([toText, length])).toEqualTypeOf<
+		(a: number, b: string) => number
+	>();
+	const fromRight = [length, toText] as const;
+	expectTypeOf(compose(fromRight)).toEqualTypeOf<
+		(a: number, b: string) => number
+	>();
+});
+
+it("keeps the general parameter types of flow and compose", () => {
+	type Stage = (value: unknown) => unknown;
+	type Args = (Stage | readonly Stage[])[];
+	expectTypeOf<Parameters<typeof flow>>().toEqualTypeOf<Args>();
+	expectTypeOf<Parameters<typeof compose>>().toEqualTypeOf<Args>();
+});
+
+it("infers one-, four-, five- and six-stage flow and compose tuples", () => {
+	const text = (value: number, suffix: string) => value + suffix;
+	const length = (value: string) => value.length;
+	const nonempty = (value: number) => value > 0;
+	const label = (value: boolean) => ({ value });
+	const flags = ({ value }: { value: boolean }) => [value];
+	const count = (values: boolean[]) => BigInt(values.length);
+	type Pipeline<T> = (value: number, suffix: string) => T;
+
+	expectTypeOf(flow([text])).toEqualTypeOf<Pipeline<string>>();
+	expectTypeOf(compose([text])).toEqualTypeOf<Pipeline<string>>();
+	expectTypeOf(flow([text, length, nonempty, label])).toEqualTypeOf<
+		Pipeline<{ value: boolean }>
+	>();
+	expectTypeOf(compose([label, nonempty, length, text])).toEqualTypeOf<
+		Pipeline<{ value: boolean }>
+	>();
+	expectTypeOf(flow([text, length, nonempty, label, flags])).toEqualTypeOf<
+		Pipeline<boolean[]>
+	>();
+	expectTypeOf(compose([flags, label, nonempty, length, text])).toEqualTypeOf<
+		Pipeline<boolean[]>
+	>();
+	expectTypeOf(
+		flow([text, length, nonempty, label, flags, count]),
+	).toEqualTypeOf<Pipeline<bigint>>();
+	expectTypeOf(
+		compose([count, flags, label, nonempty, length, text]),
+	).toEqualTypeOf<Pipeline<bigint>>();
+});
