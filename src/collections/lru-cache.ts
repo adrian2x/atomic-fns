@@ -46,6 +46,13 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
 	return entries;
 }
 
+function snapshotPairs<K, V>(state: State<K, V>): [K, V][] {
+	const pairs: [K, V][] = [];
+	for (let entry = state.oldest; entry !== undefined; entry = entry.newer)
+		pairs.push([entry.key, entry.value]);
+	return pairs;
+}
+
 /**
  * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency.
  * `has` and `peek` do not. Keys are compared with SameValueZero, as in `Map`. Iterators and
@@ -198,13 +205,13 @@ export class LRUCache<K = unknown, V = unknown> {
 
 	/** `[key, value]` pairs, least to most recently used. */
 	entries(): IteratorObject<[K, V]> {
-		return snapshot(this.state)
-			.map((entry): [K, V] => [entry.key, entry.value])
-			.values();
+		return snapshotPairs(this.state).values();
 	}
 
 	/**
 	 * Call `callback(value, key, cache)` for each entry, least to most recently used.
+	 * Capture keys, values, and recency order before the first callback.
+	 * @param thisArg Receiver for each callback call.
 	 * @throws {TypeError} when `callback` is not a function.
 	 */
 	forEach(
@@ -212,8 +219,13 @@ export class LRUCache<K = unknown, V = unknown> {
 		thisArg?: unknown,
 	): void {
 		assertFunction(callback, "callback");
-		for (const [k, v] of this.entries())
-			Reflect.apply(callback, thisArg, [v, k, this]);
+		const pairs = snapshotPairs(this.state);
+		for (let i = 0; i < pairs.length; i++) {
+			const pair = pairs[i];
+			const key = pair[0];
+			const value = pair[1];
+			Reflect.apply(callback, thisArg, [value, key, this]);
+		}
 	}
 
 	/** Same as {@link entries}. */

@@ -229,17 +229,57 @@ describe("LRUCache", () => {
 		expect(JSON.stringify(cache)).toBe("{}");
 	});
 
-	it("forEach passes value, key and the cache, oldest first", () => {
-		const cache = new LRUCache<string, number>(3).set("a", 1).set("b", 2);
+	it("forEach visits the original pairs despite callback mutations", () => {
+		const cache = new LRUCache<string, number | undefined>(3)
+			.set("a", 1)
+			.set("b", undefined)
+			.set("c", 3);
 		cache.get("a");
-		const seen: unknown[] = [];
-		cache.forEach(function (this: unknown, value, key, c) {
-			seen.push([value, key, c === cache, this]);
-		}, "ctx");
-		expect(seen).toEqual([
-			[2, "b", true, "ctx"],
-			[1, "a", true, "ctx"],
+		const context = {};
+		const seen: [string, number | undefined][] = [];
+		cache.forEach(function (this: unknown, value, key, receiver) {
+			expect(this).toBe(context);
+			expect(receiver).toBe(cache);
+			seen.push([key, value]);
+			if (key === "b") {
+				receiver.set("c", 30);
+				receiver.delete("a");
+				receiver.set("d", 4);
+			}
+		}, context);
+		expect(seen).toStrictEqual([
+			["b", undefined],
+			["c", 3],
+			["a", 1],
 		]);
+		expect([...cache]).toStrictEqual([
+			["b", undefined],
+			["c", 30],
+			["d", 4],
+		]);
+	});
+
+	it("forEach ignores an entries override and preserves recency", () => {
+		class FilteredCache extends LRUCache<string, number> {
+			override entries() {
+				return super.entries().filter(([, value]) => value > 1);
+			}
+		}
+
+		const cache = new FilteredCache(3).set("a", 1).set("b", 2).set("c", 3);
+		cache.get("a");
+		const order = ["b", "c", "a"];
+		const seen: [string, number][] = [];
+		cache.forEach((value, key) => {
+			expect([...cache.keys()]).toStrictEqual(order);
+			seen.push([key, value]);
+		});
+		expect(seen).toStrictEqual([
+			["b", 2],
+			["c", 3],
+			["a", 1],
+		]);
+		expect([...cache.keys()]).toStrictEqual(order);
 	});
 
 	it("compares keys with SameValueZero, as Map does", () => {
