@@ -250,3 +250,95 @@ describe("LRUCache", () => {
 		expect(cache.get(-0)).toBe("zero");
 	});
 });
+
+describe("LRUCache.forEach snapshots", () => {
+	it("ignores subclass overrides of entries and the iterator", () => {
+		class Cache extends LRUCache<string, number> {
+			override entries(): never {
+				throw new Error("entries override called");
+			}
+
+			override [Symbol.iterator](): never {
+				throw new Error("iterator override called");
+			}
+		}
+
+		const cache = new Cache(2).set("a", 1).set("b", 2);
+		const seen: [number, string][] = [];
+		cache.forEach((value, key) => {
+			seen.push([value, key]);
+		});
+		expect(seen).toStrictEqual([
+			[1, "a"],
+			[2, "b"],
+		]);
+	});
+
+	it("passes the proxy and thisArg without reading entries", () => {
+		const cache = new Proxy(new LRUCache(2).set("a", 1), {
+			get(target, key, receiver) {
+				if (key === "entries") throw new Error("entries property read");
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		const context = {};
+		const seen: unknown[] = [];
+		cache.forEach(function (this: unknown, value, key, receiver) {
+			seen.push([value, key, receiver === cache, this === context]);
+		}, context);
+		expect(seen).toStrictEqual([[1, "a", true, true]]);
+	});
+
+	it("walks the snapshot without array iteration", () => {
+		const cache = new LRUCache(1).set("a", 1);
+		const seen: unknown[] = [];
+		const iterator = Array.prototype[Symbol.iterator];
+		try {
+			Array.prototype[Symbol.iterator] = () => {
+				throw new Error("array iterator called");
+			};
+			cache.forEach((value, key) => {
+				seen.push([value, key]);
+			});
+		} finally {
+			Array.prototype[Symbol.iterator] = iterator;
+		}
+		expect(seen).toStrictEqual([[1, "a"]]);
+	});
+
+	it("visits the initial pairs in recency order despite callback mutations", () => {
+		const cache = new LRUCache<string, number | undefined>(4)
+			.set("a", 1)
+			.set("b", undefined)
+			.set("c", 3)
+			.set("d", 4);
+		cache.get("a");
+		expect(cache.has("missing")).toBe(false);
+		expect(cache.peek("missing")).toBeUndefined();
+		expect(cache.has("b")).toBe(true);
+		expect(cache.peek("b")).toBeUndefined();
+		expect(cache.peek("c")).toBe(3);
+
+		const seen: [string, number | undefined][] = [];
+		cache.forEach((value, key) => {
+			seen.push([key, value]);
+			if (key === "b") {
+				cache.get("c");
+				cache.set("d", 40);
+				cache.delete("a");
+			}
+			if (key === "c") {
+				cache.clear();
+				cache.set("new", 5);
+			}
+		});
+
+		expect(seen).toStrictEqual([
+			["b", undefined],
+			["c", 3],
+			["d", 4],
+			["a", 1],
+		]);
+		expect([...cache]).toStrictEqual([["new", 5]]);
+	});
+});
