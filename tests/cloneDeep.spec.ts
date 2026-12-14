@@ -385,7 +385,7 @@ describe("cloneDeep native state", () => {
 		}
 	});
 
-	it("copies a null-prototype backing buffer once in either property order", () => {
+	it("copies an untagged backing buffer as a record in either property order", () => {
 		const buffer = Object.setPrototypeOf(
 			new ArrayBuffer(4),
 			null,
@@ -393,15 +393,37 @@ describe("cloneDeep native state", () => {
 		const view = new Uint8Array(buffer);
 		view.set([1, 2, 3, 4]);
 		for (const source of [
-			{ buffer, view },
-			{ view, buffer },
+			{ buffer, view, other: new DataView(buffer) },
+			{ view, other: new DataView(buffer), buffer },
 		]) {
 			const copy = cloneDeep(source);
-			expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
-			expect(copy.buffer).not.toBe(buffer);
-			expect(copy.view.buffer).toBe(copy.buffer);
+			// views over one buffer still share one copied buffer
+			expect(copy.other.buffer).toBe(copy.view.buffer);
 			expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
+			// the direct reference is a record copy, as for any untagged object
+			expect(copy.buffer).not.toBe(copy.view.buffer);
+			expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
+			expect(() => ArrayBuffer.prototype.slice.call(copy.buffer, 0)).toThrow(
+				TypeError,
+			);
 		}
+	});
+
+	it("keeps an untagged class-prototype buffer by reference in either property order", () => {
+		class Foo {}
+		const buffer = Object.setPrototypeOf(
+			Uint8Array.of(9).buffer,
+			Foo.prototype,
+		) as ArrayBuffer;
+		const copy = cloneDeep({
+			first: buffer,
+			view: new Uint8Array(buffer),
+			last: buffer,
+		});
+		expect(copy.first).toBe(buffer);
+		expect(copy.last).toBe(buffer);
+		expect(copy.view.buffer).not.toBe(buffer);
+		expect(copy.view[0]).toBe(9);
 	});
 
 	it("reads typed array geometry from native slots", () => {

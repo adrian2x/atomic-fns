@@ -1,8 +1,9 @@
 import {
 	arrayBufferMaxByteLength,
 	arrayBufferResizable,
-	isSharedArrayBuffer,
+	isSharedBuffer,
 	mapEntries,
+	nativeTag,
 	regexpFlags,
 	regexpSource,
 	setValues,
@@ -23,7 +24,10 @@ import {
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
-type Copies = Map<object, unknown>;
+interface Copies extends Map<object, unknown> {
+	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
+	buffers?: Map<ArrayBufferLike, ArrayBufferLike>;
+}
 
 const dateTime = Date.prototype.getTime;
 const mapSet = Map.prototype.set;
@@ -60,6 +64,17 @@ if (typeof Float16Array === "function") {
 type StringKeys = "all" | "non-index" | "none";
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
+	const proto: unknown = Object.getPrototypeOf(out);
+	// Only an ordinary prototype chain lets `in` rule out setters without running proxy traps.
+	if (
+		(proto === null ||
+			proto === Object.prototype ||
+			proto === Array.prototype) &&
+		!(key in out)
+	) {
+		(out as Record<PropertyKey, unknown>)[key] = value;
+		return;
+	}
 	Object.defineProperty(out, key, {
 		value,
 		enumerable: true,
@@ -105,12 +120,13 @@ function finish<T extends object>(
 }
 
 function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
-	const known = copies.get(src);
-	if (known !== undefined) return known as ArrayBufferLike;
+	const buffers = (copies.buffers ??= new Map());
+	const known = buffers.get(src);
+	if (known !== undefined) return known;
 	const bytes = bytesOf(src);
 	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
-	if (SharedBuffer !== undefined && isSharedArrayBuffer(src)) {
+	if (SharedBuffer !== undefined && isSharedBuffer(src)) {
 		out = new SharedBuffer(
 			length,
 			sharedArrayBufferGrowable?.(src)
@@ -127,7 +143,13 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	}
 	// Shared memory can grow between allocation and copying.
 	new Uint8Array(out).set(bytes.subarray(0, length));
-	return finish(src, withPrototype(out, src), copies, "all");
+	withPrototype(out, src);
+	buffers.set(src, out);
+	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
+	const tag = nativeTag(src);
+	return tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]"
+		? finish(src, out, copies, "all")
+		: out;
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {

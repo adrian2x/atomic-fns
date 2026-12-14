@@ -92,13 +92,19 @@ describe("Heap", () => {
 	it("heapifies children above the signed 32-bit boundary", () => {
 		// Isolate indexing from materialization so no billions of items need to be allocated.
 		const length = 2 ** 32 - 1;
+		const parent = Math.floor(length / 2) - 1;
 		const items = new Array<number>(length);
+		items[parent] = 3;
 		items[length - 2] = 1;
 		items[length - 1] = 2;
-		const stop = new Error("first comparison");
-		const compare = vi.fn(() => {
-			throw stop;
-		});
+		const stop = new Error("next sift");
+		const compare = vi
+			.fn(ascending)
+			.mockImplementation(() => {
+				throw stop;
+			})
+			.mockImplementationOnce(ascending)
+			.mockImplementationOnce(ascending);
 		const from = vi.spyOn(Array, "from").mockReturnValueOnce(items);
 		let error: unknown;
 		try {
@@ -109,7 +115,11 @@ describe("Heap", () => {
 			from.mockRestore();
 		}
 		expect(error).toBe(stop);
-		expect(compare).toHaveBeenCalledExactlyOnceWith(1, 2);
+		expect(compare).toHaveBeenNthCalledWith(1, 1, 2);
+		expect(compare).toHaveBeenNthCalledWith(2, 1, 3);
+		expect(items[parent]).toBe(1);
+		expect(items[length - 2]).toBe(3);
+		expect(items[length - 1]).toBe(2);
 	});
 
 	it("an empty heap has size 0 and peeks and pops undefined", () => {

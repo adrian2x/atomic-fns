@@ -550,6 +550,15 @@ describe("truncate", () => {
 		expect(truncate("abcdef", { length: 0, omission: "" })).toBe("");
 	});
 
+	it("counts CRLF and combining marks at the cut or in the omission", () => {
+		expect(truncate("a\r\nbc", { length: 3, omission: "" })).toBe("a\r\nb");
+		expect(truncate("abcde", { length: 3, omission: "\r\n" })).toBe("ab\r\n");
+		expect(truncate("abc\u0301", { length: 3 })).toBe("abc\u0301");
+		expect(truncate("abcde", { length: 3, omission: "e\u0301" })).toBe(
+			"abe\u0301",
+		);
+	});
+
 	it("never splits a grapheme", () => {
 		const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
 		expect(truncate(family.repeat(3), { length: 2, omission: "" })).toBe(
@@ -577,10 +586,12 @@ describe("truncate", () => {
 		expect(truncate(undefined, { length: 0 })).toBe("");
 	});
 
-	it("stops reading once it has cut", () => {
-		const long = "x".repeat(100);
+	it("stops reading Unicode input and omission once it has cut", () => {
+		const text = "界".repeat(100);
+		const omission = "é".repeat(100);
 		const segment = Intl.Segmenter.prototype.segment;
-		let reads = 0;
+		let inputReads = 0;
+		let omissionReads = 0;
 		vi.spyOn(Intl.Segmenter.prototype, "segment").mockImplementation(function (
 			this: Intl.Segmenter,
 			input,
@@ -590,14 +601,22 @@ describe("truncate", () => {
 				containing: segments.containing.bind(segments),
 				*[Symbol.iterator](): Generator<Intl.SegmentData, undefined> {
 					for (const item of segments) {
-						if (input === long) reads++;
+						if (input === text) inputReads++;
+						if (input === omission) omissionReads++;
 						yield item;
 					}
 				},
 			};
 		});
 
-		expect(truncate(long, { length: 4 })).toBe("x...");
-		expect(reads).toBeLessThanOrEqual(5);
+		expect(truncate(text, { length: 4, omission })).toBe(omission);
+		expect(inputReads).toBeLessThanOrEqual(5);
+		expect(omissionReads).toBeLessThanOrEqual(4);
+	});
+
+	it("skips segmentation for long ASCII inputs", () => {
+		const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+		expect(truncate("x".repeat(100), { length: 4 })).toBe("x...");
+		expect(segment).not.toHaveBeenCalled();
 	});
 });

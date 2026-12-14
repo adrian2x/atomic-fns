@@ -177,9 +177,11 @@ function sortEntries(
 		keysOf.push(fn as Callback);
 	}
 	const kinds: (KeyKind | undefined)[] = [];
-	const rows: { value: unknown; keys: unknown[] }[] = [];
+	const rows: { value: unknown; keys: SortKey[] }[] = [];
 	eachEntry(collection, (value, key) => {
-		const keys = keysOf.map((fn, i) => {
+		const keys = new Array<SortKey>(keysOf.length);
+		for (let i = 0; i < keyCount; i++) {
+			const fn = keysOf[i];
 			const k = fn(value, key, collection);
 			if (k != null) {
 				const kind = keyKind(k);
@@ -187,15 +189,20 @@ function sortEntries(
 				else if (kinds[i] !== kind)
 					throw new TypeError("cannot order a string key against a number key");
 			}
-			return k;
-		});
+			keys[i] = k as SortKey;
+		}
 		rows.push({ value, keys });
 	});
 	rows.sort((x, y) => {
 		for (let i = 0; i < keyCount; i++) {
-			const direction = i < directions.length ? directions[i] : 1;
-			const c = compareKeys(x.keys[i], y.keys[i], direction);
-			if (c !== 0) return c;
+			// Each column was validated above. Nullish keys always sort last.
+			const a = x.keys[i];
+			const b = y.keys[i];
+			if (a == null) {
+				if (b != null) return 1;
+			} else if (b == null) return -1;
+			else if (a < b) return i < directions.length ? -directions[i] : -1;
+			else if (a > b) return i < directions.length ? directions[i] : 1;
 		}
 		return 0;
 	});

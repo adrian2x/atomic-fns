@@ -1,6 +1,6 @@
 import { withIterator } from "./internal/iterable.ts";
-import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
-import { walkArray } from "../internal/sparse.ts";
+import { nativeTag, typedArrayLength } from "../internal/intrinsics.ts";
+import { walkArrayIndices } from "../internal/sparse.ts";
 
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
@@ -84,8 +84,11 @@ export type Visit = (
  */
 export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 	let stopped = false;
-	walkArray(arr, (event) => {
-		if (event.kind === "value" && visit(event.value, event.index) === true) {
+	walkArrayIndices(arr, (event) => {
+		if (
+			event.kind === "index" &&
+			visit(arr[event.index], event.index) === true
+		) {
 			stopped = true;
 			return false;
 		}
@@ -116,7 +119,8 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 			if (visit(view[i], i) === true) return true;
 		return false;
 	}
-	if (isMap(collection)) {
+	const tag = nativeTag(collection);
+	if (tag === "[object Map]") {
 		for (const [key, value] of mapEntries.call(collection) as MapIterator<
 			[unknown, unknown]
 		>) {
@@ -124,12 +128,19 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	if (isSet(collection)) {
+	if (tag === "[object Set]") {
 		for (const value of setValues.call(collection) as SetIterator<unknown>) {
 			if (visit(value, value) === true) return true;
 		}
 		return false;
 	}
+	return eachIterableOrRecord(collection, visit);
+}
+
+export function eachIterableOrRecord(
+	collection: object,
+	visit: Visit,
+): boolean {
 	const iterator = (collection as Partial<Iterable<unknown>>)[Symbol.iterator];
 	if (typeof iterator === "function") {
 		let i = 0;

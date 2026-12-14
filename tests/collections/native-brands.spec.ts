@@ -10,6 +10,8 @@ import {
 	isEmpty,
 	isEqual,
 	size,
+	stableStringify,
+	toHex,
 	values,
 } from "../../src/index.ts";
 
@@ -28,27 +30,30 @@ it.each(["has", "getPrototypeOf"] as const)(
 	},
 );
 
-it("traverses a native Set after its prototype is removed", () => {
+it("treats a null-prototype Set as an empty record", () => {
 	const set = Object.setPrototypeOf(new Set(["x"]), null);
-	expect(includes(set, "x")).toBe(true);
-	expect(entries(set)).toEqual([["x", "x"]]);
-	expect(isEmpty(set)).toBe(false);
-	expect(size(set)).toBe(1);
+	expect(includes(set, "x")).toBe(false);
+	expect(entries(set)).toEqual([]);
+	expect(isEmpty(set)).toBe(true);
+	expect(size(set)).toBe(0);
 });
 
-it("traverses and clones a native Map after its prototype is removed", () => {
+it("traverses and clones a null-prototype Map as an empty record", () => {
 	const map = Object.setPrototypeOf(new Map([["k", 1]]), null);
-	expect.soft(entries(map)).toEqual([["k", 1]]);
+	expect(entries(map)).toEqual([]);
 	const copy = cloneDeep(map);
 	expect(Object.getPrototypeOf(copy)).toBeNull();
-	expect(Map.prototype.get.call(copy, "k")).toBe(1);
+	expect(copy).not.toBe(map);
+	expect(() => Map.prototype.get.call(copy, "k")).toThrow(TypeError);
 });
 
-it("clones native buffer bytes after its prototype is removed", () => {
+it("clones a null-prototype ArrayBuffer as an empty record", () => {
 	const buffer = Object.setPrototypeOf(new Uint8Array([5]).buffer, null);
 	const copy = cloneDeep(buffer);
 	expect(Object.getPrototypeOf(copy)).toBeNull();
-	expect([...new Uint8Array(copy)]).toEqual([5]);
+	expect(copy).not.toBe(buffer);
+	expect([...new Uint8Array(copy)]).toEqual([]);
+	expect(() => ArrayBuffer.prototype.slice.call(copy, 0)).toThrow(TypeError);
 });
 
 it.each([
@@ -207,4 +212,184 @@ it("hashing skips failing native slot probes for ordinary records and Dates", ()
 		],
 		{ stdio: "pipe" },
 	);
+});
+
+it("uses native Map, Set and Date contents when a different native tag shadows the original", () => {
+	const map = Object.defineProperty(new Map([["k", 1]]), Symbol.toStringTag, {
+		value: "Set",
+	});
+	const set = Object.defineProperty(new Set(["x"]), Symbol.toStringTag, {
+		value: "Date",
+	});
+	const date = Object.defineProperty(new Date(42), Symbol.toStringTag, {
+		value: "Map",
+	});
+	expect(entries(map)).toEqual([["k", 1]]);
+	expect(entries(set)).toEqual([["x", "x"]]);
+	expect(cloneDeep(map).get("k")).toBe(1);
+	expect(cloneDeep(set).has("x")).toBe(true);
+	expect(cloneDeep(date).getTime()).toBe(42);
+	for (const [value, expected] of [
+		[map, new Map([["k", 1]])],
+		[set, new Set(["x"])],
+		[date, new Date(42)],
+	] as const) {
+		expect(isEqual(value, expected)).toBe(true);
+		expect(hash(value)).toBe(hash(expected));
+	}
+});
+
+it("rejects a Map tag supplied only by a proxy get trap", () => {
+	const proxy = new Proxy(
+		{ key: 1 },
+		{
+			get(target, key, receiver) {
+				return key === Symbol.toStringTag
+					? "Map"
+					: Reflect.get(target, key, receiver);
+			},
+		},
+	);
+	expect(entries(proxy)).toEqual([["key", 1]]);
+	expect(size(proxy)).toBe(1);
+});
+
+it("copies a tagless buffer met before its view as a record and keeps the view bytes", () => {
+	const buffer = Object.setPrototypeOf(
+		new SharedArrayBuffer(1),
+		null,
+	) as SharedArrayBuffer;
+	const view = new Uint8Array(buffer);
+	view[0] = 9;
+	Object.assign(buffer, { self: buffer });
+	const copy = cloneDeep({
+		map: new Map([["key", buffer]]),
+		set: new Set([1, buffer, 2]),
+		view,
+	});
+	const record = copy.map.get("key") as object;
+	// earlier references share one record copy, as for any untagged object
+	expect(Array.from(copy.set)[1]).toBe(record);
+	expect(Reflect.get(record, "self")).toBe(record);
+	// the view copies its bytes into a real shared buffer
+	expect(copy.view[0]).toBe(9);
+	expect(copy.view.buffer).not.toBe(record);
+	expect(() =>
+		SharedArrayBuffer.prototype.slice.call(copy.view.buffer, 0),
+	).not.toThrow();
+});
+
+it("stops walking a proxy chain that returns a fresh prototype on every lookup", () => {
+	const make = (): object =>
+		new Proxy({ x: 1 }, { has: () => true, getPrototypeOf: () => make() });
+	expect(entries(make())).toEqual([["x", 1]]);
+});
+
+it("propagates an error thrown while reading an untagged object's tag", () => {
+	const record = new Proxy(
+		{ x: 1 },
+		{
+			get(target, key, receiver) {
+				if (key === Symbol.toStringTag) throw new Error("tag");
+				return Reflect.get(target, key, receiver);
+			},
+		},
+	);
+	expect(() => stableStringify(record)).toThrow("tag");
+});
+
+it("reads the bytes of an untagged buffer passed straight to toHex", () => {
+	expect(toHex(Object.setPrototypeOf(Uint8Array.of(9).buffer, null))).toBe(
+		"09",
+	);
+});
+
+it("defines cloned array elements past a proxy prototype without its traps", () => {
+	const source = Object.setPrototypeOf(
+		[1],
+		new Proxy([], { has: () => false, set: () => true }),
+	) as number[];
+	const copy = cloneDeep(source);
+	expect(Object.getOwnPropertyDescriptor(copy, 0)).toEqual({
+		value: 1,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+});
+
+it("recognizes a Map subclass whose class defines its own tag", () => {
+	class Registry extends Map<string, number> {
+		override get [Symbol.toStringTag](): string {
+			return "Registry";
+		}
+	}
+	const registry = new Registry([["k", 1]]);
+	expect(entries(registry)).toEqual([["k", 1]]);
+	expect(size(registry)).toBe(1);
+	expect(isEqual(registry, new Registry([["k", 2]]))).toBe(false);
+	expect(cloneDeep(registry).get("k")).toBe(1);
+});
+
+it("reads a Map moved onto an unrelated tagged class as that class, as in 2.0", () => {
+	class Tagged {
+		get [Symbol.toStringTag](): string {
+			return "Tagged";
+		}
+	}
+	const moved = Object.setPrototypeOf(new Map([["k", 1]]), Tagged.prototype);
+	expect(size(moved)).toBe(0);
+	expect(cloneDeep(moved)).toBe(moved);
+});
+
+it("reads bytes from a foreign buffer subclass with its own tag", () => {
+	const buffer = runInNewContext(
+		'new (class extends ArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1)',
+	) as ArrayBuffer;
+	expect(toHex(buffer)).toBe("00");
+	const shared = runInNewContext(
+		'const b = new (class extends SharedArrayBuffer { get [Symbol.toStringTag]() { return "Custom"; } })(1); new Uint8Array(b)[0] = 7; b',
+	) as SharedArrayBuffer;
+	const copy = cloneDeep(new Uint8Array(shared));
+	expect(copy[0]).toBe(7);
+	expect(copy.buffer).not.toBe(shared);
+});
+
+it("recognizes a foreign Map subclass whose class defines its own tag", () => {
+	const make = runInNewContext(
+		'class R extends Map { get [Symbol.toStringTag]() { return "R"; } }; (entries) => new R(entries)',
+	) as (entries: [number, number][]) => Map<number, number>;
+	const first = make([[1, 2]]);
+	expect(isEqual(first, make([[1, 2]]))).toBe(true);
+	expect(isEqual(first, make([[1, 3]]))).toBe(false);
+	expect(hash(first)).toBe(hash(make([[1, 2]])));
+	const copy = cloneDeep(first);
+	expect(copy).not.toBe(first);
+	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+});
+
+it("finds a native slot behind a long same-realm prototype chain", () => {
+	let proto: object = Map.prototype;
+	for (let i = 0; i < 1000; i++) proto = Object.create(proto) as object;
+	const map = Object.setPrototypeOf(new Map([[1, 2]]), proto) as Map<
+		number,
+		number
+	>;
+	const copy = cloneDeep(map);
+	expect(copy).not.toBe(map);
+	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+});
+
+it("treats records and module namespaces with their own tag as records", () => {
+	const record = { a: 1, [Symbol.toStringTag]: "Record" };
+	expect(entries(record)).toEqual([["a", 1]]);
+	expect(cloneDeep(record)).toBe(record);
+	const namespace = Object.freeze(
+		Object.create(null, {
+			x: { value: 1, enumerable: true },
+			[Symbol.toStringTag]: { value: "Module" },
+		}),
+	) as object;
+	expect(entries(namespace)).toEqual([["x", 1]]);
+	expect(size(namespace)).toBe(1);
 });

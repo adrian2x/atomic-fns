@@ -2,7 +2,7 @@
  * Byte and text helpers shared by hashing, ids and encoding.
  */
 
-import { isArrayBuffer, isSharedArrayBuffer, viewBytes } from "./intrinsics.ts";
+import { hasSlot, viewBytes } from "./intrinsics.ts";
 
 export { isArrayBuffer } from "./intrinsics.ts";
 
@@ -26,7 +26,13 @@ export function toBytes(
 ): Uint8Array {
 	if (typeof data === "string") return new TextEncoder().encode(data);
 	if (ArrayBuffer.isView(data)) return viewBytes(data);
-	if (isArrayBuffer(data) || isSharedArrayBuffer(data))
-		return new Uint8Array(data);
+	// One call per input, so the slots are probed exactly whatever the tag says.
+	if (
+		typeof data === "object" &&
+		data !== null &&
+		(hasSlot(data, "[object ArrayBuffer]") ||
+			hasSlot(data, "[object SharedArrayBuffer]"))
+	)
+		return new Uint8Array(data as ArrayBufferLike);
 	throw new TypeError("expected a string, an ArrayBuffer or a typed array");
 }

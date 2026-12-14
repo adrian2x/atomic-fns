@@ -129,12 +129,14 @@ function normalize(i: bigint, e: number): { i: bigint; e: number } {
 }
 
 /**
- * Digit count of a non-zero absolute bigint, derived from its bit length and one comparison against
- * a power of ten without a base-10 conversion. Saturates past {@link MAX_VALUE_DIGITS}, where the
- * value is already longer than any Decimal.
+ * Digit count of an absolute bigint. Saturates past {@link MAX_VALUE_DIGITS}, where the value
+ * is already longer than any Decimal.
  */
 function digitLengthAbs(a: bigint): number {
 	if (a < 10n) return 1;
+	// A single 64-bit word is cheap to print directly. For larger coefficients, avoid
+	// quadratic decimal conversion by estimating from the bit length and checking the bound.
+	if (a < 0x1_0000_0000_0000_0000n) return String(a).length;
 	const estimate = Math.floor(bitLength(a) * LOG10_OF_2) + 1;
 	const digits = Math.min(estimate, MAX_VALUE_DIGITS + 2);
 	const bound = pow10(digits - 1);

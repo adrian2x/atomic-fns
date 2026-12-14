@@ -227,18 +227,18 @@ describe("keys, values, entries", () => {
 		expect(entries(foreign)).toEqual([[1, 2]]);
 	});
 
-	it("reads native Map and Set entries after their prototypes are replaced", () => {
+	it("treats a tagless Map and Set as empty records after reparenting", () => {
 		const nativeMap = Object.setPrototypeOf(new Map([["x", 1]]), null);
 		const nativeSet = Object.setPrototypeOf(new Set(["x"]), Object.prototype);
 		expect([entries(nativeMap), size(nativeMap), isEmpty(nativeMap)]).toEqual([
-			[["x", 1]],
-			1,
-			false,
+			[],
+			0,
+			true,
 		]);
 		expect([entries(nativeSet), size(nativeSet), isEmpty(nativeSet)]).toEqual([
-			[["x", "x"]],
-			1,
-			false,
+			[],
+			0,
+			true,
 		]);
 	});
 

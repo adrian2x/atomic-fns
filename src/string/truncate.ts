@@ -28,6 +28,14 @@ function getGraphemeSegmenter(): Intl.Segmenter {
 	return graphemeSegmenter;
 }
 
+function simplePrefix(text: string, end: number): boolean {
+	for (let i = 0; i < end; i++) {
+		const unit = text.charCodeAt(i);
+		if (unit === 13 || unit > 127) return false;
+	}
+	return true;
+}
+
 /**
  * Shortens a string to at most `length` graphemes, ending with `omission` when truncated. Lengths
  * count user-perceived characters, so an emoji family or a letter with its marks is never split.
@@ -49,8 +57,23 @@ export function truncate(s: unknown, options?: TruncateOptions): string {
 	if (!Number.isSafeInteger(length) || length < 0) {
 		throw new RangeError("length must be a non-negative safe integer");
 	}
+	if (text.length <= length) return text;
+	// Within ASCII only CRLF joins two units into one grapheme. The extra unit proves
+	// the input exceeds the limit, even if a combining mark follows that unit.
+	const simpleOmission = simplePrefix(
+		omission,
+		Math.min(omission.length, length),
+	);
+	let keep = Math.max(0, length - omission.length);
+	if (simpleOmission && simplePrefix(text, length + 1))
+		return text.slice(0, keep) + omission;
 	const segmenter = getGraphemeSegmenter();
-	const keep = Math.max(length - [...segmenter.segment(omission)].length, 0);
+	if (!simpleOmission) {
+		keep = length;
+		for (const _ of segmenter.segment(omission)) {
+			if (--keep === 0) break;
+		}
+	}
 	let count = 0;
 	let cut = 0;
 	for (const { index } of segmenter.segment(text)) {

@@ -32,17 +32,17 @@ it("recognizes native slots before reading an inherited object tag", () => {
 	expect(isEqual(copy, first)).toBe(true);
 });
 
-it("recognizes maps that have lost their prototype", () => {
+it("compares, hashes and clones null-prototype Maps as empty records", () => {
 	const map = (value: number) =>
 		Object.setPrototypeOf(new Map([[1, value]]), null);
 	const first = map(2);
 	const second = map(3);
-	expect(isEqual(first, second)).toBe(false);
-	expect(hash(first)).not.toBe(hash(second));
+	expect(isEqual(first, second)).toBe(true);
+	expect(hash(first)).toBe(hash(second));
 	const copy = cloneDeep(first);
 	expect(copy).not.toBe(first);
 	expect(Object.getPrototypeOf(copy)).toBeNull();
-	expect(Map.prototype.get.call(copy, 1)).toBe(2);
+	expect(() => Map.prototype.get.call(copy, 1)).toThrow(TypeError);
 });
 
 it("recognizes native errors before reading an inherited object tag", () => {
@@ -546,9 +546,8 @@ describe("stableStringify", () => {
 		];
 		for (const value of values)
 			expect(stableStringify(value)).toBe(JSON.stringify(value));
-		expect(() =>
-			stableStringify(Object.setPrototypeOf(Object(1n), null)),
-		).toThrow(TypeError);
+		// an untagged BigInt wrapper with a replaced prototype reads as a record, as in 2.0
+		expect(stableStringify(Object.setPrototypeOf(Object(1n), null))).toBe("{}");
 		expect(() =>
 			stableStringify(Object.assign(Object(1), { valueOf: () => 2n })),
 		).toThrow(TypeError);

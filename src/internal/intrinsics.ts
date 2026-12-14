@@ -5,16 +5,6 @@ export function intrinsicGetter<T>(prototype: object, key: PropertyKey) {
 	return (value: unknown): T => Reflect.apply(getter, value, []) as T;
 }
 
-function hasSlot(read: (value: unknown) => unknown, value: unknown): boolean {
-	if (value === null || typeof value !== "object") return false;
-	try {
-		read(value);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 export const arrayBufferByteLength = intrinsicGetter<number>(
 	ArrayBuffer.prototype,
 	"byteLength",
@@ -42,19 +32,6 @@ const sharedArrayBufferByteLength =
 		? undefined
 		: intrinsicGetter<number>(SharedBuffer.prototype, "byteLength");
 
-export function isArrayBuffer(value: unknown): value is ArrayBuffer {
-	return hasSlot(arrayBufferByteLength, value);
-}
-
-export function isSharedArrayBuffer(
-	value: unknown,
-): value is SharedArrayBuffer {
-	return (
-		sharedArrayBufferByteLength !== undefined &&
-		hasSlot(sharedArrayBufferByteLength, value)
-	);
-}
-
 export const arrayBufferResizable = intrinsicGetter<boolean>(
 	ArrayBuffer.prototype,
 	"resizable",
@@ -80,43 +57,10 @@ export const mapGet = Map.prototype.get;
 export const setValues = Set.prototype.values;
 export const setHas = Set.prototype.has;
 
-export function isMap(value: unknown): value is Map<unknown, unknown> {
-	return hasSlot(mapSize, value);
-}
-
-export function isSet(value: unknown): value is Set<unknown> {
-	return hasSlot(setSize, value);
-}
-
 const getTime = Date.prototype.getTime;
 
 export function dateTime(value: unknown): number {
 	return Reflect.apply(getTime, value, []);
-}
-
-export function isDate(value: object): value is Date {
-	return hasSlot(dateTime, value);
-}
-
-const unboxers = [
-	Number.prototype.valueOf,
-	String.prototype.valueOf,
-	Boolean.prototype.valueOf,
-	BigInt.prototype.valueOf,
-	Symbol.prototype.valueOf,
-];
-
-/** Read the primitive slot of a wrapper, leaving other values unchanged. */
-export function unbox(value: unknown): unknown {
-	if (value === null || typeof value !== "object") return value;
-	for (const read of unboxers) {
-		try {
-			return Reflect.apply(read, value, []);
-		} catch {
-			// A mismatched intrinsic rejects its receiver without consulting its properties.
-		}
-	}
-	return value;
 }
 
 export const regexpSource = intrinsicGetter<string>(RegExp.prototype, "source");
@@ -137,8 +81,228 @@ const regexpFlagsByName = [
 		[flag, intrinsicGetter<boolean>(RegExp.prototype, name)] as const,
 );
 
+const numberValue = Number.prototype.valueOf;
+const stringValue = String.prototype.valueOf;
+const booleanValue = Boolean.prototype.valueOf;
+const bigintValue = BigInt.prototype.valueOf;
+const symbolValue = Symbol.prototype.valueOf;
+
+export function readWrapper(value: object, tag: string | null): unknown {
+	switch (tag) {
+		case "[object Number]":
+			return numberValue.call(value);
+		case "[object String]":
+			return stringValue.call(value);
+		case "[object Boolean]":
+			return booleanValue.call(value);
+		case "[object BigInt]":
+			return bigintValue.call(value);
+		case "[object Symbol]":
+			return symbolValue.call(value);
+	}
+	return undefined;
+}
+
+const slotTags = [
+	"[object Date]",
+	"[object Map]",
+	"[object Set]",
+	"[object ArrayBuffer]",
+	"[object SharedArrayBuffer]",
+	"[object RegExp]",
+	"[object Number]",
+	"[object String]",
+	"[object Boolean]",
+	"[object BigInt]",
+	"[object Symbol]",
+];
+
+export function hasSlot(value: object, tag: string): boolean {
+	try {
+		switch (tag) {
+			case "[object Date]":
+				dateTime(value);
+				break;
+			case "[object Map]":
+				mapSize(value);
+				break;
+			case "[object Set]":
+				setSize(value);
+				break;
+			case "[object ArrayBuffer]":
+				arrayBufferByteLength(value);
+				break;
+			case "[object SharedArrayBuffer]":
+				return sharedArrayBufferByteLength?.(value) !== undefined;
+			case "[object RegExp]":
+				return (
+					value !== RegExp.prototype && regexpHasIndices(value) !== undefined
+				);
+			default:
+				return readWrapper(value, tag) !== undefined;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+const MAX_TAG_HOPS = 1000;
+
+// Inspect data properties without invoking a user-defined tag getter.
+function tagHint(value: object): string | undefined {
+	let proto: object | null = Object.hasOwn(value, Symbol.toStringTag)
+		? value
+		: (Object.getPrototypeOf(value) as object | null);
+	let seen: Set<object> | undefined;
+	// A proxy can return a fresh prototype on every lookup, which the cycle check never catches.
+	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
+		const descriptor = Object.getOwnPropertyDescriptor(
+			proto,
+			Symbol.toStringTag,
+		);
+		if (descriptor !== undefined) {
+			const tag: unknown = descriptor.value;
+			if (tag === "Map") return "[object Map]";
+			if (tag === "Set") return "[object Set]";
+			return typeof tag === "string" ? `[object ${tag}]` : undefined;
+		}
+		if (seen?.has(proto)) break;
+		(seen ??= new Set()).add(proto);
+		proto = Object.getPrototypeOf(proto) as object | null;
+	}
+	return undefined;
+}
+
+const nativePrototypes = new Map<object, string>([
+	[Date.prototype, "[object Date]"],
+	[Map.prototype, "[object Map]"],
+	[Set.prototype, "[object Set]"],
+	[ArrayBuffer.prototype, "[object ArrayBuffer]"],
+	[RegExp.prototype, "[object RegExp]"],
+	[Number.prototype, "[object Number]"],
+	[String.prototype, "[object String]"],
+	[Boolean.prototype, "[object Boolean]"],
+	[BigInt.prototype, "[object BigInt]"],
+	[Symbol.prototype, "[object Symbol]"],
+]);
+if (SharedBuffer !== undefined)
+	nativePrototypes.set(SharedBuffer.prototype, "[object SharedArrayBuffer]");
+
+/**
+ * The native kind a same-realm chain can hold: the first native prototype on it, or `null` when
+ * it reaches `Object.prototype` or starts at `null` first. `undefined` means the chain is foreign
+ * or could not be walked, so any kind is possible.
+ */
+function localKind(value: object): string | null | undefined {
+	let proto = Object.getPrototypeOf(value) as object | null;
+	if (proto === null) return null;
+	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
+		if (proto === Object.prototype) return null;
+		const tag = nativePrototypes.get(proto);
+		if (tag !== undefined) return tag;
+		proto = Object.getPrototypeOf(proto) as object | null;
+	}
+	return undefined;
+}
+
+function taggedKind(value: object): string | null {
+	let hint;
+	try {
+		hint = tagHint(value);
+	} catch {
+		// A proxy can deny prototype or descriptor inspection.
+	}
+	if (hint !== undefined && slotTags.includes(hint) && hasSlot(value, hint))
+		return hint;
+	let local;
+	try {
+		local = localKind(value);
+	} catch {
+		// A proxy can deny prototype inspection.
+	}
+	// A same-realm object can only hold the slot its chain inherits, whatever its tag says.
+	if (local !== undefined)
+		return local !== null && local !== hint && hasSlot(value, local)
+			? local
+			: null;
+	for (const tag of slotTags) {
+		if (tag !== hint && hasSlot(value, tag)) return tag;
+	}
+	return null;
+}
+
+function untaggedObjectTag(value: object): string | undefined {
+	let tagged: boolean;
+	try {
+		tagged = Symbol.toStringTag in value;
+	} catch {
+		// A proxy can deny tag inspection.
+		return undefined;
+	}
+	return tagged ? undefined : Object.prototype.toString.call(value);
+}
+
+export function nativeTag(value: object): string | null {
+	if (Array.isArray(value)) return "[object Array]";
+	if (ArrayBuffer.isView(value)) return "[object View]";
+	const tag = untaggedObjectTag(value);
+	if (tag === undefined) return taggedKind(value);
+	if (
+		tag === "[object Object]" ||
+		tag === "[object Arguments]" ||
+		tag === "[object Error]"
+	)
+		return tag;
+	// A proxy can supply a tag even when its has trap reports no such property.
+	return hasSlot(value, tag) ? tag : null;
+}
+
+export function isArrayBuffer(value: object): value is ArrayBuffer {
+	return nativeTag(value) === "[object ArrayBuffer]";
+}
+
+/** A view proves its backing store is one of the two buffer kinds, even without a tag. */
+export function isSharedBuffer(
+	value: ArrayBufferLike,
+): value is SharedArrayBuffer {
+	const tag = nativeTag(value);
+	return (
+		tag === "[object SharedArrayBuffer]" ||
+		// The caller already knows this is a buffer, so any other tag gets the exact probe.
+		(tag !== "[object ArrayBuffer]" &&
+			hasSlot(value, "[object SharedArrayBuffer]"))
+	);
+}
+
 export function isRegExp(value: unknown): value is RegExp {
-	return value !== RegExp.prototype && hasSlot(regexpHasIndices, value);
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		nativeTag(value) === "[object RegExp]"
+	);
+}
+
+export function unbox(value: unknown, mode: "all" | "json" = "all"): unknown {
+	if (
+		value === null ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		ArrayBuffer.isView(value)
+	)
+		return value;
+	const tag = untaggedObjectTag(value) ?? taggedKind(value);
+	if (
+		tag === null ||
+		tag === "[object Object]" ||
+		(mode === "json" && tag === "[object Symbol]")
+	)
+		return value;
+	try {
+		return readWrapper(value, tag) ?? value;
+	} catch {
+		return value;
+	}
 }
 
 export function regexpFlags(value: RegExp): string {
@@ -187,25 +351,25 @@ const dataViewByteLength = intrinsicGetter<number>(
 
 /** A typed array's element count (0 when detached), or undefined for other objects. */
 export function typedArrayLength(value: object): number | undefined {
-	return typedArrayName(value) === undefined
+	return !ArrayBuffer.isView(value) || typedArrayName(value) === undefined
 		? undefined
 		: typedArrayElementCount(value);
 }
 
 export function viewBuffer(value: ArrayBufferView): ArrayBufferLike {
-	return typedArrayName(value) === undefined
+	return !ArrayBuffer.isView(value) || typedArrayName(value) === undefined
 		? dataViewBuffer(value)
 		: typedArrayBuffer(value);
 }
 
 export function viewByteOffset(value: ArrayBufferView): number {
-	return typedArrayName(value) === undefined
+	return !ArrayBuffer.isView(value) || typedArrayName(value) === undefined
 		? dataViewOffset(value)
 		: typedArrayOffset(value);
 }
 
 export function viewByteLength(value: ArrayBufferView): number {
-	return typedArrayName(value) === undefined
+	return !ArrayBuffer.isView(value) || typedArrayName(value) === undefined
 		? dataViewByteLength(value)
 		: typedArrayByteLength(value);
 }
