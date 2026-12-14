@@ -1,4 +1,3 @@
-import { growArray } from "../internal/sparse.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 import { enumerableKeys } from "../internal/keys.ts";
 import { isObjectPrototype } from "../internal/objectPrototype.ts";
