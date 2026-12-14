@@ -183,9 +183,8 @@ describe.each([
 			},
 		});
 		expect(events).toEqual([
-			...(defaults
-				? ["target existing", "source existing"]
-				: ["source existing", "target existing"]),
+			"source existing",
+			"target existing",
 			"leaf",
 			...(defaults
 				? ["target copy", "source copy"]

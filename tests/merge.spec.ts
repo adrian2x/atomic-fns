@@ -200,24 +200,329 @@ it("defaultsDeep does not descend through a defined special accessor pair", () =
 test.for([
 	{ name: "defaults", fill: defaults },
 	{ name: "defaultsDeep", fill: defaultsDeep },
-])(
-	"$name fills configurable read-only special data that reads undefined",
-	({ fill }) => {
-		for (const key of ["constructor", "prototype", "__proto__"]) {
-			const target = Object.defineProperty(Object.create(null), key, {
+])("$name refuses to fill own nonwritable data", ({ fill }) => {
+	for (const key of [
+		"value",
+		"constructor",
+		"prototype",
+		"__proto__",
+		Symbol(),
+	]) {
+		for (const configurable of [true, false]) {
+			const descriptor = {
 				value: undefined,
-				configurable: true,
+				writable: false,
+				enumerable: false,
+				configurable,
+			};
+			const target = Object.defineProperty(
+				Object.create(null),
+				key,
+				descriptor,
+			);
+			const defined = Object.defineProperty(Object.create(null), key, {
+				...descriptor,
+				value: 1,
 			});
-			expect(fill(target, { [key]: 4 })).toBe(target);
-			expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
-				value: 4,
-				writable: true,
-				enumerable: true,
-				configurable: true,
+			expect(() => fill(target, { [key]: 4 })).toThrow(TypeError);
+			expect(Object.getOwnPropertyDescriptor(target, key)).toEqual(descriptor);
+			expect(fill(defined, { [key]: 4 })).toBe(defined);
+			expect(Object.getOwnPropertyDescriptor(defined, key)).toEqual({
+				...descriptor,
+				value: 1,
 			});
 		}
+	}
+});
+
+it("defaultsDeep refuses to fill a nested nonwritable slot", () => {
+	const descriptor = { value: undefined, configurable: true };
+	const child = Object.defineProperty({}, "prototype", descriptor);
+	const target = { child };
+	expect(() =>
+		defaultsDeep(target, { child: { prototype: { leaf: 1 } } }),
+	).toThrow(TypeError);
+	expect(target.child).toBe(child);
+	expect(Object.getOwnPropertyDescriptor(child, "prototype")).toEqual({
+		...descriptor,
+		enumerable: false,
+		writable: false,
+	});
+});
+
+test.for([
+	{ name: "defaults", fill: defaults },
+	{ name: "defaultsDeep", fill: defaultsDeep },
+])(
+	"$name skips inherited and protected getter-only keys before either read",
+	({ fill }) => {
+		const error = new Error("unexpected getter");
+		const key = Symbol();
+		const get = vi.fn(() => {
+			throw error;
+		});
+		const target = Object.create(
+			Object.defineProperty({}, key, { get }),
+		) as object;
+		Object.defineProperty(target, "constructor", { get });
+		const source = {
+			get constructor() {
+				throw error;
+			},
+			get [key]() {
+				throw error;
+			},
+		};
+
+		expect(fill(target, source)).toBe(target);
+		expect(get).not.toHaveBeenCalled();
+		expect(Object.hasOwn(target, key)).toBe(false);
+		expect(Object.getOwnPropertyDescriptor(target, "constructor")?.get).toBe(
+			get,
+		);
 	},
 );
+
+it("defaults skips an own getter-only key before reading the source", () => {
+	const read = vi.fn(() => {
+		throw new Error("unexpected getter");
+	});
+	const target = Object.defineProperty({}, "branch", { get: read });
+	const source = Object.defineProperty({}, "branch", {
+		get: read,
+		enumerable: true,
+	});
+
+	expect(defaults(target, source)).toBe(target);
+	expect(read).not.toHaveBeenCalled();
+});
+
+it("defaultsDeep skips accessors with neither a getter nor a setter", () => {
+	for (const key of ["x", Symbol()]) {
+		const target = Object.defineProperty({}, key, {
+			get: undefined,
+			set: undefined,
+		});
+		const source = {
+			get [key]() {
+				throw new Error("source read");
+			},
+		};
+		expect(defaultsDeep(target, source)).toBe(target);
+	}
+});
+
+it("defaultsDeep checks the source before reading an own getter-only child", () => {
+	const order: string[] = [];
+	const key = Symbol();
+	const child = [1];
+	const target = {
+		get [key]() {
+			order.push("target child");
+			return child;
+		},
+	};
+
+	defaultsDeep(target, {
+		get [key]() {
+			order.push("scalar source");
+			return 2;
+		},
+	});
+	defaultsDeep(target, {
+		get [key]() {
+			order.push("array source");
+			return [9, 2];
+		},
+	});
+
+	expect(order).toEqual(["scalar source", "array source", "target child"]);
+	expect(child).toEqual([1, 2]);
+	expect(Object.getOwnPropertyDescriptor(target, key)?.get).toBeTypeOf(
+		"function",
+	);
+});
+
+it("defaultsDeep only considers own enumerable source getters for traversal", () => {
+	const read = vi.fn(() => {
+		throw new Error("unexpected getter");
+	});
+	const key = Symbol();
+	const prototype = Object.defineProperty({}, "hidden", {
+		get: read,
+		enumerable: true,
+	});
+	const source = Object.create(prototype) as object;
+	Object.defineProperty(source, key, { get: read });
+	const target = Object.defineProperties(
+		{},
+		{
+			hidden: { get: read },
+			[key]: { get: read },
+		},
+	);
+
+	expect(defaultsDeep(target, source)).toBe(target);
+	expect(read).not.toHaveBeenCalled();
+});
+
+it("defaultsDeep propagates the first required getter error", () => {
+	const sourceError = new Error("source getter");
+	const targetError = new Error("target getter");
+	const get = vi.fn(() => {
+		throw targetError;
+	});
+	const child = Object.defineProperty({}, "branch", { get });
+	const target = { child };
+	const brokenSource = {
+		get branch() {
+			throw sourceError;
+		},
+	};
+
+	expect(defaultsDeep(target, { child: { branch: 1 } })).toBe(target);
+	expect(() => defaultsDeep(target, { child: brokenSource })).toThrow(
+		sourceError,
+	);
+	expect(get).not.toHaveBeenCalled();
+	expect(() => defaultsDeep(target, { child: { branch: {} } })).toThrow(
+		targetError,
+	);
+	expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("defaultsDeep fills a writable slot installed during the source read", () => {
+	const read = vi.fn(() => ({}));
+	const target = Object.defineProperty({}, "branch", {
+		get: read,
+		configurable: true,
+	});
+	const value = { leaf: 1 };
+	const source = vi.fn(() => {
+		Object.defineProperty(target, "branch", {
+			writable: true,
+			value: undefined,
+		});
+		return value;
+	});
+	defaultsDeep(target, {
+		get branch() {
+			return source();
+		},
+	});
+	expect(source).toHaveBeenCalledTimes(1);
+	expect(read).not.toHaveBeenCalled();
+	const filled: unknown = Object.getOwnPropertyDescriptor(
+		target,
+		"branch",
+	)?.value;
+	expect(filled).toEqual(value);
+	expect(filled).not.toBe(value);
+});
+
+it("defaultsDeep never follows a getter inherited during the source read", () => {
+	const child = {};
+	const target = Object.create({
+		get branch() {
+			return child;
+		},
+	}) as object;
+	const own = vi.fn(() => ({}));
+	Object.defineProperty(target, "branch", { get: own, configurable: true });
+	defaultsDeep(target, {
+		get branch() {
+			Reflect.deleteProperty(target, "branch");
+			return { added: 1 };
+		},
+	});
+	expect(own).not.toHaveBeenCalled();
+	expect(Object.hasOwn(target, "branch")).toBe(false);
+	expect(child).toEqual({});
+});
+
+test.for([
+	{ name: "merge", combine: merge },
+	{ name: "defaults", combine: defaults },
+	{ name: "defaultsDeep", combine: defaultsDeep },
+])(
+	"$name assigns own symbols and defines missing symbols",
+	({ combine, name }) => {
+		const own = Symbol("own");
+		const inherited = Symbol("inherited");
+		const value = { leaf: 1 };
+		const order: string[] = [];
+		const set = vi.fn(function (this: object, _value: object) {
+			order.push("own setter");
+		});
+		const inheritedSet = vi.fn();
+		const target = Object.create({
+			set [inherited](value: object) {
+				inheritedSet(value);
+			},
+		}) as object;
+		Object.defineProperty(target, own, {
+			get() {
+				order.push("target getter");
+				return undefined;
+			},
+			set,
+		});
+		const ownDescriptor = Object.getOwnPropertyDescriptor(target, own);
+
+		expect(
+			combine(target, {
+				get [own]() {
+					order.push("source getter");
+					return value;
+				},
+				[inherited]: 3,
+			}),
+		).toBe(target);
+
+		expect(order).toEqual(
+			name === "merge"
+				? ["source getter", "target getter", "own setter"]
+				: ["target getter", "source getter", "own setter"],
+		);
+		expect(set).toHaveBeenCalledExactlyOnceWith({ leaf: 1 });
+		expect(set.mock.contexts[0]).toBe(target);
+		if (name !== "defaults") expect(set.mock.calls[0][0]).not.toBe(value);
+		expect(Object.getOwnPropertyDescriptor(target, own)).toEqual(ownDescriptor);
+		expect(inheritedSet).not.toHaveBeenCalled();
+		expect(Object.getOwnPropertyDescriptor(target, inherited)).toEqual({
+			value: 3,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	},
+);
+
+it("merge refuses a required write to an own getter-only symbol", () => {
+	const key = Symbol();
+	const target = {
+		get [key]() {
+			return 1;
+		},
+	};
+	const source = { [key]: 2 };
+
+	expect(() => merge(target, source)).toThrow(TypeError);
+	expect(Object.getOwnPropertyDescriptor(target, key)?.get).toBeTypeOf(
+		"function",
+	);
+	expect(target[key]).toBe(1);
+});
+
+it("merge refuses a configurable nonwritable own symbol", () => {
+	const key = Symbol();
+	const target = Object.defineProperty({}, key, {
+		value: 1,
+		configurable: true,
+	});
+	expect(() => merge(target, { [key]: 2 })).toThrow(TypeError);
+	expect(Object.getOwnPropertyDescriptor(target, key)?.value).toBe(1);
+});
 
 it("merge refuses configurable read-only special properties", () => {
 	const target = Object.defineProperty({}, "prototype", {
