@@ -162,6 +162,63 @@ it.each(["constructor", "prototype"])(
 	},
 );
 
+it("defaultsDeep fills a special accessor pair that reads undefined", () => {
+	const target = {
+		get constructor(): object | undefined {
+			return undefined;
+		},
+		set constructor(_value: object | undefined) {
+			throw new Error("called setter");
+		},
+	};
+	const source = { constructor: { added: 1 } };
+	expect(defaultsDeep(target, source)).toBe(target);
+	expect(Object.getOwnPropertyDescriptor(target, "constructor")).toEqual({
+		value: { added: 1 },
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+	expect(target.constructor).not.toBe(source.constructor);
+});
+
+it("defaultsDeep does not descend through a defined special accessor pair", () => {
+	const nested = {};
+	const target = {
+		get prototype() {
+			return nested;
+		},
+		set prototype(_value: object) {
+			throw new Error("called setter");
+		},
+	};
+	expect(defaultsDeep(target, { prototype: { added: 1 } })).toBe(target);
+	expect(target.prototype).toBe(nested);
+	expect(nested).toEqual({});
+});
+
+test.for([
+	{ name: "defaults", fill: defaults },
+	{ name: "defaultsDeep", fill: defaultsDeep },
+])(
+	"$name fills configurable read-only special data that reads undefined",
+	({ fill }) => {
+		for (const key of ["constructor", "prototype", "__proto__"]) {
+			const target = Object.defineProperty(Object.create(null), key, {
+				value: undefined,
+				configurable: true,
+			});
+			expect(fill(target, { [key]: 4 })).toBe(target);
+			expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
+				value: 4,
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+		}
+	},
+);
+
 it("merge refuses configurable read-only special properties", () => {
 	const target = Object.defineProperty({}, "prototype", {
 		value: 1,

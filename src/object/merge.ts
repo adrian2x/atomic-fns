@@ -227,6 +227,22 @@ function skipsProto(target: object, key: PropertyKey): boolean {
 }
 
 function writeDefault(target: object, key: PropertyKey, value: unknown): void {
+	if (DANGEROUS_KEYS.has(key)) {
+		const own = Object.getOwnPropertyDescriptor(target, key);
+		if (
+			own?.configurable &&
+			own.writable === false &&
+			own.value === undefined
+		) {
+			Object.defineProperty(target, key, {
+				value,
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			});
+			return;
+		}
+	}
 	const desc =
 		typeof key === "symbol"
 			? Object.getOwnPropertyDescriptor(target, key)
@@ -284,14 +300,9 @@ function fillKey(
 ): void {
 	if (skipsProto(t, key)) return;
 	const own = Object.getOwnPropertyDescriptor(t, key);
-	const accessor = own !== undefined && !("value" in own);
-	if (
-		accessor &&
-		DANGEROUS_KEYS.has(key) &&
-		(own.get !== undefined || own.set === undefined)
-	) {
-		return;
-	}
+	const specialAccessor =
+		own !== undefined && !("value" in own) && DANGEROUS_KEYS.has(key);
+	if (specialAccessor && own.set === undefined) return;
 	const tv = (t as Record<PropertyKey, unknown>)[key];
 	if (needsDefault(t, key, tv)) {
 		const sv = (s as Record<PropertyKey, unknown>)[key];
@@ -304,7 +315,7 @@ function fillKey(
 		writeDefault(t, key, value);
 		return;
 	}
-	if (own === undefined) return;
+	if (own === undefined || specialAccessor) return;
 	const tvArray = Array.isArray(tv);
 	if (!tvArray && !isPlainObject(tv)) return;
 	const sv = (s as Record<PropertyKey, unknown>)[key];
