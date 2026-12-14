@@ -23,8 +23,9 @@ Every export is available from both the root and its area subpath. The [API
 design](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) covers the full API and its
 rules.
 
-The package uses no Node APIs. It supports Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at
-Baseline and workers. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
+The package uses no Node APIs. It requires Node 26.15.0 or later, Deno 2.9.9 or later, or Bun 1.4.5
+or later. Browser pages and workers target December 2026 Baseline Newly Available features.
+Published types require TypeScript 7 or later. The `1.x` line lives on the
 [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
 
 ## Collections and objects
@@ -832,7 +833,7 @@ shows `Currency { 12.5 USD }`. As with `Decimal`, `valueOf` throws.
 ## Development
 
 ```sh
-npm install
+npm ci --ignore-scripts
 npm run check
 ```
 
@@ -840,9 +841,10 @@ npm run check
 branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
 the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage and a JSR dry run.
 
-CI runs the full check on Node 24.22.3, Node 26.13.1 and the latest Node 26. The packed consumer
-runs on TypeScript 6.0.3 and 7.0.2. Runtime smoke checks also cover Deno 2.9.6, Bun, and browser
-pages and workers in Chromium, Firefox and WebKit.
+Develop on Node 26.15.0. CI runs the full check and smoke fixture on Node 26.15.0 and the latest
+Node 26 release. TypeScript 7.0.2 checks the packed declarations in NodeNext and Bundler modes. The
+smoke fixture also gates Deno 2.9.9, Bun 1.4.5, their latest releases, and Chromium, Firefox and
+WebKit pages and dedicated workers.
 
 ## License
 

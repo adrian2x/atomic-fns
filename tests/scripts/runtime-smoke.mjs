@@ -19,6 +19,11 @@ function equal(actual, expected) {
 
 equal(toHex(fromBase64(toBase64("hi"))), "6869");
 equal(toHex(fromHex("A0ff")), "a0ff");
+const bytes = Uint8Array.of(0, 255);
+equal(bytes.toHex(), "00ff");
+equal(bytes.toBase64(), "AP8=");
+equal(Uint8Array.fromHex("00ff").join(","), "0,255");
+equal(Uint8Array.fromBase64("AP8=").join(","), "0,255");
 const float16 = new Float16Array([1.5]);
 const clonedFloat16 = cloneDeep(float16);
 if (clonedFloat16 === float16)
