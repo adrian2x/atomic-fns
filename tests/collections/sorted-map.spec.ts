@@ -39,6 +39,7 @@ describe("SortedMap", () => {
 
 		it("applies the limit after choosing direction and excluding endpoints", () => {
 			const map = makeMap();
+			expect(map.range(1, 3, { limit: 1 }).toArray()).toEqual([[1, "a"]]);
 			expect(map.range(1, 3, { reverse: true }).toArray()).toEqual([
 				[2, "b"],
 				[1, "a"],
@@ -76,9 +77,13 @@ describe("SortedMap", () => {
 						.toArray(),
 				).toEqual([]);
 			}
+		});
+
+		it("keeps the defaults for non-boolean flags", () => {
+			const map = makeMap();
 			expect(
 				map
-					.range(0, 3, {
+					.range(1, 3, {
 						inclusiveStart: 1,
 						inclusiveEnd: 1,
 						reverse: 1,
@@ -88,9 +93,12 @@ describe("SortedMap", () => {
 				[1, "a"],
 				[2, "b"],
 			]);
-			expect(map.range(1, 3, { inclusiveStart: 1 as never }).toArray()).toEqual(
-				[[2, "b"]],
-			);
+			expect(
+				map.range(1, 3, { inclusiveStart: null as never }).toArray(),
+			).toEqual([
+				[1, "a"],
+				[2, "b"],
+			]);
 		});
 
 		it("validates options and bounds like entriesBetween", () => {
@@ -118,10 +126,11 @@ describe("SortedMap", () => {
 			for (const reverse of [false, true]) {
 				const map = new SortedMap<number, string>();
 				const range = map.range(1, 5, { reverse });
-				map.set(1, "a").set(3, "c").set(5, "e");
+				map.set(1, "a").set(2.5, "deleted").set(3, "c").set(5, "e");
 				const first = reverse ? 3 : 1;
 				expect(range.next().value).toEqual([first, reverse ? "c" : "a"]);
 				map.delete(first);
+				map.delete(2.5);
 				map.set(first, "again").set(2, "b").set(0, "outside");
 				expect(range.toArray()).toEqual(
 					reverse
@@ -1479,16 +1488,25 @@ describe("SortedMap", () => {
 		}
 	});
 
-	it("a range with low above high is empty", () => {
+	it("reversed bounds give an empty range without Iterator.from", () => {
 		const tree = new SortedMap<number, number>();
 		for (let i = 0; i < 10; i++) {
 			tree.set(i, i);
 		}
-		expect(tree.entriesBetween(5, 2, { inclusiveEnd: true })).toEqual([]);
-		expect(
-			tree.updateRange(5, 2, () => ({ remove: true }), { inclusiveEnd: true }),
-		).toBe(0);
-		expect(tree.removeRange(5, 2, { inclusiveEnd: true })).toBe(0);
+		const from = Object.getOwnPropertyDescriptor(globalThis.Iterator, "from");
+		try {
+			Reflect.deleteProperty(globalThis.Iterator, "from");
+			expect(tree.entriesBetween(5, 2, { inclusiveEnd: true })).toEqual([]);
+			expect(
+				tree.updateRange(5, 2, () => ({ remove: true }), {
+					inclusiveEnd: true,
+				}),
+			).toBe(0);
+			expect(tree.removeRange(5, 2, { inclusiveEnd: true })).toBe(0);
+			expect(tree.range(2, 5, { limit: 0 }).toArray()).toEqual([]);
+		} finally {
+			if (from) Object.defineProperty(globalThis.Iterator, "from", from);
+		}
 	});
 
 	it("iterates an undefined key in comparator order", () => {

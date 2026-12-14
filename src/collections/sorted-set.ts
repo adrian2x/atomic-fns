@@ -6,7 +6,8 @@ import { createSetMap, insertIfAbsent, type SortedMap } from "./sorted-map.ts";
  * core method names (`has`, `add`, `delete`, `keys`, ...), so it can be passed to `Set`'s ES2025
  * set algebra (`union`, `intersection`, ...), though it has none of those methods itself. It
  * iterates in order and adds `first`, `last`, `lower`, `higher`, `floor`, `ceiling`, `at`, `rank`
- * in O(log n), and range queries in O(log n + k) for k values. Calling `add` with a value that the
+ * in O(log n), and range queries in O(log n + k) for k values. `clone` takes O(1) and `removeRange`
+ * takes O(k log n) for k values removed in a nonempty range. Calling `add` with a value that the
  * comparator treats as equal keeps the value already in the set. As in `Set`, `-0` is stored as
  * `+0`. With the default comparator, values are numbers, bigints or strings: `NaN` throws
  * `RangeError`, and `null`, `undefined` and other values throw `TypeError`. Pass a comparator to
@@ -153,8 +154,9 @@ export class SortedSet<T = unknown> {
 	 * If a comparison throws, the set stays unchanged. O(k log n) for k values removed
 	 * in a nonempty range.
 	 * @returns The number of values removed.
-	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds.
-	 * @throws {RangeError} for a `NaN` bound in default order.
+	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds,
+	 * including `NaN` against a nonnumeric value in default order.
+	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint.
 	 * @example
 	 * ```ts
 	 * const ids = new SortedSet([1, 2, 3]);

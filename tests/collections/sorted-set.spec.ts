@@ -58,6 +58,20 @@ describe("SortedSet", () => {
 		expect(() => set.removeRange(1, 3, null as never)).toThrow(TypeError);
 	});
 
+	it("removes nothing when the bounds are reversed", () => {
+		const set = new SortedSet([1, 2, 3]);
+		expect(set.removeRange(3, 1)).toBe(0);
+		expect([...set]).toEqual([1, 2, 3]);
+	});
+
+	it("validates removeRange bounds even on an empty set", () => {
+		const set = new SortedSet();
+		expect(set.removeRange(1, 3)).toBe(0);
+		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
+		expect(() => set.removeRange(NaN, 3n)).toThrow(RangeError);
+		expect(() => set.removeRange(NaN, "3")).toThrow(TypeError);
+	});
+
 	it("rolls back range removal after a comparison fails mid-delete", () => {
 		let removing = false;
 		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {

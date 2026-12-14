@@ -123,13 +123,13 @@ export let insertIfAbsent: <K, V>(
  * A map that keeps its keys sorted, backed by a copy-on-write B+ tree with subtree counts. It uses
  * `Map`'s method names and iterates in key order. It also provides order queries (`firstKey`,
  * `lastKey`, `lower`, `higher`, `floor`, `ceiling`), position queries (`at`, `rank`) and range
- * operations (`entriesBetween`, `updateRange`, `removeRange`), and clones in O(1) by sharing nodes
- * with the source until either map writes. Keys the comparator considers equal are treated as the
+ * operations (`range`, `entriesBetween`, `updateRange`, `removeRange`). It clones in O(1) by sharing
+ * nodes until either map writes. Keys the comparator considers equal are treated as the
  * same key, and `-0` is stored as `+0`, as in `Map`. With the default comparator, keys are
  * numbers, bigints or strings: `NaN` throws `RangeError`, while `null`, `undefined` and other
  * values throw `TypeError`. Pass a comparator to order them.
  *
- * Point queries take O(log n). On a map that stays unchanged, `entriesBetween` takes O(log n + k)
+ * Point queries take O(log n). On an unchanged map, `range` and `entriesBetween` take O(log n + k)
  * for k entries. Mutating ranges take O(k log n) for k visited entries in a nonempty range.
  *
  * The comparator must be pure, return a finite number for every pair, and return 0 when comparing
@@ -414,11 +414,12 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * Iterate lazily over entries in `[from, to)`. Bounds stay in comparator order even in
 	 * reverse. O(log n + k) for k entries on an unchanged map.
 	 * @param options `inclusiveStart` defaults to true, `inclusiveEnd` and `reverse` to false.
-	 * Only `true` enables a flag. `limit` caps entries in traversal order (default `Infinity`).
+	 * Each flag keeps its default unless it is a boolean. `limit` caps the number of entries
+	 * in traversal order (default `Infinity`).
 	 * @throws {TypeError} when options are invalid, `limit` is not a number or the comparator
-	 * cannot order the bounds.
-	 * @throws {RangeError} for a `NaN` bound in default order or a numeric limit other than a
-	 * non-negative integer or `Infinity`.
+	 * cannot order the bounds, including `NaN` against a nonnumeric value in default order.
+	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint,
+	 * or when a numeric limit is neither a non-negative integer nor `Infinity`.
 	 * @example
 	 * ```ts
 	 * const map = new SortedMap([
@@ -442,20 +443,15 @@ export class SortedMap<K = unknown, V = unknown> {
 			limit?: number;
 		},
 	): IteratorObject<[K, V]> {
-		assertOptions(options);
-		const limit = resolveLimit(options?.limit);
-		if (limit === 0) {
-			if (this.#compareFn === defaultCompare) defaultCompare(from, to);
-			return Iterator.from([]);
-		}
-		const { inclusiveStart = true, inclusiveEnd, reverse } = options ?? {};
-		return this.#range(
-			from,
-			to,
-			inclusiveEnd === true,
-			inclusiveStart === true,
-			reverse === true,
-		).take(limit);
+		const limit = this.#rangeLimit(from, to, options);
+		if (limit === 0) return [][Symbol.iterator]();
+		const { inclusiveStart, inclusiveEnd, reverse } = options ?? {};
+		if (this.#cmp(from, to) > 0) return [][Symbol.iterator]();
+		return this.#walkBetween(from, to, {
+			inclusiveStart: inclusiveStart !== false,
+			inclusiveEnd: inclusiveEnd === true,
+			reverse: reverse === true,
+		}).take(limit);
 	}
 
 	/**
@@ -479,14 +475,13 @@ export class SortedMap<K = unknown, V = unknown> {
 		to: K,
 		options?: { inclusiveEnd?: boolean; limit?: number },
 	): [K, V][] {
-		assertOptions(options);
-		const limit = resolveLimit(options?.limit);
-		if (limit === 0) {
-			if (this.#compareFn === defaultCompare) defaultCompare(from, to);
-			return [];
-		}
+		const limit = this.#rangeLimit(from, to, options);
+		if (limit === 0) return [];
 		const out: [K, V][] = [];
-		for (const entry of this.#range(from, to, options?.inclusiveEnd === true)) {
+		const range = this.#range(from, to, {
+			inclusiveEnd: options?.inclusiveEnd === true,
+		});
+		for (const entry of range) {
 			out.push(entry);
 			if (out.length >= limit) break;
 		}
@@ -530,7 +525,9 @@ export class SortedMap<K = unknown, V = unknown> {
 		options?: { inclusiveEnd?: boolean },
 	): number {
 		assertOptions(options);
-		const range = this.#range(from, to, options?.inclusiveEnd === true);
+		const range = this.#range(from, to, {
+			inclusiveEnd: options?.inclusiveEnd === true,
+		});
 		let next = range.next();
 		// An empty range writes nothing, so it keeps the copy-on-write token and later writes in place.
 		if (next.done === true) return 0;
@@ -952,26 +949,42 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 	}
 
-	#range(
-		from: K,
-		to: K,
-		inclusiveEnd: boolean,
-		inclusiveStart = true,
-		reverse = false,
-	): IteratorObject<[K, V]> {
-		if (this.#cmp(from, to) > 0) return Iterator.from([]);
-		const low = { key: from, exclusive: !inclusiveStart };
-		const high = { key: to, exclusive: !inclusiveEnd };
-		return reverse
-			? this.#walkBetween(DESCENDING, high, low)
-			: this.#walkBetween(ASCENDING, low, high);
+	#rangeLimit(from: K, to: K, options?: { limit?: number }): number {
+		assertOptions(options);
+		const limit = resolveLimit(options?.limit);
+		if (limit === 0 && this.#compareFn === defaultCompare)
+			defaultCompare(from, to);
+		return limit;
 	}
 
-	*#walkBetween(
-		direction: Direction,
-		start: SeekStart<K>,
-		end: SeekStart<K>,
+	*#range(
+		from: K,
+		to: K,
+		options: { inclusiveEnd: boolean },
 	): Generator<[K, V], void, unknown> {
+		if (this.#cmp(from, to) > 0) return;
+		yield* this.#walkBetween(from, to, options);
+	}
+
+	/** Walk the bounded entries in traversal order, re-seeking after the map changes. */
+	*#walkBetween(
+		from: K,
+		to: K,
+		{
+			inclusiveStart = true,
+			inclusiveEnd,
+			reverse = false,
+		}: {
+			inclusiveStart?: boolean;
+			inclusiveEnd: boolean;
+			reverse?: boolean;
+		},
+	): Generator<[K, V], void, unknown> {
+		const low = { key: from, exclusive: !inclusiveStart };
+		const high = { key: to, exclusive: !inclusiveEnd };
+		const direction = reverse ? DESCENDING : ASCENDING;
+		const start = reverse ? high : low;
+		const end = reverse ? low : high;
 		for (const entry of this.#walk(direction, start)) {
 			const c = this.#cmp(entry[0], end.key) * direction;
 			if (end.exclusive ? c >= 0 : c > 0) return;

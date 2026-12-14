@@ -47,9 +47,9 @@ function snapshot<K, V>(state: State<K, V>): Entry<K, V>[] {
 }
 
 /**
- * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency;
- * `has` does not. Keys are compared with SameValueZero, as in `Map`. Iterators and `forEach` walk
- * a snapshot taken when they start, so calling `get` and `set` inside a loop is safe.
+ * A fixed-capacity least-recently-used cache with `Map`'s method names. `get` refreshes recency.
+ * `has` and `peek` do not. Keys are compared with SameValueZero, as in `Map`. Iterators and
+ * `forEach` walk a snapshot taken when they start, so calling `get` and `set` inside a loop is safe.
  *
  * @example
  * ```ts
