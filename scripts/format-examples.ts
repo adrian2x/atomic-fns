@@ -197,7 +197,9 @@ function requoteCommentStrings(code: string, extension: "ts" | "js"): string {
 const FENCE = "```";
 // Recognize container prefixes to diagnose misplaced examples and skip opaque non-code fences.
 const FENCE_LINE =
-	/^[ \t]*(?:>[ \t]*|(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/;
+	/^((?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d+[.)])[ \t]+))*)[ \t]*(`{3,}|~{3,})(.*)$/;
+const CONTAINER_MARKER = /[ \t]*(?:>[ \t]?|(?:[-+*]|\d+[.)])[ \t]+)/g;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const DOC_PREFIX = /^[ \t]* \* /;
 const DOC_TAG = /^@\w+\b/;
 const EXAMPLE_CONTENT = "Use a fenced ts or js block for @example content";
@@ -209,6 +211,24 @@ function conventionError(file: string, line: number, message: string): void {
 	invalidConvention = true;
 }
 
+function containerContents(
+	line: string,
+	containers: string[],
+): string | undefined {
+	for (const container of containers) {
+		if (container.includes(">")) {
+			const quote = /^ {0,3}>[ \t]?/.exec(line);
+			if (!quote) return undefined;
+			line = line.slice(quote[0].length);
+		} else if (line.trim()) {
+			const indent = /^[ \t]*/.exec(line)?.[0].length ?? 0;
+			if (indent < container.length) return undefined;
+			line = line.slice(container.length);
+		}
+	}
+	return line;
+}
+
 function scanFences(
 	document: Document,
 	text: string,
@@ -217,20 +237,10 @@ function scanFences(
 	jsdoc: boolean,
 ): void {
 	const rows = lines(text, start);
-	const crlf = rows.findIndex((row) => row.text.endsWith("\r"));
-	if (crlf !== -1) {
-		conventionError(
-			document.file,
-			firstLine + crlf,
-			"CRLF line endings; use LF for example fences",
-		);
-		return;
-	}
 	const contents = rows.map((row, index) => {
-		if (!jsdoc) return row.text;
-		return index === 0
-			? row.text.trimStart()
-			: row.text.replace(/^[ \t]*\* ?/, "");
+		const text = row.text.replace(/\r$/, "");
+		if (!jsdoc) return text;
+		return index === 0 ? text.trimStart() : text.replace(/^[ \t]*\* ?/, "");
 	});
 
 	let inExample = false;
@@ -251,52 +261,66 @@ function scanFences(
 			continue;
 		}
 
-		const [, marker, info] = fence;
-		const example = /^(?:ts|js|typescript|javascript)(?:\s|$)/i.test(
+		const [, containerPrefix, marker, info] = fence;
+		const exampleTag = /^(ts|js|typescript|javascript)(?:\s|$)/i.exec(
 			info.trimStart(),
-		);
+		)?.[1];
 		if (marker[0] === FENCE[0] && info.includes(FENCE[0])) {
-			if (example)
+			if (exampleTag)
 				conventionError(
 					document.file,
 					line,
-					"Unsupported example fence; use exactly three backticks followed by ts or js",
+					"Unsupported example fence; use exactly three backticks followed by a TypeScript or JavaScript tag",
 				);
 			continue;
 		}
+		const containers = containerPrefix.match(CONTAINER_MARKER) ?? [];
 		let close = open + 1;
+		let closed = false;
 		for (; close < rows.length; close++) {
-			const end = FENCE_LINE.exec(contents[close]);
-			if (
-				end?.[1][0] === marker[0] &&
-				end[1].length >= marker.length &&
-				!end[2].trim()
-			)
+			const inside = containerContents(contents[close], containers);
+			if (inside === undefined) break;
+			const end = FENCE_CLOSE.exec(inside)?.[1];
+			if (end?.[0] === marker[0] && end.length >= marker.length) {
+				closed = true;
 				break;
+			}
 		}
-		index = close;
-		if (!example) {
+		// If the container ended, scan the boundary line again as a possible opener.
+		index = closed ? close : close - 1;
+		if (!exampleTag) {
 			if (inExample) {
 				conventionError(document.file, line, EXAMPLE_CONTENT);
 				inExample = false;
 			}
 			continue;
 		}
+		const crlf = rows
+			.slice(open, index + 1)
+			.findIndex((row) => row.text.endsWith("\r"));
+		if (crlf !== -1) {
+			conventionError(
+				document.file,
+				line + crlf,
+				"CRLF line endings; use LF for example fences",
+			);
+			continue;
+		}
 		const opener = rows[open].text;
 		const prefix = jsdoc ? opener.match(DOC_PREFIX)?.[0] : "";
 		if (
 			prefix === undefined ||
-			(info !== "ts" && info !== "js") ||
+			info !== exampleTag.toLowerCase() ||
 			opener !== prefix + FENCE + info
 		) {
 			conventionError(
 				document.file,
 				line,
-				"Unsupported example fence; use exactly three backticks followed by ts or js at the start of the line or after the JSDoc prefix",
+				"Unsupported example fence; use exactly three backticks followed by a TypeScript or JavaScript tag at the start of the line or after the JSDoc prefix",
 			);
 			continue;
 		}
-		if (rows[close]?.text !== prefix + FENCE) {
+		if (!closed || rows[close].text !== prefix + FENCE) {
 			conventionError(
 				document.file,
 				line,
@@ -323,7 +347,7 @@ function scanFences(
 		document.blocks.push({
 			file: document.file,
 			line: line + 1,
-			extension: info,
+			extension: info.startsWith("t") ? "ts" : "js",
 			start: rows[open].next,
 			end: rows[close].start,
 			source: body.map(({ text }) => `${text.slice(prefix.length)}\n`).join(""),

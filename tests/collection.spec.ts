@@ -60,6 +60,26 @@ describe("keys, values, entries", () => {
 		expect(entries([undefined])).toEqual([[0, undefined]]);
 	});
 
+	it("traverse only own enumerable array indices as in published 2.0", () => {
+		const hidden = Object.defineProperty([42], "0", { enumerable: false });
+		expect(values(hidden)).toEqual([]);
+		expect(size(hidden)).toBe(0);
+
+		const inherited = new Array<number>(2);
+		inherited[1] = 7;
+		Object.setPrototypeOf(
+			inherited,
+			Object.create(Array.prototype, {
+				0: {
+					get() {
+						throw new Error("inherited index read");
+					},
+				},
+			}),
+		);
+		expect(entries(inherited)).toEqual([[1, 7]]);
+	});
+
 	it("stay linear on a huge sparse array", () => {
 		const arr = sparse(2 ** 32 - 1, { 1: "a", 4000000000: "b" });
 		expect(entries(arr)).toEqual([

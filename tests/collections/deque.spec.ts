@@ -175,6 +175,18 @@ describe("Deque", () => {
 		);
 	});
 
+	it("checks huge sparse array presence without reading index descriptors", () => {
+		const source = new Proxy(new Array<number>(2 ** 24 + 1), {
+			getOwnPropertyDescriptor(target, key) {
+				if (key === "0") throw new Error("index descriptor read");
+				return Reflect.getOwnPropertyDescriptor(target, key);
+			},
+		});
+		expect(() => new Deque(source)).toThrow(
+			new RangeError("sparse array too large"),
+		);
+	});
+
 	it("reads an array through its own Symbol.iterator, even a huge sparse one", () => {
 		const custom = Object.defineProperty(
 			new Array<number>(2 ** 24 + 2048),

@@ -64,6 +64,28 @@ describe("format-examples", () => {
 		expect(result.status, result.stderr).toBe(0);
 	});
 
+	it("preserves text fences containing a blockquote closing marker", () => {
+		const input = "```text\n> ```\n```ts\nconst b=1\n```\n";
+		const read = fixture("README.md", input);
+		const result = run("--write");
+		expect(result.status, result.stderr).toBe(0);
+		expect(read()).toBe(input);
+	});
+
+	it("rejects a mixed-prefix JSDoc fence without changing its bytes", () => {
+		const input =
+			"/**\n * @example\n * ```ts\n   const b = 1;\n * ```\n */\nexport const a = 1;\n";
+		const read = fixture("src/fixture.ts", input);
+		for (const args of [[], ["--write"]]) {
+			const result = run(...args);
+			expect(result.status, result.stderr).toBe(1);
+			expect(result.stderr).toContain(
+				"src/fixture.ts:4: Use the same JSDoc prefix throughout the example fence",
+			);
+			expect(read()).toBe(input);
+		}
+	});
+
 	it.each([
 		["continued inline", "/** @example const x = foo\n * .bar()\n */"],
 		[
@@ -114,6 +136,20 @@ describe("format-examples", () => {
 		expect(result.stderr).toContain("README.md:6:");
 	});
 
+	it.each([
+		["blockquote", "> ```text\n> literal"],
+		["list item", "- ```text\n  literal"],
+	])("checks TypeScript after an unclosed text fence in a %s", (_, opaque) => {
+		const input = `${opaque}\n\n\`\`\`ts\nconst b = ;\n\`\`\`\n`;
+		const read = fixture("README.md", input);
+		for (const args of [[], ["--write"]]) {
+			const result = run(...args);
+			expect(result.status, result.stderr).toBe(1);
+			expect(result.stderr).toContain("README.md:5:");
+			expect(read()).toBe(input);
+		}
+	});
+
 	it("rewrites fenced examples exactly and passes a clean second check", () => {
 		const readMarkdown = fixture(
 			"README.md",
@@ -148,13 +184,44 @@ describe("format-examples", () => {
 		["long opener", "````ts\nconst b = 1;\n````\n"],
 		["long closer", "```ts\nconst b = 1;\n````\n"],
 		["tilde", "~~~ts\nconst b = 1;\n~~~\n"],
-		["language alias", "```typescript\nconst b = 1;\n```\n"],
 		["unclosed", "```ts\nconst b = 1;\n"],
 	])("rejects unsupported Markdown example fences (%s)", (_, input) => {
 		fixture("README.md", input);
 		const result = run();
 		expect(result.status, result.stderr).toBe(1);
 		expect(result.stderr).toMatch(/README\.md:\d+: .*example fence/);
+	});
+
+	it("formats TypeScript and JavaScript language aliases in Markdown and JSDoc", () => {
+		const markdown = "```typescript\nconst b:number=1\n```\n";
+		const source =
+			"/**\n * @example\n * ```javascript\n * const b=1\n * ```\n */\nexport const a = 1;\n";
+		const readMarkdown = fixture("README.md", markdown);
+		const readSource = fixture("src/fixture.ts", source);
+		const check = run();
+		expect(check.status, check.stderr).toBe(1);
+		expect(check.stdout).toBe("README.md:2\nsrc/fixture.ts:4\n");
+		const write = run("--write");
+		expect(write.status, write.stderr).toBe(0);
+		expect(readMarkdown()).toBe(
+			markdown.replace("b:number=1", "b: number = 1;"),
+		);
+		expect(readSource()).toBe(source.replace("b=1", "b = 1;"));
+		const clean = run();
+		expect(clean.status, clean.stderr).toBe(0);
+	});
+
+	it("preserves CRLF prose without examples", () => {
+		const markdown = "Intro\r\n";
+		const source = "/**\r\n * Description\r\n */\r\nexport const a = 1;\r\n";
+		const readMarkdown = fixture("README.md", markdown);
+		const readSource = fixture("src/fixture.ts", source);
+		for (const args of [[], ["--write"]]) {
+			const result = run(...args);
+			expect(result.status, result.stderr).toBe(0);
+			expect(readMarkdown()).toBe(markdown);
+			expect(readSource()).toBe(source);
+		}
 	});
 
 	it.each([

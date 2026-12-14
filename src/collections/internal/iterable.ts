@@ -63,9 +63,8 @@ export function arrayFromIterableMap<U>(
 }
 
 /**
- * Visit array elements in time proportional to the number of own elements: each own value, and
- * each run of holes once as `undefined` at the run's start index. Return `false` from `visit` to
- * stop.
+ * Visit indices present according to `in` until the sparse walk switches to own enumerable
+ * indices. Visit each hole run once as `undefined` at its start. Return `false` to stop.
  */
 export function forEachArrayElement<T>(
 	arr: T[],

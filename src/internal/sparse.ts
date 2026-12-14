@@ -114,14 +114,14 @@ export function walkArray(
 /** Absolute length at or below which per-index consumers never treat an array as huge-sparse. */
 const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 
-/** Slack added to twice the own index count in the huge-sparse test. */
+/** Slack added to twice the visited index count in the huge-sparse test. */
 const HUGE_SPARSE_SLACK = 1024;
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds `2 * ownIndexCount`
- * plus {@link HUGE_SPARSE_SLACK}, meaning a dense `0..length` walk would spend most of its time on
- * holes. Counts via {@link walkArrayIndices}, stopping early for a dense array as soon as its own
- * indices prove it cannot qualify.
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds twice the visited
+ * index count plus {@link HUGE_SPARSE_SLACK}. {@link walkArrayIndices} counts indices using
+ * the presence predicate until it switches to own enumerable keys. Stop counting as soon as
+ * the array is too dense to qualify.
  */
 function isHugeSparse(
 	arr: readonly unknown[],
@@ -129,19 +129,18 @@ function isHugeSparse(
 ): boolean {
 	const len = arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
-	// own > (len - SLACK) / 2  =>  len < 2 * own + SLACK, so the final test is false: stop there.
-	const denseOwn = (len - HUGE_SPARSE_SLACK) / 2;
-	let own = 0;
+	const denseCount = (len - HUGE_SPARSE_SLACK) / 2;
+	let count = 0;
 	walkArrayIndices(
 		arr,
 		(ev) => {
 			if (ev.kind !== "index") return;
-			own++;
-			if (own > denseOwn) return false;
+			count++;
+			if (count > denseCount) return false;
 		},
 		present,
 	);
-	return len > 2 * own + HUGE_SPARSE_SLACK;
+	return len > 2 * count + HUGE_SPARSE_SLACK;
 }
 
 /** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
