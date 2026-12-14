@@ -429,6 +429,11 @@ function matchValue(
 	);
 }
 
+const apply = Reflect.apply;
+const nextPlacement = (
+	Object.getPrototypeOf(canPlaceAll.prototype) as Placement
+).next;
+
 function resumeFrame(
 	frame: MatchFrame,
 	state: MatchState,
@@ -440,7 +445,7 @@ function resumeFrame(
 		case "element":
 			return child ?? matchValue(frame.target, frame.source, state, "nested");
 		case "placement":
-			return frame.placement.next(child ?? true).value;
+			return apply(nextPlacement, frame.placement, [child ?? true]).value;
 	}
 }
 

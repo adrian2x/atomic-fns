@@ -26,7 +26,7 @@ import {
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
-import { everyArrayIndexPair } from "../internal/sparse.ts";
+import { ArrayIndexCursor } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
@@ -158,12 +158,62 @@ function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
 	return true;
 }
 
-function recordsEqual(
+interface Pair {
+	left: unknown;
+	right: unknown;
+	key: unknown;
+}
+
+interface Frame {
+	readonly parent: Frame | undefined;
+	/** True supplies the next pair, false ends comparison, and undefined finishes this frame. */
+	next(pair: Pair): boolean | undefined;
+}
+
+type Fields = Record<PropertyKey, unknown>;
+
+class RecordFrame implements Frame {
+	#offset = 0;
+	readonly #length: number;
+	readonly #keys: readonly PropertyKey[];
+	readonly #left: Fields;
+	readonly #right: Fields;
+	readonly parent: Frame | undefined;
+
+	constructor(
+		left: object,
+		right: object,
+		keys: readonly PropertyKey[],
+		parent: Frame | undefined,
+	) {
+		this.#left = left as Fields;
+		this.#right = right as Fields;
+		this.#keys = keys;
+		this.#length = keys.length;
+		this.parent = parent;
+	}
+
+	next(pair: Pair): boolean | undefined {
+		while (this.#offset < this.#length) {
+			const index = this.#offset++;
+			if (!(index in this.#keys)) continue;
+			const key = this.#keys[index];
+			if (!isEnumerable(this.#right, key)) return false;
+			pair.left = this.#left[key];
+			pair.right = this.#right[key];
+			pair.key = key;
+			return true;
+		}
+		return undefined;
+	}
+}
+
+function recordFrame(
 	a: object,
 	b: object,
-	session: Session,
+	parent: Frame | undefined,
 	ignored?: ReadonlySet<PropertyKey>,
-): boolean {
+): RecordFrame | false {
 	const keysOf = (value: object) => {
 		const keys = enumerableKeys(value);
 		return ignored === undefined
@@ -172,41 +222,106 @@ function recordsEqual(
 	};
 	const keys = keysOf(a);
 	if (keys.length !== keysOf(b).length) return false;
-	const [x, y] = [
-		a as Record<PropertyKey, unknown>,
-		b as Record<PropertyKey, unknown>,
-	];
-	return keys.every(
-		(key) => isEnumerable(b, key) && equalValues(x[key], y[key], key, session),
-	);
+	return new RecordFrame(a, b, keys, parent);
 }
 
-function arraysEqual(
-	a: ArrayLike<unknown>,
-	b: ArrayLike<unknown>,
-	session: Session,
-): boolean {
-	const length = a.length;
-	if (length !== b.length) return false;
-	return everyArrayIndexPair(a, b, length, (index, left, right) => {
-		// A descriptor trap or getter can change the other array before its value is read.
-		const leftValue = left && isEnumerable(a, index) ? a[index] : undefined;
-		const rightValue = right && isEnumerable(b, index) ? b[index] : undefined;
-		return equalValues(leftValue, rightValue, index, session);
-	});
+class ArrayFrame implements Frame {
+	#index = 0;
+	readonly #end: number;
+	readonly #left: ArrayLike<unknown>;
+	readonly #right: ArrayLike<unknown>;
+	readonly #leftIndices: ArrayIndexCursor;
+	readonly #rightIndices: ArrayIndexCursor;
+	readonly parent: Frame | undefined;
+
+	constructor(
+		left: ArrayLike<unknown>,
+		right: ArrayLike<unknown>,
+		end: number,
+		parent: Frame | undefined,
+	) {
+		this.#left = left;
+		this.#right = right;
+		this.#end = end;
+		this.#leftIndices = new ArrayIndexCursor(left, end);
+		this.#rightIndices = new ArrayIndexCursor(right, end);
+		this.parent = parent;
+	}
+
+	next(pair: Pair): true | undefined {
+		const left = this.#leftIndices;
+		const right = this.#rightIndices;
+		const end = this.#end;
+		while (this.#index < end) {
+			const index = this.#index++;
+			const hasLeft = left.has(index);
+			const hasRight = right.has(index);
+			if (hasLeft || hasRight) {
+				// Select both indices before either read. Each side can change before its read.
+				pair.left =
+					hasLeft && isEnumerable(this.#left, index)
+						? this.#left[index]
+						: undefined;
+				pair.right =
+					hasRight && isEnumerable(this.#right, index)
+						? this.#right[index]
+						: undefined;
+				pair.key = index;
+				return true;
+			}
+			if (this.#index < end && left.sparse && right.sparse) {
+				const leftNext = left.next(this.#index);
+				const rightNext = right.next(this.#index);
+				// biome-ignore lint/complexity/useMathMinMax: arguments can have a BigInt length.
+				this.#index = leftNext < rightNext ? leftNext : rightNext;
+			}
+		}
+		return undefined;
+	}
 }
 
-function mapsEqual(
+type PairIterator = Generator<
+	readonly [left: unknown, right: unknown, key: unknown],
+	false | undefined
+>;
+
+const pairPrototype = Object.getPrototypeOf(mapPairs.prototype) as PairIterator;
+const apply = Reflect.apply;
+const nextPair = pairPrototype.next;
+const closePairs = pairPrototype.return;
+
+class IteratorFrame implements Frame {
+	readonly #pairs: PairIterator;
+	readonly parent: Frame | undefined;
+
+	constructor(pairs: PairIterator, parent: Frame | undefined) {
+		this.#pairs = pairs;
+		this.parent = parent;
+	}
+
+	next(pair: Pair): boolean | undefined {
+		const step = apply(nextPair, this.#pairs, []);
+		if (step.done) return step.value;
+		pair.left = step.value[0];
+		pair.right = step.value[1];
+		pair.key = step.value[2];
+		return true;
+	}
+
+	close(): void {
+		apply(closePairs, this.#pairs, [undefined]);
+	}
+}
+
+function* mapPairs(
 	a: Map<unknown, unknown>,
 	b: Map<unknown, unknown>,
-	session: Session,
-): boolean {
-	if (mapSize(a) !== mapSize(b)) return false;
+): PairIterator {
 	for (const [key, value] of mapEntries.call(a)) {
 		if (!mapHas.call(b, key)) return false;
-		if (!equalValues(value, mapGet.call(b, key), key, session)) return false;
+		yield [value, mapGet.call(b, key), key];
 	}
-	return true;
+	return undefined;
 }
 
 function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
@@ -217,23 +332,45 @@ function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
 	return true;
 }
 
-/**
- * Name, message, own `cause` and `errors`, and own enumerable properties except the location keys
- * an engine adds, as `isDeepStrictEqual` reads them.
- */
-function errorsEqual(a: Error, b: Error, session: Session): boolean {
-	if (!equalValues(a.name, b.name, "name", session)) return false;
-	if (!equalValues(a.message, b.message, "message", session)) return false;
-	const [x, y] = [
-		a as unknown as Record<string, unknown>,
-		b as unknown as Record<string, unknown>,
-	];
+function* errorPairs(a: Error, b: Error): PairIterator {
+	yield [a.name, b.name, "name"];
+	yield [a.message, b.message, "message"];
+	const x = a as unknown as Fields;
+	const y = b as unknown as Fields;
 	for (const key of ["cause", "errors"]) {
 		const has = Object.hasOwn(a, key);
 		if (has !== Object.hasOwn(b, key)) return false;
-		if (has && !equalValues(x[key], y[key], key, session)) return false;
+		if (has) yield [x[key], y[key], key];
 	}
-	return recordsEqual(a, b, session, ERROR_LOCATION_KEYS);
+	return undefined;
+}
+
+class ErrorFrame extends IteratorFrame {
+	readonly #left: Error;
+	readonly #right: Error;
+	#records: RecordFrame | undefined;
+
+	constructor(left: Error, right: Error, parent: Frame | undefined) {
+		super(errorPairs(left, right), parent);
+		this.#left = left;
+		this.#right = right;
+	}
+
+	override next(pair: Pair): boolean | undefined {
+		if (this.#records === undefined) {
+			const next = super.next(pair);
+			if (next !== undefined) return next;
+			const records = recordFrame(
+				this.#left,
+				this.#right,
+				undefined,
+				ERROR_LOCATION_KEYS,
+			);
+			if (records === false) return false;
+			this.#records = records;
+		}
+		return this.#records.next(pair);
+	}
 }
 
 function regExpsEqual(a: RegExp, b: RegExp): boolean {
@@ -244,12 +381,12 @@ function regExpsEqual(a: RegExp, b: RegExp): boolean {
 	);
 }
 
-function contentEqual(
+function compareContent(
 	a: object,
 	b: object,
 	kind: ContentKind,
-	session: Session,
-): boolean {
+	parent: Frame | undefined,
+): boolean | Frame {
 	switch (kind) {
 		case "boxed":
 			return sameValueZero(unbox(a), unbox(b));
@@ -262,33 +399,38 @@ function contentEqual(
 		case "view":
 			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
 		case "array":
-		case "arguments":
-			return arraysEqual(
-				a as ArrayLike<unknown>,
-				b as ArrayLike<unknown>,
-				session,
+		case "arguments": {
+			const left = a as ArrayLike<unknown>;
+			const right = b as ArrayLike<unknown>;
+			const length = left.length;
+			return (
+				length === right.length && new ArrayFrame(left, right, length, parent)
 			);
+		}
 		case "error":
-			return errorsEqual(a as Error, b as Error, session);
-		case "map":
-			return mapsEqual(
-				a as Map<unknown, unknown>,
-				b as Map<unknown, unknown>,
-				session,
+			return new ErrorFrame(a as Error, b as Error, parent);
+		case "map": {
+			const left = a as Map<unknown, unknown>;
+			const right = b as Map<unknown, unknown>;
+			return (
+				mapSize(left) === mapSize(right) &&
+				new IteratorFrame(mapPairs(left, right), parent)
 			);
+		}
 		case "set":
 			return setsEqual(a as Set<unknown>, b as Set<unknown>);
 		default:
-			return recordsEqual(a, b, session);
+			return recordFrame(a, b, parent);
 	}
 }
 
-function equalValues(
+function comparePair(
 	a: unknown,
 	b: unknown,
 	key: unknown,
 	session: Session,
-): boolean {
+	parent: Frame | undefined,
+): boolean | Frame {
 	if (session.customizer !== undefined) {
 		const answer = session.customizer(a, b, key);
 		if (answer !== undefined) return Boolean(answer);
@@ -306,10 +448,63 @@ function equalValues(
 		return false;
 	if (session.assumed(a, b)) return true;
 	enterDepth();
+	let frame: Frame | undefined;
 	try {
-		return contentEqual(a, b, kind, session);
+		const result = compareContent(a, b, kind, parent);
+		if (typeof result !== "boolean") frame = result;
+		return result;
 	} finally {
-		exitDepth();
+		if (frame === undefined) exitDepth();
+	}
+}
+
+function unwind(frame: Frame | undefined, throwing: boolean): void {
+	let failure: { error: unknown } | undefined;
+	while (frame !== undefined) {
+		try {
+			if (frame instanceof IteratorFrame) frame.close();
+		} catch (error) {
+			// IteratorClose keeps an existing exception, including one from a child frame.
+			if (!throwing && failure === undefined) failure = { error };
+		} finally {
+			exitDepth();
+			frame = frame.parent;
+		}
+	}
+	if (failure !== undefined) throw failure.error;
+}
+
+function equalValues(a: unknown, b: unknown, session: Session): boolean {
+	const root = comparePair(a, b, undefined, session, undefined);
+	if (typeof root === "boolean") return root;
+	let frame: Frame | undefined = root;
+	const pair: Pair = { left: undefined, right: undefined, key: undefined };
+	let throwing = false;
+	try {
+		while (frame !== undefined) {
+			const next = frame.next(pair);
+			if (next === false) return false;
+			if (next === undefined) {
+				frame = frame.parent;
+				exitDepth();
+				continue;
+			}
+			const result = comparePair(
+				pair.left,
+				pair.right,
+				pair.key,
+				session,
+				frame,
+			);
+			if (result === false) return false;
+			if (result !== true) frame = result;
+		}
+		return true;
+	} catch (error) {
+		throwing = true;
+		throw error;
+	} finally {
+		unwind(frame, throwing);
 	}
 }
 
@@ -348,7 +543,7 @@ function equalValues(
  * ```
  */
 export function isEqual(a: unknown, b: unknown): boolean {
-	return guardDepth(() => equalValues(a, b, undefined, new Session()));
+	return guardDepth(() => equalValues(a, b, new Session()));
 }
 
 /**
@@ -390,7 +585,5 @@ export function isEqualWith(
 ): boolean {
 	if (typeof customizer !== "function")
 		throw new TypeError("customizer must be a function");
-	return guardDepth(() =>
-		equalValues(a, b, undefined, new Session(customizer)),
-	);
+	return guardDepth(() => equalValues(a, b, new Session(customizer)));
 }
