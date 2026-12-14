@@ -385,33 +385,45 @@ describe("cloneDeep native state", () => {
 		}
 	});
 
-	it("copies a null-prototype backing buffer once when its view comes first", () => {
+	it("copies an untagged backing buffer as a record in either property order", () => {
 		const buffer = Object.setPrototypeOf(
 			new ArrayBuffer(4),
 			null,
 		) as ArrayBuffer;
 		const view = new Uint8Array(buffer);
 		view.set([1, 2, 3, 4]);
-		const copy = cloneDeep({ view, buffer });
-		expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
-		expect(copy.buffer).not.toBe(buffer);
-		expect(copy.view.buffer).toBe(copy.buffer);
-		expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
+		for (const source of [
+			{ buffer, view, other: new DataView(buffer) },
+			{ view, other: new DataView(buffer), buffer },
+		]) {
+			const copy = cloneDeep(source);
+			// views over one buffer still share one copied buffer
+			expect(copy.other.buffer).toBe(copy.view.buffer);
+			expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
+			// the direct reference is a record copy, as for any untagged object
+			expect(copy.buffer).not.toBe(copy.view.buffer);
+			expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
+			expect(() => ArrayBuffer.prototype.slice.call(copy.buffer, 0)).toThrow(
+				TypeError,
+			);
+		}
 	});
 
-	it("copies an untagged buffer reached before its view as a record and keeps the view bytes", () => {
+	it("keeps an untagged class-prototype buffer by reference in either property order", () => {
+		class Foo {}
 		const buffer = Object.setPrototypeOf(
-			new ArrayBuffer(4),
-			null,
+			Uint8Array.of(9).buffer,
+			Foo.prototype,
 		) as ArrayBuffer;
-		const view = new Uint8Array(buffer);
-		view.set([1, 2, 3, 4]);
-		const copy = cloneDeep({ buffer, view });
-		// the view still copies its bytes from the native buffer slot
-		expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
-		// the record copy is not the view's buffer
-		expect(copy.view.buffer).not.toBe(copy.buffer);
-		expect(ArrayBuffer.isView(copy.buffer)).toBe(false);
+		const copy = cloneDeep({
+			first: buffer,
+			view: new Uint8Array(buffer),
+			last: buffer,
+		});
+		expect(copy.first).toBe(buffer);
+		expect(copy.last).toBe(buffer);
+		expect(copy.view.buffer).not.toBe(buffer);
+		expect(copy.view[0]).toBe(9);
 	});
 
 	it("reads typed array geometry from native slots", () => {

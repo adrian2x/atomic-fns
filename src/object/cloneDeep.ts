@@ -3,6 +3,7 @@ import {
 	arrayBufferResizable,
 	isSharedBuffer,
 	mapEntries,
+	nativeTag,
 	regexpFlags,
 	regexpSource,
 	setValues,
@@ -23,7 +24,10 @@ import {
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
-type Copies = Map<object, unknown>;
+interface Copies extends Map<object, unknown> {
+	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
+	buffers?: Map<ArrayBufferLike, ArrayBufferLike>;
+}
 
 const dateTime = Date.prototype.getTime;
 const mapSet = Map.prototype.set;
@@ -115,12 +119,10 @@ function finish<T extends object>(
 	return out;
 }
 
-const clonedBuffers = new WeakSet<object>();
-
 function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
-	const known = copies.get(src);
-	if (known !== undefined && clonedBuffers.has(known as object))
-		return known as ArrayBufferLike;
+	const buffers = (copies.buffers ??= new Map());
+	const known = buffers.get(src);
+	if (known !== undefined) return known;
 	const bytes = bytesOf(src);
 	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
@@ -141,10 +143,13 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	}
 	// Shared memory can grow between allocation and copying.
 	new Uint8Array(out).set(bytes.subarray(0, length));
-	clonedBuffers.add(out);
 	withPrototype(out, src);
-	// An untagged buffer reached before its view was already copied as a record; keep that copy.
-	return known === undefined ? finish(src, out, copies, "all") : out;
+	buffers.set(src, out);
+	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
+	const tag = nativeTag(src);
+	return tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]"
+		? finish(src, out, copies, "all")
+		: out;
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {
