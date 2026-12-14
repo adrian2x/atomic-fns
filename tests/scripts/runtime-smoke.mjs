@@ -4,6 +4,7 @@ import * as collectionsExports from "../../dist/collections/index.js";
 import * as functionExports from "../../dist/function/index.js";
 import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
+import * as numberExports from "../../dist/number/index.js";
 import * as objectExports from "../../dist/object/index.js";
 import * as root from "../../dist/index.js";
 import * as stringExports from "../../dist/string/index.js";
@@ -65,6 +66,7 @@ const removedObject = [
 const removedFunction = ["curry", "compose", "flow", "once"];
 const removedAsync = ["sleep", "timeout"];
 const removedString = ["words", "capitalize", "truncate"];
+const removedNumber = ["clamp", "inRange", "sum", "round", "ceil", "floor"];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -91,6 +93,7 @@ for (const [entry, exports, removed] of [
 			...removedFunction,
 			...removedAsync,
 			...removedString,
+			...removedNumber,
 		],
 	],
 	["atomic-fns/array", arrayExports, removedArray],
@@ -99,6 +102,7 @@ for (const [entry, exports, removed] of [
 	["atomic-fns/function", functionExports, removedFunction],
 	["atomic-fns/object", objectExports, removedObject],
 	["atomic-fns/string", stringExports, removedString],
+	["atomic-fns/number", numberExports, removedNumber],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],
 ]) {
@@ -127,6 +131,8 @@ equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);
 equal(root.nanoid, idExports.nanoid);
 equal(/^[A-Za-z0-9_-]{21}$/.test(idExports.nanoid()), true);
+equal(root.mean, numberExports.mean);
+equal(numberExports.mean([2, 4]), 3);
 equal(root.isPlainObject, isPlainObject);
 equal(isPlainObject(Object.create(null)), true);
 equal(isPlainObject([]), false);

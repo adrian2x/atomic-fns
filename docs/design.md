@@ -90,7 +90,7 @@ slugs with the `lower` option in `SlugifyOptions`. Each helper treats `null` and
 
 ### `atomic-fns/number`
 
-`clamp`, `inRange`, `round(n, digits?)`, `floor(n, digits?)`, `ceil(n, digits?)` (exact decimal rounding of the printed value, not `toFixed`), `sum`, `mean` and `formatBytes(n, { locale, binary })`.
+`mean(values)` averages an iterable in one pass, accumulating exact binary values and rounding once after division, so finite inputs whose sum would overflow still produce a finite mean. An empty iterable returns `NaN`. `formatBytes(n, { locale, binary })` formats a byte count with SI decimal units by default or binary IEC units when `binary` is set, using `locale` for `Intl.NumberFormat`. `FormatBytesOptions` is exported.
 
 ### `atomic-fns/random`
 

@@ -1,32 +1,4 @@
 import { Mean } from "../internal/mean.ts";
-import { round } from "./round.ts";
-
-function assertNumber(value: unknown, name: string): void {
-	if (typeof value !== "number")
-		throw new TypeError(`${name} expects numbers, got ${typeof value}`);
-}
-
-/**
- * Adds the numbers in an iterable from left to right, like a loop with `+`; an empty iterable sums
- * to `0`. For a correctly rounded total, use `Math.sumPrecise` where the runtime supports it.
- * @param values The numbers to add.
- * @returns The total.
- * @throws {TypeError} when `values` is not iterable (including `null` and `undefined`, which lodash
- * sums to `0`) or contains a non-number.
- * @example
- * ```ts
- * sum([4, 2, 8, 6]); // 20
- * sum(new Set([1, 2])); // 3
- * ```
- */
-export function sum(values: Iterable<number>): number {
-	let sum = 0;
-	for (const value of values) {
-		assertNumber(value, "sum");
-		sum += value;
-	}
-	return sum;
-}
 
 /**
  * Averages the numbers in an iterable; an empty iterable returns `NaN`, as in lodash.
@@ -43,7 +15,8 @@ export function sum(values: Iterable<number>): number {
 export function mean(values: Iterable<number>): number {
 	const average = new Mean();
 	for (const value of values) {
-		assertNumber(value, "mean");
+		if (typeof value !== "number")
+			throw new TypeError(`mean expects numbers, got ${typeof value}`);
 		average.add(value);
 	}
 	return average.value();
@@ -97,7 +70,20 @@ function fractionDigits(size: number): number {
 }
 
 function roundSize(size: number): number {
-	return round(size, fractionDigits(size));
+	const digits = fractionDigits(size);
+	// Round the printed decimal so a tie such as 1.005 rounds up before choosing the unit.
+	const [mantissa, exp = "0"] = String(size).split("e");
+	const [whole, fraction = ""] = mantissa.split(".");
+	const coefficient = (whole + fraction).replace(/^0+(?=\d)/, "");
+	const exponent = Number(exp) - fraction.length;
+	const drop = -digits - exponent;
+	if (drop <= 0) return size;
+	const { length } = coefficient;
+	const head = length > drop ? coefficient.slice(0, length - drop) : "0";
+	const tail = length >= drop ? coefficient.slice(length - drop) : "";
+	const half = "5".padEnd(tail.length, "0");
+	const magnitude = BigInt(head) + (tail >= half ? 1n : 0n);
+	return Number(`${magnitude}e${-digits}`);
 }
 
 const MAX_CACHED_FORMATS = 64;

@@ -611,20 +611,41 @@ unless `length` is a non-negative safe integer. Count graphemes with `Intl.Segme
 intact when it fits. Otherwise reserve space for the omission, take as many whole graphemes as
 fit and append the omission.
 
-### Round and format numbers
+### Average numbers and format byte counts
 
-`round`, `floor` and `ceil` in `atomic-fns/number` work on the printed decimal, so `1.005` rounds as
-written. `clamp` limits a value, `inRange` checks a range, and `sum` and `mean` aggregate numbers.
+`mean` in `atomic-fns/number` averages an iterable in one pass. It accumulates exact binary values and
+rounds after division, so finite inputs whose sum would overflow still produce a finite mean. An
+empty iterable returns `NaN`.
+
+`formatBytes` formats a byte count with SI decimal units (powers of 1000) by default, or binary IEC
+units (powers of 1024) when `binary` is true. Pass an optional `locale` for `Intl.NumberFormat`.
 
 ```ts
-import { clamp, formatBytes, mean, round } from "atomic-fns/number";
+import { formatBytes, mean } from "atomic-fns/number";
 
-round(1.005, 2); // 1.01
-clamp(15, 0, 10); // 10
 mean([120, 180, 240]); // 180
 formatBytes(1536); // "1.54 kB"
 formatBytes(1536, { binary: true }); // "1.5 KiB"
 ```
+
+#### Migrate from 2.x
+
+`clamp`, `inRange`, `sum`, `round`, `ceil` and `floor` are removed. Replace `clamp(x, lo, hi)` with
+`Math.min(hi, Math.max(lo, x))`, and validate the bounds explicitly if needed. Replace
+`inRange(x, lo, hi)` with `lo <= x && x < hi`. For one-bound calls, use `0` as the other
+bound. Normalize reversed bounds with `Math.min` and `Math.max` if needed.
+
+Replace `sum(xs)` with a left-to-right addition loop to retain the old arithmetic. To keep the
+old validation, throw `TypeError` whenever `typeof value !== "number"`, including at holes. Use
+`Math.sumPrecise(xs)` where available for a correctly rounded total. Node 26.15.0 only exposes
+it with `--js-sum-precise`. For integral rounding, use `Math.round`, `Math.ceil`
+and `Math.floor`. For finite decimal rounding, use
+`new Decimal(x).round(digits, "halfCeil").toNumber()` with `Decimal` from `atomic-fns/decimal`.
+Use `"ceil"` or `"floor"` to match `ceil` and `floor`. `Decimal.round` accepts integer precision
+from -10000 to 10000. Clamp more extreme safe integers to that range for finite number inputs.
+
+The native `Math` methods coerce numeric strings. When the sign of zero matters, normalize
+`-0` with `result || 0` for results already known to be finite.
 
 ### Random values and samples
 
