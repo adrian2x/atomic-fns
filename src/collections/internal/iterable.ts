@@ -1,8 +1,4 @@
-import {
-	assertNotHugeSparse,
-	hasArrayIndex,
-	walkArray,
-} from "../../internal/sparse.ts";
+import { assertNotHugeSparse, walkArray } from "../../internal/sparse.ts";
 
 export function requireIteratorMethod<T>(
 	value: unknown,
@@ -52,7 +48,7 @@ export function requireIterable<T>(value: unknown): Iterable<T> {
 export function checkedIterable<T>(value: unknown): Iterable<T> {
 	const method = requireIteratorMethod<T>(value);
 	if (Array.isArray(value) && isArrayIterator(method))
-		assertNotHugeSparse(value, hasArrayIndex);
+		assertNotHugeSparse(value);
 	return withIterator(value, method);
 }
 
@@ -78,22 +74,18 @@ export function arrayFromIterableMap<U>(
 }
 
 /**
- * Visit indices present according to `in` until the sparse walk switches to own enumerable
- * indices. Visit each hole run once as `undefined` at its start. Return `false` to stop.
+ * Visit own enumerable indices and visit each hole run once as `undefined` at its start. Return
+ * `false` to stop.
  */
 export function forEachArrayElement<T>(
 	arr: T[],
 	visit: (value: T, index: number) => boolean | undefined,
 ): void {
-	walkArray(
-		arr,
-		(ev) => {
-			const result =
-				ev.kind === "value"
-					? visit(ev.value as T, ev.index)
-					: visit(undefined as T, ev.start);
-			return result === false ? false : undefined;
-		},
-		hasArrayIndex,
-	);
+	walkArray(arr, (ev) => {
+		const result =
+			ev.kind === "value"
+				? visit(ev.value as T, ev.index)
+				: visit(undefined as T, ev.start);
+		return result === false ? false : undefined;
+	});
 }

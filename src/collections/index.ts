@@ -1,6 +1,6 @@
 /**
  * Order, counting and extremes over objects, arrays, strings, maps, sets and other iterables.
- * Sorted containers, trees, heaps, deques, caches, tries and bisect.
+ * Sorted containers, trees, heaps, deques, caches, tries and binary search.
  * @module collections
  */
 export {

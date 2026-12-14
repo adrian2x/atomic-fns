@@ -212,16 +212,16 @@ describe("Deque", () => {
 		);
 	});
 
-	it("checks huge sparse array presence without reading index descriptors", () => {
-		const source = new Proxy(new Array<number>(2 ** 24 + 1), {
-			getOwnPropertyDescriptor(target, key) {
-				if (key === "0") throw new Error("index descriptor read");
-				return Reflect.getOwnPropertyDescriptor(target, key);
-			},
+	it("iterates own, inherited, non-enumerable and hole indices", () => {
+		const source = new Array<number>(5);
+		const prototype = Object.create(Array.prototype, {
+			1: { value: 2, enumerable: true },
 		});
-		expect(() => new Deque(source)).toThrow(
-			new RangeError("sparse array too large"),
-		);
+		Object.setPrototypeOf(source, prototype);
+		source[0] = 1;
+		Object.defineProperty(source, 2, { value: 3, enumerable: false });
+		source[4] = 4;
+		expect([...new Deque(source)]).toEqual([1, 2, 3, undefined, 4]);
 	});
 
 	it("reads an array through its own Symbol.iterator, even a huge sparse one", () => {

@@ -205,7 +205,6 @@ it("constructs Deque, Trie and SplayTree with one iterator lookup", () => {
 });
 
 it("preserves constructor behavior for huge foreign arrays", () => {
-	// A non-enumerable index beyond the sparse walk's hole budget requires native iteration.
 	const sparse = runInNewContext(
 		"Object.defineProperty(Array(2 ** 25), 1024, { get() { throw new Error('read index'); } })",
 	) as [number, number][];
@@ -216,7 +215,6 @@ it("preserves constructor behavior for huge foreign arrays", () => {
 		() => new Deque(sparse),
 	])
 		expect(construct).toThrow(tooLarge);
-	expect(() => new FrozenSet(sparse)).toThrow("read index");
 });
 
 it("honors a custom iterator on a huge foreign array", () => {
@@ -229,50 +227,6 @@ it("honors a custom iterator on a huge foreign array", () => {
 	expect([...new SortedMap(source)]).toEqual([[3, 5]]);
 	expect([...new SortedSet(source, () => 0)]).toEqual([[3, 5]]);
 	expect([...new Deque(source)]).toEqual([[3, 5]]);
-});
-
-it("preserves the sparse shortcut for the local native array iterator", () => {
-	const source = new Array<number>(2 ** 25);
-	Object.defineProperty(source, 0, { value: 1 });
-	Object.setPrototypeOf(
-		source,
-		Object.create(Array.prototype, { 1: { value: 2 } }),
-	);
-	Object.defineProperty(source, 1024, {
-		get() {
-			throw new Error("read hidden index after sparse switch");
-		},
-	});
-	source[2048] = 3;
-	expect([...new FrozenSet(source)]).toEqual([1, 2, undefined, 3]);
-});
-
-it("propagates a getter error from a native foreign array iterator", () => {
-	const source = runInNewContext(`
-		const array = Array(2 ** 25);
-		Object.defineProperty(array, 0, { value: 1 });
-		Object.setPrototypeOf(array, Object.create(Array.prototype, {
-			1: { value: 2 },
-		}));
-		Object.defineProperty(array, 1024, {
-			get() { throw new Error("read hidden index after sparse switch"); },
-		});
-		array[2048] = 3;
-		array;
-	`) as number[];
-	expect(() => new FrozenSet(source)).toThrow(
-		"read hidden index after sparse switch",
-	);
-});
-
-it("reads hidden sparse indices with a foreign array's native iterator", () => {
-	const source = runInNewContext(`
-		const array = Array(600);
-		Object.defineProperty(array, 450, { value: 1 });
-		array[500] = 2;
-		array;
-	`) as number[];
-	expect([...new FrozenSet(source)]).toEqual([undefined, 1, 2]);
 });
 
 it("guards or consumes the same resolved iterator in Deque and FrozenSet", () => {

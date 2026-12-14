@@ -26,7 +26,7 @@ import {
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
-import { hasArrayIndex, everyArrayIndexPair } from "../internal/sparse.ts";
+import { everyArrayIndexPair } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
@@ -181,24 +181,19 @@ function recordsEqual(
 	);
 }
 
-function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
+function arraysEqual(
+	a: ArrayLike<unknown>,
+	b: ArrayLike<unknown>,
+	session: Session,
+): boolean {
 	const length = a.length;
 	if (length !== b.length) return false;
-	let i = 0;
-	for (; i < length && hasArrayIndex(a, i) && hasArrayIndex(b, i); i++) {
-		if (!equalValues(a[i], b[i], i, session)) return false;
-	}
-	return (
-		i === length ||
-		everyArrayIndexPair(a, b, i, length, (index, left, right) =>
-			equalValues(
-				left ? a[index] : undefined,
-				right ? b[index] : undefined,
-				index,
-				session,
-			),
-		)
-	);
+	return everyArrayIndexPair(a, b, length, (index, left, right) => {
+		// A descriptor trap or getter can change the other array before its value is read.
+		const leftValue = left && isEnumerable(a, index) ? a[index] : undefined;
+		const rightValue = right && isEnumerable(b, index) ? b[index] : undefined;
+		return equalValues(leftValue, rightValue, index, session);
+	});
 }
 
 function mapsEqual(
@@ -268,7 +263,11 @@ function contentEqual(
 			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
 		case "array":
 		case "arguments":
-			return arraysEqual(a as unknown[], b as unknown[], session);
+			return arraysEqual(
+				a as ArrayLike<unknown>,
+				b as ArrayLike<unknown>,
+				session,
+			);
 		case "error":
 			return errorsEqual(a as Error, b as Error, session);
 		case "map":
@@ -317,13 +316,12 @@ function equalValues(
 /**
  * Checks deep structural equality, matching lodash's `isEqual` with the platform's rules.
  * Primitives compare by SameValueZero, so `NaN` equals `NaN`, `0` equals `-0`, and `1` does not
- * equal `1n`. Plain objects compare by own enumerable keys (including symbols). Arrays compare by
- * length and indexed values. Each array counts inherited and non-enumerable indices until its
- * walk switches to own enumerable keys to skip long gaps. A hole equals `undefined`.
+ * equal `1n`. Plain objects compare by own enumerable keys (including symbols). Arrays and
+ * `arguments` compare by length and own enumerable indexed values. A hole equals `undefined`.
  * `Map` compares by key membership and then value, and
  * `Set` by membership. Dates compare by time, RegExps by source, flags, and `lastIndex`
  * (SameValueZero), and boxed primitives by their primitive. Typed arrays, `DataView`, and
- * `ArrayBuffer` compare by content, and `arguments` compares like an array. Errors compare by name,
+ * `ArrayBuffer` compare by content. Errors compare by name,
  * message, own `cause` and `errors`, and own enumerable properties (excluding `stack`, as well as
  * JavaScriptCore's `line`, `column`, and `sourceURL`), as Node's `isDeepStrictEqual` does. Both
  * sides must be of the same class, or its counterpart from another realm. Any other object (a class

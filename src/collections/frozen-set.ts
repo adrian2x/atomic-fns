@@ -1,5 +1,6 @@
 import {
 	forEachArrayElement,
+	isArrayIterator,
 	requireIteratorMethod,
 	withIterator,
 } from "./internal/iterable.ts";
@@ -22,10 +23,9 @@ import {
  */
 export class FrozenSet<T> extends Set<T> {
 	/**
-	 * Create a frozen set holding `iterable`'s values. With the built-in array iterator, holes
-	 * contribute `undefined`. When the iterator is this realm's built-in array iterator,
-	 * inherited and non-enumerable indices count until the walk switches to own enumerable keys
-	 * to skip long gaps.
+	 * Create a frozen set holding `iterable`'s values. For arrays using a built-in array values
+	 * iterator, only own enumerable indices contribute their values. Holes contribute `undefined`.
+	 * Arrays with custom iterators contribute the values those iterators yield.
 	 * @param iterable Initial values. `null` means none.
 	 * @throws {TypeError} when `iterable` is not iterable.
 	 */
@@ -33,7 +33,7 @@ export class FrozenSet<T> extends Set<T> {
 		super();
 		if (iterable == null) return;
 		const method = requireIteratorMethod<T>(iterable);
-		if (Array.isArray(iterable) && method === Array.prototype.values) {
+		if (Array.isArray(iterable) && isArrayIterator(method)) {
 			forEachArrayElement(iterable as T[], (x) => {
 				super.add(x);
 			});

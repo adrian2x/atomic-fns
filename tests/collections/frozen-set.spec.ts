@@ -3,19 +3,24 @@ import { describe, expect, it } from "vitest";
 import { FrozenSet, hash, isEqual } from "../../src/index.ts";
 
 describe("FrozenSet", () => {
-	it("retains the indexed values visited by the published 2.0 constructor", () => {
-		const source = new Array<number>(1_000);
+	it.each([
+		["short local", () => new Array<number>(4)],
+		["sparse local", () => new Array<number>(600)],
+		["sparse foreign", () => runInNewContext("Array(600)") as number[]],
+	] as const)("reads own enumerable indices of a %s array", (_name, array) => {
+		const source = array();
 		Object.setPrototypeOf(
 			source,
-			Object.create(Array.prototype, {
-				1: { value: 2 },
-				800: { value: 8 },
+			Object.create(Object.getPrototypeOf(source), {
+				1: { value: 2, enumerable: true },
 			}),
 		);
-		Object.defineProperty(source, 2, { value: 3 });
-		Object.defineProperty(source, 900, { value: 9 });
-		source[999] = 4;
-		expect([...new FrozenSet(source)]).toEqual([undefined, 2, 3, 4]);
+		Object.defineProperties(source, {
+			0: { enumerable: true, get: () => 1 },
+			2: { value: 3 },
+		});
+		source[source.length - 1] = 4;
+		expect([...new FrozenSet(source)]).toEqual([1, undefined, 4]);
 	});
 
 	it("holds the distinct items it was built from and is a Set", () => {
@@ -62,14 +67,16 @@ describe("FrozenSet", () => {
 		expect([...u].sort()).toEqual([1, 2, 3, 4]);
 	});
 
-	it("honors a custom array iterator, as new Set does", () => {
-		class Custom extends Array<number> {
-			override *[Symbol.iterator](): ArrayIterator<number> {
+	it.each([
+		["local", () => [1, 2]],
+		["foreign", () => runInNewContext("[1, 2]") as number[]],
+	] as const)("honors a custom iterator on a %s array", (_name, array) => {
+		const source = Object.defineProperty(array(), Symbol.iterator, {
+			value: function* values() {
 				yield 9;
-			}
-		}
-		const custom = Custom.from([1, 2]);
-		expect([...new FrozenSet(custom)]).toEqual([...new Set(custom)]);
+			},
+		});
+		expect([...new FrozenSet(source)]).toEqual([9]);
 	});
 
 	it("builds a 2^32-1-length hole array as one undefined", () => {
@@ -135,11 +142,4 @@ describe("FrozenSet", () => {
 		expect(fs.has(0)).toBe(true);
 		expect(fs.size).toBe(2);
 	});
-});
-
-it("preserves the published iterator behavior for foreign arrays", () => {
-	const source = runInNewContext(
-		'Object.defineProperty(Array(600), "599", { value: "hidden" })',
-	) as string[];
-	expect([...new FrozenSet(source)]).toEqual([undefined, "hidden"]);
 });

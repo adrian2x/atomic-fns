@@ -4,13 +4,6 @@
 
 import { isEnumerable } from "./keys.ts";
 
-type IndexPresence = (arr: readonly unknown[], index: number) => boolean;
-
-/** Collection index presence before the walk switches to own enumerable keys. */
-export function hasArrayIndex(arr: readonly unknown[], index: number): boolean {
-	return index in arr;
-}
-
 /** ECMAScript canonical array index name (0 .. 2^32-2). */
 export function isCanonicalArrayIndex(key: string): boolean {
 	const index = Number(key) >>> 0;
@@ -19,14 +12,16 @@ export function isCanonicalArrayIndex(key: string): boolean {
 
 /** Own enumerable array indices in the interval, in the order returned by `Object.keys`. */
 function* arrayIndicesBetween(
-	arr: readonly unknown[],
+	arr: ArrayLike<unknown>,
 	start: number,
 	end: number,
 ): Iterable<number> {
+	// An arguments object can address positions beyond the maximum array length.
+	const limit = Array.isArray(arr) ? 0xffff_ffff : Number.MAX_SAFE_INTEGER;
 	for (const key of Object.keys(arr)) {
-		if (!isCanonicalArrayIndex(key)) continue;
 		const index = Number(key);
-		if (index >= start && index < end) yield index;
+		if (!Number.isInteger(index) || String(index) !== key) continue;
+		if (index >= start && index < end && index < limit) yield index;
 	}
 }
 
@@ -42,14 +37,9 @@ type ArrayIndexWalkEvent =
 export interface WalkOptions {
 	/** Number of leading indices already visited, all present. */
 	readonly start?: number;
-	/** Presence before the sparse switch. Sparse keys are always own and enumerable. */
-	readonly present?: IndexPresence;
 }
 
-type IndexVisitor = (
-	event: ArrayIndexWalkEvent,
-	present: IndexPresence,
-) => false | undefined;
+type IndexVisitor = (event: ArrayIndexWalkEvent) => false | undefined;
 
 /**
  * Number of holes a walk may visit one by one (beyond one per element seen) before switching to
@@ -58,35 +48,32 @@ type IndexVisitor = (
 const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
- * Walks the indices of `arr` without expanding huge hole runs index by index. Dense indices
- * use the configured presence predicate, which defaults to own enumerable indices. Once the
- * hole count reaches {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements seen so far, the walk
- * switches to own enumerable indices and skips long gaps using `Object.keys`.
+ * Walks the own enumerable indices of `arr`. Once the hole count reaches
+ * {@link HOLE_BUDGET_BEFORE_KEYS} plus the elements seen so far, skip long gaps
+ * using `Object.keys`.
  * Capture the remaining keys once and visit them in numeric order. Recheck presence before
  * each saved index is visited. Skip deleted indices and ignore additions after the snapshot.
  * Report holes as runs with an exclusive end. Return false from the visitor to stop.
  */
 export function walkArrayIndices(
-	arr: readonly unknown[],
+	arr: ArrayLike<unknown>,
 	visit: IndexVisitor,
-	options: WalkOptions | IndexPresence = {},
+	{ start = 0 }: WalkOptions = {},
 ): void {
-	const { start = 0, present = isEnumerable } =
-		typeof options === "function" ? { present: options } : options;
 	const len = arr.length;
 	let i = start;
 	let elements = start;
 	let holes = 0;
 	while (i < len) {
-		if (present(arr, i)) {
-			if (visit({ kind: "index", index: i }, present) === false) return;
+		if (isEnumerable(arr, i)) {
+			if (visit({ kind: "index", index: i }) === false) return;
 			i++;
 			elements++;
 			continue;
 		}
 		const holeStart = i;
 		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
-		while (i < len && holes < holeLimit && !present(arr, i)) {
+		while (i < len && holes < holeLimit && !isEnumerable(arr, i)) {
 			i++;
 			holes++;
 		}
@@ -100,13 +87,12 @@ export function walkArrayIndices(
 			);
 			return;
 		}
-		if (visit({ kind: "holeRun", start: holeStart, end: i }, present) === false)
-			return;
+		if (visit({ kind: "holeRun", start: holeStart, end: i }) === false) return;
 	}
 }
 
 function walkSnapshot(
-	arr: readonly unknown[],
+	arr: ArrayLike<unknown>,
 	indices: Iterable<number>,
 	start: number,
 	end: number,
@@ -116,19 +102,15 @@ function walkSnapshot(
 	for (const index of Array.from(indices).sort((a, b) => a - b)) {
 		if (!isEnumerable(arr, index)) continue;
 		if (index > cursor) {
-			if (
-				visit({ kind: "holeRun", start: cursor, end: index }, isEnumerable) ===
-				false
-			)
+			if (visit({ kind: "holeRun", start: cursor, end: index }) === false)
 				return;
 			cursor = index;
 			if (!isEnumerable(arr, index)) continue;
 		}
-		if (visit({ kind: "index", index }, isEnumerable) === false) return;
+		if (visit({ kind: "index", index }) === false) return;
 		cursor = index + 1;
 	}
-	if (cursor < end)
-		visit({ kind: "holeRun", start: cursor, end }, isEnumerable);
+	if (cursor < end) visit({ kind: "holeRun", start: cursor, end });
 }
 
 /**
@@ -136,17 +118,16 @@ function walkSnapshot(
  * The sparse key list preserves the keys reported by Object.keys, including for proxies.
  */
 class ArrayIndexCursor {
-	readonly #array: readonly unknown[];
+	readonly #array: ArrayLike<unknown>;
 	readonly #end: number;
 	#holes = 0;
-	#elements: number;
+	#elements = 0;
 	#keys: number[] | undefined;
 	#offset = 0;
 
-	constructor(array: readonly unknown[], end: number, start: number) {
+	constructor(array: ArrayLike<unknown>, end: number) {
 		this.#array = array;
 		this.#end = end;
-		this.#elements = start;
 	}
 
 	get sparse(): boolean {
@@ -171,7 +152,7 @@ class ArrayIndexCursor {
 	has(index: number): boolean {
 		if (!this.sparse) {
 			if (this.#holes < HOLE_BUDGET_BEFORE_KEYS + this.#elements) {
-				if (hasArrayIndex(this.#array, index)) {
+				if (isEnumerable(this.#array, index)) {
 					this.#elements++;
 					return true;
 				}
@@ -191,15 +172,14 @@ class ArrayIndexCursor {
  * ignores indices added after its snapshot.
  */
 export function everyArrayIndexPair(
-	a: readonly unknown[],
-	b: readonly unknown[],
-	start: number,
+	a: ArrayLike<unknown>,
+	b: ArrayLike<unknown>,
 	end: number,
 	test: (index: number, left: boolean, right: boolean) => boolean,
 ): boolean {
-	const left = new ArrayIndexCursor(a, end, start);
-	const right = new ArrayIndexCursor(b, end, start);
-	let i = start;
+	const left = new ArrayIndexCursor(a, end);
+	const right = new ArrayIndexCursor(b, end);
+	let i = 0;
 	while (i < end) {
 		const hasLeft = left.has(i);
 		const hasRight = right.has(i);
@@ -222,7 +202,7 @@ export function everyArrayIndexPair(
 export function walkArray(
 	arr: readonly unknown[],
 	visit: (event: ArrayWalkEvent) => false | undefined,
-	options?: WalkOptions | IndexPresence,
+	options?: WalkOptions,
 ): void {
 	walkArrayIndices(
 		arr,
@@ -243,37 +223,26 @@ const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 const HUGE_SPARSE_SLACK = 1024;
 
 /**
- * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds twice the visited
- * index count plus {@link HUGE_SPARSE_SLACK}. {@link walkArrayIndices} counts indices using
- * the presence predicate until it switches to own enumerable keys. Stop counting as soon as
- * the array is too dense to qualify.
+ * True when `arr.length` is above {@link HUGE_SPARSE_ABOVE_LENGTH} and exceeds twice the
+ * own enumerable index count plus {@link HUGE_SPARSE_SLACK}. Stop counting as soon as the
+ * array is too dense to qualify.
  */
-function isHugeSparse(
-	arr: readonly unknown[],
-	present: IndexPresence,
-): boolean {
+function isHugeSparse(arr: readonly unknown[]): boolean {
 	const len = arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	const denseCount = (len - HUGE_SPARSE_SLACK) / 2;
 	let count = 0;
-	walkArrayIndices(
-		arr,
-		(ev) => {
-			if (ev.kind !== "index") return;
-			count++;
-			if (count > denseCount) return false;
-		},
-		present,
-	);
+	walkArrayIndices(arr, (ev) => {
+		if (ev.kind !== "index") return;
+		count++;
+		if (count > denseCount) return false;
+	});
 	return len > 2 * count + HUGE_SPARSE_SLACK;
 }
 
 /** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
-export function assertNotHugeSparse(
-	arr: readonly unknown[],
-	present: IndexPresence = isEnumerable,
-): void {
-	if (isHugeSparse(arr, present)) {
+export function assertNotHugeSparse(arr: readonly unknown[]): void {
+	if (isHugeSparse(arr)) {
 		throw new RangeError("sparse array too large");
 	}
 }

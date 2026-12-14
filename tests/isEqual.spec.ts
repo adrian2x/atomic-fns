@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { hash } from "../src/hash/hash.ts";
+import { hash } from "../src/hash/index.ts";
 import { DEPTH_ERROR } from "../src/internal/walk.ts";
 import { isEqual, isEqualWith, omit } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
@@ -35,6 +35,54 @@ function nest(depth: number): unknown[] {
 	for (let i = 1; i < depth; i++) value = [value];
 	return value;
 }
+
+describe.each([
+	["isEqual", isEqual],
+	[
+		"isEqualWith",
+		(a: unknown, b: unknown) => isEqualWith(a, b, () => undefined),
+	],
+] as const)("%s array indices", (_name, equal) => {
+	it.each([0, 300])("compares own enumerable values at index %i", (index) => {
+		const hole = Array(index + 1);
+		const hidden = Object.defineProperty(Array(index + 1), index, { value: 7 });
+		const visible = Object.defineProperty(Array(index + 1), index, {
+			enumerable: true,
+			get: () => 7,
+		});
+		const prototype = Object.create(Array.prototype, {
+			[index]: { value: 7, enumerable: true },
+		});
+		const inherited = Object.setPrototypeOf(Array(index + 1), prototype);
+		const explicit = Object.defineProperty(
+			Object.setPrototypeOf(Array(index + 1), prototype),
+			index,
+			{ value: undefined, enumerable: true },
+		);
+
+		expect(equal(hidden, hole)).toBe(true);
+		expect(equal(hole, hidden)).toBe(true);
+		expect(equal(inherited, explicit)).toBe(true);
+		expect(equal(explicit, inherited)).toBe(true);
+		expect(equal(visible, hole)).toBe(false);
+		expect(equal(visible, sparse(index + 1, { [index]: 7 }))).toBe(true);
+	});
+
+	it.each([0, 300])(
+		"treats a value hidden during comparison as a hole at index %i",
+		(index) => {
+			const right = sparse(index + 1, { [index]: 7 });
+			const left = Object.defineProperty(Array(index + 1), index, {
+				enumerable: true,
+				get() {
+					Object.defineProperty(right, index, { enumerable: false });
+					return undefined;
+				},
+			});
+			expect(equal(left, right)).toBe(true);
+		},
+	);
+});
 
 describe("isEqual", () => {
 	it("compares primitives by SameValueZero", () => {
@@ -84,27 +132,6 @@ describe("isEqual", () => {
 		expect(isEqual(Object.assign([1], { extra: true }), [1])).toBe(true);
 		expect(isEqual([], {})).toBe(false);
 		expect(isEqual([1], { 0: 1, length: 1 })).toBe(false);
-	});
-
-	it("stops at a leading mismatch without scanning the dense operand", () => {
-		const dense = new Proxy([1, 2, 3], {
-			has(target, key) {
-				if (key === "1") throw new Error("read past mismatch");
-				return Reflect.has(target, key);
-			},
-		});
-		expect(isEqual(Array(3), dense)).toBe(false);
-	});
-
-	it("stops at a mismatch after a shared hole", () => {
-		const a = sparse(3, { 1: 1 });
-		const b = new Proxy(sparse(3, { 1: 2, 2: 3 }), {
-			has(target, key) {
-				if (key === "2") throw new Error("late index");
-				return Reflect.has(target, key);
-			},
-		});
-		expect(isEqual(a, b)).toBe(false);
 	});
 
 	it("walks huge sparse arrays by their own elements", () => {
@@ -283,6 +310,8 @@ describe("isEqual", () => {
 		expect(isEqual(args(1), args(1, 2))).toBe(false);
 		expect(isEqual(args(1), [1])).toBe(false);
 		expect(isEqual(args(1), { 0: 1 })).toBe(false);
+		const hidden = Object.defineProperty(args(7), 0, { enumerable: false });
+		expect(isEqual(hidden, args(undefined))).toBe(true);
 	});
 
 	it("compares sparse arguments objects whose length is a BigInt", () => {
