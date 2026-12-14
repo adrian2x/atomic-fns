@@ -28,9 +28,7 @@ describe("chunk", () => {
 			value: {
 				get [Symbol.species]() {
 					speciesReads++;
-					return function () {
-						return xs;
-					};
+					return () => xs;
 				},
 			},
 		});
@@ -511,28 +509,31 @@ it("keeps ordinary list predicates on own enumerable indices", () => {
 	expect(seen).toStrictEqual([30, 30, 30]);
 });
 
-it("remove visits and removes an index added by its sparse predicate", () => {
+it("remove skips indices added after its sparse snapshot", () => {
 	const xs = sparse(303, { 300: 1 });
 	const removed = remove(xs, (_value, index, array) => {
 		if (index === 300) array[302] = 2;
 		return true;
 	});
-	expect(removed).toEqual([1, 2]);
-	expect(xs).toStrictEqual(sparse(301, {}));
+	expect(removed).toEqual([1]);
+	expect(xs).toStrictEqual(sparse(302, {}));
 });
 
 it.each([
-	["takeWhile", takeWhile, sparse(302, { 300: 1 })],
+	["takeWhile", takeWhile, sparse(500, { 300: 1 })],
 	["dropWhile", dropWhile, [2]],
 ] as const)(
-	"%s visits an index added by its sparse predicate",
+	"%s skips indices added after its sparse snapshot",
 	(_name, slice, expected) => {
-		const xs = sparse(303, { 300: 1 });
+		const xs = sparse(501, { 300: 1, 500: 2 });
+		const seen: number[] = [];
 		expect(
 			slice(xs, (_value, index) => {
-				if (index === 300) xs[302] = 2;
-				return index < 302;
+				seen.push(index);
+				if (index === 300) xs[302] = 3;
+				return index === 300;
 			}),
 		).toStrictEqual(expected);
+		expect(seen).toEqual([300, 500]);
 	},
 );

@@ -181,16 +181,12 @@ export function remove<T>(
 	assertFunction(predicate, "predicate");
 	const removed: T[] = [];
 	const kept: [index: number, value: T][] = [];
-	walkArray(
-		array,
-		(event) => {
-			if (event.kind !== "value") return;
-			const value = event.value as T;
-			if (predicate(value, event.index, array)) removed.push(value);
-			else kept.push([event.index - removed.length, value]);
-		},
-		{ snapshot: false },
-	);
+	walkArray(array, (event) => {
+		if (event.kind !== "value") return;
+		const value = event.value as T;
+		if (predicate(value, event.index, array)) removed.push(value);
+		else kept.push([event.index - removed.length, value]);
+	});
 	if (removed.length === 0) return [];
 	const length = array.length - removed.length;
 	// Truncation can delete higher indices before failing at a non-configurable index.
@@ -223,24 +219,20 @@ function sliceWhile<T>(
 	const length = array.length;
 	let boundary = length;
 	let matching = true;
-	walkArray(
-		array,
-		(event) => {
-			if (event.kind !== "value") return;
-			const value = event.value as T;
-			if (matching) {
-				if (predicate(value, event.index, array)) {
-					if (part === "taken") out[event.index] = value;
-					return;
-				}
-				matching = false;
-				boundary = event.index;
+	walkArray(array, (event) => {
+		if (event.kind !== "value") return;
+		const value = event.value as T;
+		if (matching) {
+			if (predicate(value, event.index, array)) {
+				if (part === "taken") out[event.index] = value;
+				return;
 			}
-			if (part === "taken") return false;
-			out[event.index - boundary] = value;
-		},
-		{ snapshot: false },
-	);
+			matching = false;
+			boundary = event.index;
+		}
+		if (part === "taken") return false;
+		out[event.index - boundary] = value;
+	});
 	out.length = part === "taken" ? boundary : length - boundary;
 	return out;
 }
