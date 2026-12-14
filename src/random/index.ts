@@ -22,22 +22,22 @@ import { typedArrayLength } from "../internal/kind.ts";
  * ```
  */
 export interface RandomOptions {
-	/** Returns numbers in `[0, 1)`, like `Math.random` (the default). */
+	/**
+	 * Returns numbers in `[0, 1)`, like `Math.random`, which is used when omitted or `undefined`.
+	 * Any other non-function value throws `TypeError`.
+	 */
 	random?: () => number;
 }
 
 const TWO_32 = 2 ** 32;
 const TWO_53 = 2 ** 53;
 
-/** Maximum number of candidates before the sampler falls back to the upper bound. */
 const MAX_CANDIDATES = 64;
-
-/** Below this count, sampling a longer array reads only the selected positions. */
-const MIN_COPY_SAMPLE = 5;
 
 /** The source specified in `options`, checked on every draw against the `[0, 1)` contract. */
 function sourceOf(options: RandomOptions | undefined): () => number {
-	const source = options?.random ?? Math.random;
+	const configured = options?.random;
+	const source = configured === undefined ? Math.random : configured;
 	if (typeof source !== "function")
 		throw new TypeError("random must be a function");
 	return () => {
@@ -72,7 +72,9 @@ function uniformIndex(min: number, max: number, source: () => number): number {
 		const value = min + (draw - (draw % bucket)) / bucket;
 		if (value <= max) return value;
 	}
-	return max;
+	throw new RangeError(
+		`Failed to draw an index after ${MAX_CANDIDATES} rejected candidates`,
+	);
 }
 
 /** Moves `size` uniformly drawn items to the front of `items` using Fisher-Yates and keeps them. */
@@ -101,11 +103,9 @@ function drawPresentIndices(
 	const indices: number[] = [];
 	const displaced = new Map<number, number>();
 	for (let i = 0; i < size; i++) {
-		const j = i < length - 1 ? uniformIndex(i, length - 1, source) : i;
+		const j = uniformIndex(i, length - 1, source);
 		const index = displaced.get(j) ?? j;
-		if (Array.isArray(collection) && !isEnumerable(collection, index)) {
-			return undefined;
-		}
+		if (!isEnumerable(collection, index)) return undefined;
 		displaced.set(j, displaced.get(i) ?? i);
 		indices.push(index);
 	}
@@ -116,14 +116,15 @@ function drawPresentIndices(
  * Returns a random value from a collection, or `undefined` when it has no values. Collections
  * follow the `atomic-fns/collections` shapes: an object yields its own enumerable values, an array
  * its elements (skipping holes), a string its code points, a `Map` or `Set` its values, and any
- * other iterable its items. For arrays and typed arrays, only selected positions are read unless an
- * array hole triggers a full scan. Sparse arrays may consume extra draws, so their seeded results
- * can differ from sampling their collected values.
+ * other iterable its items. For arrays and typed arrays, if the selected position is not an own
+ * enumerable index, sampling collects the present values and draws again. This may consume extra
+ * draws, so seeded results can differ from sampling the collected values directly.
  * @param collection The collection to draw from.
  * @param options `random`, the source of randomness.
  * @returns The value drawn.
  * @throws {TypeError} when `random` is not a function or returns a non-number.
- * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
+ * @throws {RangeError} when `random` returns a number outside `[0, 1)` or an index draw rejects
+ *   64 consecutive candidates.
  * @example
  * ```ts
  * sample([1, 2, 3]); // 1, 2 or 3
@@ -139,8 +140,9 @@ export function sample<C extends Collection>(
 	if (length !== undefined) {
 		if (length === 0) return undefined;
 		const index = uniformIndex(0, length - 1, source);
-		if (!Array.isArray(collection) || isEnumerable(collection, index)) {
-			return (collection as ArrayLike<CollectionValue<C>>)[index];
+		const indexed = collection as ArrayLike<CollectionValue<C>>;
+		if (isEnumerable(indexed, index)) {
+			return indexed[index];
 		}
 	}
 	const items = collectValues(collection);
@@ -151,10 +153,11 @@ export function sample<C extends Collection>(
 /**
  * Returns `n` values from distinct positions in a collection, in random order, or all values when
  * the collection has fewer than `n`. Sampling follows {@link sample}, including its collection
- * shapes and sparse-array behavior. Full samples, as well as samples of at least five values
- * covering at least half of an array or typed array, copy its values before drawing. Smaller
- * partial samples read only selected positions unless a missing position triggers a full scan. When
- * `n` is 0, no values are read.
+ * shapes and sparse-array behavior. For arrays and typed arrays, when `0 < n < length`, all
+ * positions are drawn before reading their values. If a selected position is missing during the
+ * draw or before its value is read, sampling collects the present values and draws again.
+ * Collecting values can run getters for previously read positions again. Full samples collect
+ * values before drawing. When `n` is 0, no values are read.
  * @param collection The collection to draw from.
  * @param n Number of values to draw.
  * @param options `random`, the source of randomness.
@@ -162,7 +165,7 @@ export function sample<C extends Collection>(
  * @throws {TypeError} when `n` is not a number, or when `random` is not a function or returns a
  *   non-number.
  * @throws {RangeError} when `n` is not a non-negative safe integer or `random` returns a number
- *   outside `[0, 1)`.
+ *   outside `[0, 1)`. Also thrown when an index draw rejects 64 consecutive candidates.
  * @example
  * ```ts
  * sampleSize([1, 2, 3], 2); // two of them, such as [3, 1]
@@ -180,15 +183,16 @@ export function sampleSize<C extends Collection>(
 	const source = sourceOf(options);
 	if (n === 0) return [];
 	const length = indexedLength(collection);
-	const readsDrawnPositionsOnly =
-		length !== undefined &&
-		n < length &&
-		(n < MIN_COPY_SAMPLE || n < length / 2);
-	if (readsDrawnPositionsOnly) {
-		const indices = drawPresentIndices(collection as object, length, n, source);
+	if (length !== undefined && n < length) {
+		const indexed = collection as ArrayLike<CollectionValue<C>>;
+		const indices = drawPresentIndices(indexed, length, n, source);
 		if (indices !== undefined) {
-			const items = collection as ArrayLike<CollectionValue<C>>;
-			return indices.map((index) => items[index]);
+			const selected: CollectionValue<C>[] = [];
+			for (const index of indices) {
+				if (!isEnumerable(indexed, index)) break;
+				selected.push(indexed[index]);
+			}
+			if (selected.length === n) return selected;
 		}
 	}
 	const items = collectValues(collection);
@@ -202,7 +206,8 @@ export function sampleSize<C extends Collection>(
  * @param options `random`, the source of randomness.
  * @returns A new array of the values.
  * @throws {TypeError} when `random` is not a function or returns a non-number.
- * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
+ * @throws {RangeError} when `random` returns a number outside `[0, 1)` or an index draw rejects
+ *   64 consecutive candidates.
  * @example
  * ```ts
  * shuffle([1, 2, 3, 4]); // such as [3, 1, 4, 2]

@@ -94,9 +94,11 @@ slugs with the `lower` option in `SlugifyOptions`. Each helper treats `null` and
 
 ### `atomic-fns/random`
 
-`sample` draws a value, `sampleSize` draws values from distinct positions, and `shuffle` returns a new permutation of the collection's values. Each takes `RandomOptions` and uses `Math.random` unless given a `random` source returning numbers in `[0, 1)`.
+`sample` draws a value, `sampleSize` draws values from distinct positions, and `shuffle` returns a new permutation of the collection's values. Each takes `RandomOptions` and uses `Math.random` when `random` is omitted or `undefined`. Any other non-function value, such as `null`, throws `TypeError`.
 
-Index draws use rejection sampling. With independent, uniform source draws and at least 32 bits of precision, each accepted index has the same probability. After 64 rejected candidates a draw returns its last eligible index, introducing bias toward that index.
+Index draws use rejection sampling. With independent, uniform source draws and at least 32 bits of precision, each accepted index has the same probability. After 64 consecutive rejected candidates a draw throws `RangeError`.
+
+For `sampleSize` on an array or typed array when `0 < n < length`, positions are selected before values are read. If a selected position is missing during the draw or before it is read, sampling collects the present values and starts the draw again.
 
 ### `atomic-fns/id`
 
