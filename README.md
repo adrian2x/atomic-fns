@@ -11,7 +11,7 @@ JavaScript's own rules for callbacks, equality and errors. Type and range checks
 npm install atomic-fns
 ```
 
-For JSR, use `deno add jsr:@atomic-stack/atomic-fns`.
+For JSR, use `deno add --unscoped jsr:@atomic-stack/atomic-fns` to install the same import name.
 
 ```ts
 import { groupBy } from "atomic-fns";
@@ -160,6 +160,10 @@ null prototype. `defaultsDeep` never descends into inherited values.
 buffers and boxed primitives, preserving their prototypes and own enumerable symbol keys. Class
 instances, functions, errors and promises are kept by reference.
 
+`cloneDeep` copies typed arrays and `DataView` instances as fixed-length snapshots, even over
+resizable or growable buffers. It preserves the view's offset and length when readable and within
+the copied buffer's bounds.
+
 ```ts
 import { cloneDeep } from "atomic-fns/object";
 
@@ -260,6 +264,8 @@ source, flags and `lastIndex`, using SameValueZero for `lastIndex`. Errors compa
 `message`, own `cause` and `errors`, and own enumerable properties, excluding `stack` and
 JavaScriptCore's `line`, `column` and `sourceURL`.
 
+Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
+
 A `Map` compares key membership and then values; a `Set` compares membership. Both match keys or
 members with SameValueZero, so object keys and members match by identity. Other class instances also
 compare by identity. Use `isEqualWith` to supply a comparison rule for those values.
@@ -318,6 +324,9 @@ isArrayLike("invoice"); // true
 isError(new TypeError("Invalid invoice")); // true, including errors from another realm
 isNil(undefined); // true
 ```
+
+`isError` uses `Error.isError` when available. Its object-tag fallback can accept a spoofed error
+tag and misses `DOMException`.
 
 ## Sorted collections and other data structures
 
@@ -428,7 +437,9 @@ const commands = new Trie(["open", "open-recent", "save"]);
 [...commands.withPrefix("open")]; // ["open", "open-recent"]
 ```
 
-`FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`.
+`FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`. Its array
+shortcut for the local built-in iterator uses indexed presence before switching to own enumerable keys for long stretches of
+holes, adding `undefined` at the first hole. Arrays with a custom iterator follow that iterator.
 
 ```ts
 import { FrozenSet } from "atomic-fns/collections";
@@ -532,7 +543,8 @@ stops waiting, but doesn't cancel the work; pass the work its own signal to canc
 
 `retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
 by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
-`jitter` is on by default and scales each delay by a random factor in `[0.5, 1)`.
+`jitter` is on by default and scales each delay by a random factor from 0.5 up to 1.
+Floating-point rounding can yield the unscaled delay.
 
 ```ts
 import { retry } from "atomic-fns/async";
@@ -546,9 +558,9 @@ await retry(
 ); // { id: "inv-1042", status: "paid" }
 ```
 
-`shouldRetry(error, attempt)` decides which errors get another attempt. `signal` stops the loop, but
-a running attempt must settle first. To abort a slow fetch before the next attempt starts, give each
-attempt its own deadline: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
+`shouldRetry(error, attempt)` decides which errors get another attempt. On abort, `retry` rejects
+with `signal.reason` after any in-flight attempt or retry decision settles. Give each fetch its own
+deadline to abort a slow attempt: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
 
 ## Strings and numbers
 
@@ -601,9 +613,12 @@ formatBytes(1536, { binary: true }); // "1.5 KiB"
 
 ### Random values and samples
 
-`random` and `randomInt` in `atomic-fns/random` draw numbers. `randomInt` is uniform over any span
-of safe integers, including both ends. `sample`, `sampleSize` and `shuffle` draw from every
-collection shape. `sampleSize` chooses distinct positions; `shuffle` returns a new array.
+`random` and `randomInt` in `atomic-fns/random` draw numbers. `randomInt` samples an inclusive range
+of safe integers by rejection sampling. Accepted draws are uniform when the source provides
+independent, uniform draws in `[0, 1)` with at least 32 bits of precision. After 64 rejections
+it returns the upper bound, which introduces bias toward that bound. `sample`,
+`sampleSize` and `shuffle` draw from every collection shape. `sampleSize` chooses distinct
+positions; `shuffle` returns a new array.
 
 ```ts
 import { randomInt, sample, sampleSize, shuffle } from "atomic-fns/random";
@@ -615,9 +630,8 @@ shuffle(new Set(["email", "sms", "push"])); // a new array in random order
 randomInt(1, 6, { random: () => 0 }); // 1
 ```
 
-Each helper takes `{ random }` to replace `Math.random`. These draws aren't cryptographically
-secure. For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or
-`crypto.getRandomValues`.
+Each helper takes `{ random }` to replace `Math.random`. The source must return numbers in `[0, 1)`.
+For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or `crypto.getRandomValues`.
 
 For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only the selected
 positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
@@ -643,12 +657,19 @@ const second = uuidv7();
 first < second; // true
 ```
 
-`uuidv7` sorts by creation time to the millisecond, and preserves creation order within a single
-process even when the clock moves backwards.
+`uuidv7` preserves creation order within one module instance, even when the clock moves backward.
+It advances the timestamp by one millisecond when the sequence fills. A timestamp above the
+48-bit limit of `2 ** 48 - 1` milliseconds throws `RangeError` before updating the ordering state.
+
+`uuid` uses `crypto.randomUUID` when available and falls back to `crypto.getRandomValues` in
+insecure contexts. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
 
 ### Encode bytes and UTF-8 strings
 
-`atomic-fns/encoding` has base64, base64url and hex conversions. Decoding returns bytes.
+`atomic-fns/encoding` provides base64, base64url and hex conversions. The encoders accept
+buffers, views and UTF-8 strings. The decoders return bytes and throw a SyntaxError for malformed
+text. Each helper uses the native Uint8Array codec where available and a portable fallback
+elsewhere.
 
 ```ts
 import { fromBase64, fromHex, toBase64, toHex } from "atomic-fns/encoding";
@@ -812,7 +833,11 @@ npm run check
 
 `check` runs Biome, type checking, coverage tests (90% lines, statements and functions; 85%
 branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
-the Types Wrong? (`attw`), `deno doc --lint` and a JSR dry run.
+the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage and a JSR dry run.
+
+CI runs the full check on Node 24.22.3, Node 26.13.1 and the latest Node 26. The packed consumer
+runs on TypeScript 6.0.3 and 7.0.2. Runtime smoke checks also cover Deno 2.9.6, Bun, and browser
+pages and workers in Chromium, Firefox and WebKit.
 
 ## License
 
