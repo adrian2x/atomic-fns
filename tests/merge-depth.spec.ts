@@ -64,7 +64,7 @@ describe.each([
 		]);
 	});
 
-	it("reads and writes each child before advancing to the next key", () => {
+	it("reads the source before descending through a getter-only child", () => {
 		const events: string[] = [];
 		const existing = {};
 		const target = {
@@ -100,9 +100,8 @@ describe.each([
 		});
 		expect(existing).toEqual({ value: 3 });
 		expect(events).toEqual([
-			...(name === "merge"
-				? ["source existing", "target existing"]
-				: ["target existing", "source existing"]),
+			"source existing",
+			"target existing",
 			"existing leaf",
 			"copied leaf",
 			"publish copy",

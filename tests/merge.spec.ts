@@ -6,34 +6,48 @@ import { sparse } from "./sparse.ts";
 describe.each([
 	{ name: "merge", combine: merge },
 	{ name: "defaultsDeep", combine: defaultsDeep },
-])("$name source topology", ({ combine }) => {
-	it("links a source root back to the existing target", () => {
+])("$name source topology", ({ name, combine }) => {
+	it.each(["target", "source"])(
+		"fills the current own container when the %s getter replaces it",
+		(side) => {
+			const stale = {};
+			const current = {};
+			let reads = 0;
+			const value = { y: 1 };
+			const target = { x: stale };
+			const source = { x: value };
+			Object.defineProperty(side === "target" ? target : source, "x", {
+				get() {
+					reads++;
+					Object.defineProperty(target, "x", {
+						value: current,
+						writable: true,
+					});
+					return side === "target" ? stale : value;
+				},
+			});
+
+			combine(target, source);
+
+			expect(target.x).toBe(current);
+			expect(current).toEqual({ y: 1 });
+			expect(stale).toEqual({});
+			expect(reads).toBe(1);
+		},
+	);
+
+	it("resolves nested cycles and keeps sibling copies separate", () => {
 		const source: { self?: object } = {};
 		source.self = source;
-		const out = combine<{ self?: object }>({ self: {} }, source);
-		expect(out.self).toBe(out);
-	});
-
-	it("fills a cyclic child without replacing a read-only property", () => {
-		const source: { self?: object; x: number } = { x: 1 };
-		source.self = source;
-		const child: { x?: number } = {};
-		const target = Object.defineProperty({}, "self", { value: child });
-		expect(combine(target, source)).toBe(target);
-		expect(Object.getOwnPropertyDescriptor(target, "self")?.value).toBe(child);
-		expect(child.x).toBe(1);
-	});
-
-	it("links cycles to existing nested targets and keeps sibling copies separate", () => {
-		const source: { self?: object } = {};
-		source.self = source;
-		const branch: { self?: object } = { self: {} };
-		const out = combine<{ a: typeof branch; b?: typeof branch }>(
+		const child: { self?: object } = {};
+		const branch = { self: child };
+		const out = combine<{ a: typeof branch; b?: { self?: object } }>(
 			{ a: branch },
 			{ a: source, b: source },
 		);
 		expect(out.a).toBe(branch);
-		expect(out.a.self).toBe(branch);
+		expect(out.a.self).toBe(name === "merge" ? branch : child);
+		if (name === "defaultsDeep") expect(child.self).toBe(child);
 		expect(out.b).not.toBe(branch);
 		expect(out.b?.self).toBe(out.b);
 	});
@@ -82,29 +96,99 @@ it("defaultsDeep skips an own __proto__ before reading it", () => {
 	expect(defaultsDeep(accessor, { ["__proto__"]: { x: 1 } })).toBe(accessor);
 });
 
-it("defaultsDeep fills a cyclic child without replacing its getter", () => {
-	const source: { self?: object; ok: number } = { ok: 1 };
+it("merge fills a cyclic child without replacing a read-only property", () => {
+	const source: { self?: object; x: number } = { x: 1 };
 	source.self = source;
-	const child: { self?: object } = {};
-	const target = {
-		get self() {
-			return child;
-		},
-	};
-	expect(defaultsDeep(target, source)).toBe(target);
-	expect(target.self).toBe(child);
-	expect(child.self).toBe(target);
-	expect(target).toHaveProperty("ok", 1);
+	const child: { x?: number } = {};
+	const target = Object.defineProperty({}, "self", { value: child });
+	expect(merge(target, source)).toBe(target);
+	expect(Object.getOwnPropertyDescriptor(target, "self")?.value).toBe(child);
+	expect(child.x).toBe(1);
 });
 
-it("defaultsDeep links a cyclic child back to a frozen target", () => {
+it.each(["writable", "read-only", "getter-only"])(
+	"defaultsDeep fills an existing %s cyclic child and restores outer links",
+	(access) => {
+		const source: Record<string, unknown> = {};
+		source.self = source;
+		source.peer = source;
+		source.later = { back: source };
+		source.value = 9;
+		const child: { self?: object; value: number } = { value: 1 };
+		const peer: { self?: object; value: number } = { value: 2 };
+		const target = { self: child, peer, later: {} as { back?: object } };
+		Object.defineProperty(
+			target,
+			"self",
+			access === "getter-only"
+				? { get: () => child }
+				: { writable: access === "writable" },
+		);
+
+		expect(defaultsDeep(target, source)).toBe(target);
+		expect(target.self).toBe(child);
+		expect(child.self).toBe(child);
+		expect(target.peer).toBe(peer);
+		expect(peer.self).toBe(peer);
+		expect(child.value).toBe(1);
+		expect(peer.value).toBe(2);
+		expect(target.later.back).toBe(target);
+	},
+);
+
+it("defaultsDeep fills the cyclic array returned by a getter in place", () => {
+	const source: unknown[] = [];
+	source.push(source, 7);
+	const child: unknown[] = [];
+	const set = vi.fn();
+	const target: unknown[] = [];
+	Object.defineProperty(target, "0", { get: () => child, set });
+
+	defaultsDeep(target, source);
+
+	expect(set).not.toHaveBeenCalled();
+	expect(target[0]).toBe(child);
+	expect(child[0]).toBe(child);
+	expect(child[1]).toBe(7);
+});
+
+it("defaultsDeep fills the same copied pair once per source argument", () => {
+	let reads = 0;
+	let readsBeforeSecond = 0;
+	const shared = {
+		get leaf() {
+			return ++reads === 1 ? undefined : 7;
+		},
+	};
+	const target = {
+		first: undefined as { leaf?: number } | undefined,
+		get alias() {
+			return this.first;
+		},
+	};
+
+	defaultsDeep(
+		target,
+		{ first: shared, alias: shared },
+		{
+			get first() {
+				readsBeforeSecond = reads;
+				return shared;
+			},
+		},
+	);
+
+	expect(readsBeforeSecond).toBe(1);
+	expect(reads).toBe(2);
+	expect(target.alias).toBe(target.first);
+	expect(target.first).toStrictEqual({ leaf: 7 });
+});
+
+it("merge links a cyclic root back to the target", () => {
 	const source: { self?: object } = {};
 	source.self = source;
-	const child: { self?: object } = {};
-	const target = Object.freeze({ self: child });
-	expect(defaultsDeep(target, source)).toBe(target);
-	expect(target.self).toBe(child);
-	expect(child.self).toBe(target);
+	const target = { self: {} };
+	expect(merge(target, source).self).toBe(target);
 });
 
 it("merge writes special data keys without reading their getters", () => {
@@ -124,17 +208,126 @@ it("merge writes special data keys without reading their getters", () => {
 	expect(new Example()).not.toHaveProperty("added");
 });
 
-it("defaultsDeep does not descend through special getters", () => {
-	class Example {}
-	const target = {
-		get prototype() {
-			return Example.prototype;
+it.each([
+	{ kind: "protected", key: "prototype", inherited: false, hasGetter: true },
+	{ kind: "inherited", key: Symbol(), inherited: true, hasGetter: true },
+	{ kind: "unreadable", key: "value", inherited: false, hasGetter: false },
+])(
+	"defaultsDeep skips $kind getter-only slots before reading either side",
+	({ key, inherited, hasGetter }) => {
+		const events: string[] = [];
+		const holder = Object.defineProperty({}, key, {
+			get: hasGetter
+				? () => {
+						events.push("target");
+						return {};
+					}
+				: undefined,
+		});
+		const target = inherited ? (Object.create(holder) as object) : holder;
+		const source = {
+			get [key]() {
+				events.push("source");
+				return { added: 1 };
+			},
+		};
+
+		expect(defaultsDeep(target, source)).toBe(target);
+		expect(events).toEqual([]);
+	},
+);
+
+it.each([
+	{ slot: "a missing property", inherited: false },
+	{ slot: "an inherited getter-only property", inherited: true },
+])("defaultsDeep handles $slot exposed by a source getter", ({ inherited }) => {
+	const reads: string[] = [];
+	const prototype = {
+		get child() {
+			reads.push("inherited");
+			return undefined;
 		},
 	};
-	expect(defaultsDeep(target, { prototype: { added: 1 } })).toBe(target);
-	expect(target.prototype).toBe(Example.prototype);
-	expect(new Example()).not.toHaveProperty("added");
+	const target = Object.defineProperty(
+		Object.create(inherited ? prototype : {}),
+		"child",
+		{
+			configurable: true,
+			get() {
+				reads.push("target");
+				return {};
+			},
+		},
+	) as { child?: object };
+	const value = { added: 1 };
+
+	defaultsDeep(target, {
+		get child() {
+			reads.push("source");
+			delete target.child;
+			return value;
+		},
+	});
+
+	expect(reads).toEqual(["source"]);
+	expect(Object.hasOwn(target, "child")).toBe(!inherited);
+	if (!inherited) {
+		expect(target.child).toEqual(value);
+		expect(target.child).not.toBe(value);
+	}
 });
+
+it.each([
+	{ name: "merge", combine: merge, deletes: "target", writesOwn: true },
+	{
+		name: "defaultsDeep",
+		combine: defaultsDeep,
+		deletes: "target",
+		writesOwn: false,
+	},
+	{
+		name: "defaultsDeep",
+		combine: defaultsDeep,
+		deletes: "source",
+		writesOwn: false,
+	},
+])(
+	"$name preserves the inherited container when the $deletes getter removes the own property",
+	({ combine, deletes, writesOwn }) => {
+		const reads: string[] = [];
+		const inherited = { child: {} };
+		const target = Object.defineProperty(Object.create(inherited), "child", {
+			configurable: true,
+			get() {
+				reads.push("target");
+				if (deletes === "target") delete target.child;
+				return inherited.child;
+			},
+			set: deletes === "source" ? vi.fn() : undefined,
+		}) as { child?: object };
+		const value = { added: 1 };
+
+		combine(target, {
+			get child() {
+				reads.push("source");
+				if (deletes === "source") delete target.child;
+				return value;
+			},
+		});
+
+		expect(reads).toEqual(
+			deletes === "source" ? ["target", "source"] : ["source", "target"],
+		);
+		expect(inherited.child).toEqual({});
+		expect(Object.hasOwn(target, "child")).toBe(writesOwn);
+		if (writesOwn) {
+			expect(target.child).toEqual(value);
+			expect(target.child).not.toBe(value);
+		} else {
+			expect(target.child).toBe(inherited.child);
+		}
+	},
+);
 
 it.each(["constructor", "prototype"])(
 	"defaultsDeep replaces a setter-only %s with an own data property",
@@ -189,20 +382,70 @@ it("defaultsDeep does not descend through a defined special accessor pair", () =
 	expect(nested).toEqual({});
 });
 
-it("defaultsDeep fills configurable read-only special data that reads undefined", () => {
-	for (const key of ["constructor", "prototype", "__proto__"]) {
-		const target = Object.defineProperty(Object.create(null), key, {
+it.each(["value", "constructor", "prototype", "__proto__", Symbol("value")])(
+	"defaultsDeep refuses to fill a configurable read-only %s",
+	(key) => {
+		const descriptor = {
 			value: undefined,
 			configurable: true,
-		});
-		expect(defaultsDeep(target, { [key]: 4 })).toBe(target);
-		expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
-			value: 4,
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
-	}
+			enumerable: false,
+			writable: false,
+		};
+		const child = Object.defineProperty(Object.create(null), key, descriptor);
+		for (const value of [undefined, 4, { leaf: 1 }]) {
+			expect(() =>
+				defaultsDeep({ child }, { child: { [key]: value } }),
+			).toThrow(TypeError);
+			expect(Object.getOwnPropertyDescriptor(child, key)).toEqual(descriptor);
+		}
+	},
+);
+
+it.each([
+	{ name: "merge", combine: merge },
+	{ name: "defaultsDeep", combine: defaultsDeep },
+])("$name assigns own symbols and defines missing symbols", ({ combine }) => {
+	const own = Symbol("own");
+	const inherited = Symbol("inherited");
+	const set = vi.fn();
+	const inheritedSet = vi.fn();
+	const target = Object.create({
+		set [inherited](value: number) {
+			inheritedSet(value);
+		},
+	}) as object;
+	Object.defineProperty(target, own, { set, configurable: true });
+	const descriptor = Object.getOwnPropertyDescriptor(target, own);
+	const value = { leaf: 1 };
+
+	expect(combine(target, { [own]: value, [inherited]: 3 })).toBe(target);
+
+	expect(set).toHaveBeenCalledExactlyOnceWith({ leaf: 1 });
+	expect(set.mock.calls[0][0]).not.toBe(value);
+	expect(set.mock.contexts[0]).toBe(target);
+	expect(Object.getOwnPropertyDescriptor(target, own)).toEqual(descriptor);
+	expect(inheritedSet).not.toHaveBeenCalled();
+	expect(Object.getOwnPropertyDescriptor(target, inherited)).toStrictEqual({
+		value: 3,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+});
+
+it.each([
+	{ kind: "getter-only", descriptor: { get: () => 1 } },
+	{ kind: "nonwritable", descriptor: { value: 1 } },
+])("merge refuses to overwrite a $kind own symbol", ({ descriptor }) => {
+	const key = Symbol();
+	const target = Object.defineProperty({}, key, {
+		...descriptor,
+		configurable: true,
+	});
+	const original = Object.getOwnPropertyDescriptor(target, key);
+
+	expect(() => merge(target, { [key]: 2 })).toThrow(TypeError);
+	expect(Object.getOwnPropertyDescriptor(target, key)).toEqual(original);
 });
 
 it("merge refuses configurable read-only special properties", () => {
@@ -586,16 +829,35 @@ describe("defaultsDeep symbol keys", () => {
 		},
 	);
 
-	it("leaves a getter-only target symbol alone", () => {
+	it("reads the source before a getter-only child and skips it for scalars", () => {
 		const key = Symbol("readonly");
+		const events: string[] = [];
+		const child = [1];
 		const target = {
 			get [key]() {
-				return undefined;
+				events.push("target");
+				return child;
 			},
 		};
 
-		expect(defaultsDeep(target, { [key]: 1 })).toBe(target);
-		expect(target[key]).toBeUndefined();
+		defaultsDeep(
+			target,
+			{
+				get [key]() {
+					events.push("scalar");
+					return 2;
+				},
+			},
+			{
+				get [key]() {
+					events.push("array");
+					return [9, 2];
+				},
+			},
+		);
+
+		expect(events).toEqual(["scalar", "array", "target"]);
+		expect(child).toEqual([1, 2]);
 	});
 });
 
@@ -637,7 +899,7 @@ describe("defaultsDeep", () => {
 	});
 
 	it("copies holey arrays and arrays holding undefined to their full length", () => {
-		expect(defaultsDeep({}, { list: [1, undefined, 3] })).toEqual({
+		expect(defaultsDeep({}, { list: [1, undefined, 3] })).toStrictEqual({
 			list: [1, undefined, 3],
 		});
 		const holey = defaultsDeep({}, { list: sparse(3, { 0: 1, 2: 3 }) }) as {
@@ -655,6 +917,26 @@ describe("defaultsDeep", () => {
 		});
 	});
 
+	it("writes explicit undefined defaults without filling holes or overriding defined values", () => {
+		const key = Symbol();
+		const target = { defined: 4, list: [1] };
+		const source = {
+			defined: undefined,
+			missing: undefined,
+			later: undefined,
+			nested: { [key]: undefined },
+			list: sparse(4, { 0: undefined, 1: undefined, 3: 7 }),
+		};
+
+		expect(defaultsDeep(target, source, { later: 2 })).toStrictEqual({
+			defined: 4,
+			missing: undefined,
+			later: 2,
+			nested: { [key]: undefined },
+			list: sparse(4, { 0: 1, 1: undefined, 3: 7 }),
+		});
+	});
+
 	it("keeps the null prototype of a container it fills", () => {
 		const bare = defaultsDeep(
 			{},
@@ -668,10 +950,6 @@ describe("defaultsDeep", () => {
 		cyclic.self = cyclic;
 		const out = defaultsDeep({}, cyclic) as Record<string, unknown>;
 		expect(out.self).toBe(out);
-		const into = defaultsDeep({ self: {} }, cyclic) as {
-			self: Record<string, unknown>;
-		};
-		expect(into.self).toBe(into);
 	});
 
 	it("refuses a huge sparse source array", () => {
