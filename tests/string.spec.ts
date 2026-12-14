@@ -23,8 +23,13 @@ describe("words", () => {
 		expect(words("a🅰️b")).toEqual(["a", "🅰️", "b"]);
 	});
 
-	it("drops a standalone skin tone from a word segment", () => {
-		expect(words("A🏿")).toEqual(["A"]);
+	it("keeps standalone skin-tone modifier runs as separate words", () => {
+		expect(words("A🏿")).toEqual(["A", "🏿"]);
+		expect(words("a🏻b 👍🏿🏻")).toEqual(["a", "🏻", "b", "👍🏿🏻"]);
+		expect(words("a🏻🏻🏿b")).toEqual(["a", "🏻🏻🏿", "b"]);
+		expect(words("🏻🏻🏿")).toEqual(["🏻🏻🏿"]);
+		expect(words(" 🏻🏻🏿!🏿🏻 ")).toEqual(["🏻🏻🏿", "🏿🏻"]);
+		expect(words("👍🏿")).toEqual(["👍🏿"]);
 	});
 
 	it("recognizes embedded emoji before an ICU ZWJ boundary", () => {
@@ -34,6 +39,24 @@ describe("words", () => {
 	it("keeps emoji runs whole and drops joiners before non-RGI pictographs", () => {
 		expect(words("A\u200D😀🏿")).toEqual(["A", "😀🏿"]);
 		expect(words("A\u200D♥")).toEqual(["A"]);
+		expect(words("A\u200D♥🏿🏻")).toEqual(["A", "🏿🏻"]);
+	});
+
+	it.each([
+		["👍🏿\u0301🏻🏿", ["👍🏿", "🏻🏿"]],
+		["👍🏿\u200D🏻🏿", ["👍🏿", "🏻🏿"]],
+		["A\u0301\u200D👩🏿‍🚀\u0301🏻🏿", ["A\u0301", "👩🏿‍🚀", "🏻🏿"]],
+	])(
+		"keeps complete emoji and standalone modifier runs in %j",
+		(input, expected) => {
+			expect(words(input)).toEqual(expected);
+		},
+	);
+
+	it("keeps text presentation out of the emoji fallback", () => {
+		expect(words("a 😀\uFE0E b")).toEqual(["a", "b"]);
+		expect(words("a 😀\uFE0E🏻 b")).toEqual(["a", "🏻", "b"]);
+		expect(snakeCase("a 😀\uFE0E b")).toBe("a_b");
 	});
 
 	it("looks past combining marks at acronym boundaries", () => {
@@ -292,6 +315,14 @@ describe("words", () => {
 });
 
 describe("case converters", () => {
+	it("keeps standalone skin-tone modifier runs when joining words", () => {
+		expect(camelCase("a🏻b 👍🏿🏻")).toBe("a🏻B👍🏿🏻");
+		expect(pascalCase("a🏻b 👍🏿🏻")).toBe("A🏻B👍🏿🏻");
+		expect(snakeCase("a🏻b")).toBe("a_🏻_b");
+		expect(kebabCase("a🏻b")).toBe("a-🏻-b");
+		expect(startCase("a🏻b")).toBe("A 🏻 B");
+	});
+
 	it("capitalize leaves only the first code point in upper case", () => {
 		expect(capitalize("test")).toBe("Test");
 		expect(capitalize("FRED")).toBe("Fred");

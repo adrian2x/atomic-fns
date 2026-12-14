@@ -21,8 +21,8 @@ const IS_MARK_OR_FORMAT = /^[\p{M}\p{Cf}]$/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 const ZWJ_EMOJI = /\u200D\p{ExtPict}/u;
 const RGI_EMOJI_AT = /\p{RGI_Emoji}/vy;
-// In mixed runs, modifiers are part of an emoji sequence or stay with the text.
-const RGI_EMOJI = /(?!\p{Emoji_Modifier})\p{RGI_Emoji}/gv;
+const EMOJI_OR_MODIFIER_RUN = /(\p{Emoji_Modifier}+)|\p{RGI_Emoji}/gv;
+const HAS_MODIFIER = /\p{Emoji_Modifier}/u;
 
 const COMBINING_ENCLOSING_KEYCAP = 0x20e3;
 
@@ -244,17 +244,28 @@ function fromSegments(s: string): string[] {
 		for (const part of splitRun(run, cache)) out.push(part);
 	};
 
+	const pushEmojiRun = (run: string): void => {
+		if (isRgiEmojiRun(run)) {
+			out.push(run);
+		} else if (HAS_MODIFIER.test(run)) {
+			for (const match of run.matchAll(EMOJI_OR_MODIFIER_RUN))
+				if (HAS_MODIFIER.test(match[0])) out.push(match[0]);
+		}
+	};
+
 	const pushMixed = (run: string): void => {
 		let start = 0;
-		RGI_EMOJI.lastIndex = 0;
+		EMOJI_OR_MODIFIER_RUN.lastIndex = 0;
 		let match: RegExpExecArray | null;
-		while ((match = RGI_EMOJI.exec(run)) !== null) {
+		while ((match = EMOJI_OR_MODIFIER_RUN.exec(run)) !== null) {
 			// ICU can glue a preceding word to an emoji with a ZWJ.
 			const end =
-				run[match.index - 1] === "\u200D" ? match.index - 1 : match.index;
+				match[1] === undefined && run[match.index - 1] === "\u200D"
+					? match.index - 1
+					: match.index;
 			if (start < end) pushWords(run.slice(start, end));
 			out.push(match[0]);
-			start = RGI_EMOJI.lastIndex;
+			start = EMOJI_OR_MODIFIER_RUN.lastIndex;
 		}
 		if (start < run.length) pushWords(run.slice(start));
 	};
@@ -262,7 +273,7 @@ function fromSegments(s: string): string[] {
 	for (const { segment, isWordLike } of getWordSegmenter().segment(s)) {
 		if (!isWordLike && !HAS_LETTER_OR_NUMBER.test(segment)) {
 			const mayHoldEmoji = segment.length > 1 || segment.charCodeAt(0) > 0x7f;
-			if (mayHoldEmoji && isRgiEmojiRun(segment)) out.push(segment);
+			if (mayHoldEmoji) pushEmojiRun(segment);
 			continue;
 		}
 		if (!isWordLike) {
@@ -270,8 +281,7 @@ function fromSegments(s: string): string[] {
 			const glue = segment.search(ZWJ_EMOJI);
 			if (glue >= 0) {
 				pushMixed(segment.slice(0, glue));
-				const emoji = segment.slice(glue + 1);
-				if (isRgiEmojiRun(emoji)) out.push(emoji);
+				pushEmojiRun(segment.slice(glue + 1));
 				continue;
 			}
 		}
@@ -283,8 +293,9 @@ function fromSegments(s: string): string[] {
 /**
  * Splits a string into words. Without `pattern`, it uses `Intl.Segmenter` word boundaries plus
  * identifier case rules: `fooBar` and `HTTPServer` split at case changes, ordinals (`11th`) and
- * plural acronyms (`IDs`) stay whole, digits split from letters, emoji stay whole, and bidi
- * controls separate words. With a `pattern`, every match is a word even when the pattern is not
+ * plural acronyms (`IDs`) stay whole, and digits split from letters. Emoji stay whole, standalone
+ * runs of skin-tone modifiers form separate words, and bidi controls separate words.
+ * With a `pattern`, every match is a word even when the pattern is not
  * global, and capture groups are ignored; lodash returns only the first match and its groups for a
  * non-global pattern. A `null` pattern is treated as no pattern, whereas lodash matches `'null'`. A
  * `null` or `undefined` input is treated as `''`, and other values are passed through `String`.
