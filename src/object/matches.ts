@@ -43,7 +43,7 @@ interface MatchState {
 	readonly tentative: Tentative[];
 	/** How many answers {@link answers} holds. */
 	remembered: number;
-	/** Depth of the innermost open pair. */
+	/** Number of depth entries held by this call, including a boxed root. */
 	depth: number;
 	/** Depth of the shallowest open pair that the innermost open pair's answer depends on so far. */
 	low: number;
@@ -51,6 +51,43 @@ interface MatchState {
 }
 
 type MatchLevel = "top" | "nested";
+
+interface OpenPair {
+	readonly shape: object;
+	readonly target: object;
+	readonly partners: Map<object, number>;
+	readonly outerLow: number;
+	readonly mark: number;
+}
+
+interface RecordFrame {
+	readonly kind: "record";
+	readonly pair: OpenPair | undefined;
+	readonly source: Record<PropertyKey, unknown>;
+	readonly base: Record<PropertyKey, unknown>;
+	readonly keys: (string | symbol)[];
+	next: number;
+	actual: unknown;
+	wanted: unknown;
+}
+
+interface ElementFrame {
+	readonly kind: "element";
+	readonly pair: OpenPair;
+	readonly source: object;
+	readonly target: object;
+}
+
+type Placement = Generator<MatchFrame, boolean, boolean>;
+
+interface PlacementFrame {
+	readonly kind: "placement";
+	readonly pair: OpenPair;
+	readonly placement: Placement;
+}
+
+type MatchFrame = RecordFrame | ElementFrame | PlacementFrame;
+type MatchResult = boolean | MatchFrame;
 
 function step(state: MatchState, count = 1): void {
 	state.steps += count;
@@ -111,8 +148,29 @@ function settle(
 	if (remember(state, shape, target, entry)) tentative.push(entry);
 }
 
-/** Match a plain-object or array shape against an object target. */
-function matchPair(target: object, shape: object, state: MatchState): boolean {
+function finishPair(
+	state: MatchState,
+	pair: OpenPair | undefined,
+	ok: boolean,
+): boolean {
+	exitDepth();
+	const depth = state.depth--;
+	if (pair !== undefined) {
+		const { shape, target, partners, outerLow, mark } = pair;
+		partners.delete(target);
+		const low = state.low;
+		state.low = outerLow;
+		settle(state, shape, target, ok, depth, mark, low);
+	}
+	return ok;
+}
+
+/** Enter a plain-object or array pair unless it already has an answer. */
+function matchPair(
+	target: object,
+	shape: object,
+	state: MatchState,
+): MatchResult {
 	const known = state.answers.get(shape)?.get(target);
 	if (known !== undefined) {
 		if (typeof known === "boolean") return known;
@@ -126,41 +184,44 @@ function matchPair(target: object, shape: object, state: MatchState): boolean {
 		return true;
 	}
 	if (partners === undefined) state.open.set(shape, (partners = new Map()));
-	const depth = ++state.depth;
-	const outerLow = state.low;
-	const mark = state.tentative.length;
+	const depth = state.depth + 1;
+	const pair: OpenPair = {
+		shape,
+		target,
+		partners,
+		outerLow: state.low,
+		mark: state.tentative.length,
+	};
 	partners.set(target, depth);
 	state.low = Number.POSITIVE_INFINITY;
 	enterDepth();
-	let ok: boolean;
-	try {
-		ok = Array.isArray(shape)
-			? matchArray(target as unknown[], shape, state)
-			: matchObject(target, shape as Record<PropertyKey, unknown>, state);
-	} finally {
-		exitDepth();
-		partners.delete(target);
-		state.depth--;
+	state.depth = depth;
+	if (Array.isArray(shape)) {
+		const result = startArray(target as unknown[], shape, pair, state);
+		return typeof result === "boolean"
+			? finishPair(state, pair, result)
+			: result;
 	}
-	const low = state.low;
-	state.low = outerLow;
-	settle(state, shape, target, ok, depth, mark, low);
-	return ok;
+	return startRecord(
+		target,
+		shape as Record<PropertyKey, unknown>,
+		pair,
+		state,
+	);
 }
 
 /**
  * Checks whether each shape in `wanted` can be matched to its own candidate using augmenting paths
  * (Kuhn's algorithm), so the result does not depend on the order of either array.
+ * The search yields only while a new pair needs evaluation by the traversal.
  */
-function canPlaceAll(
+function* canPlaceAll(
 	candidates: object[],
 	wanted: object[],
 	state: MatchState,
-): boolean {
+): Placement {
 	const owner: number[] = new Array<number>(candidates.length).fill(-1);
 	const seenBy: number[] = new Array<number>(candidates.length).fill(-1);
-	const fits = (shapeIndex: number, candidateIndex: number): boolean =>
-		matchValue(candidates[candidateIndex], wanted[shapeIndex], state, "nested");
 	const unplaced: number[] = [];
 	// First fit, where every candidate before `firstFree` is taken; augmenting paths repair the rest.
 	let firstFree = 0;
@@ -171,8 +232,18 @@ function canPlaceAll(
 			candidateIndex < candidates.length && !placed;
 			candidateIndex++
 		) {
-			if (owner[candidateIndex] >= 0) step(state);
-			else if (fits(shapeIndex, candidateIndex)) {
+			if (owner[candidateIndex] >= 0) {
+				step(state);
+				continue;
+			}
+			let fit = matchValue(
+				candidates[candidateIndex],
+				wanted[shapeIndex],
+				state,
+				"nested",
+			);
+			if (typeof fit !== "boolean") fit = yield fit;
+			if (fit) {
 				owner[candidateIndex] = shapeIndex;
 				placed = true;
 			}
@@ -198,7 +269,14 @@ function canPlaceAll(
 				step(state);
 				continue;
 			}
-			if (!fits(frame.shapeIndex, candidateIndex)) continue;
+			let fit = matchValue(
+				candidates[candidateIndex],
+				wanted[frame.shapeIndex],
+				state,
+				"nested",
+			);
+			if (typeof fit !== "boolean") fit = yield fit;
+			if (!fit) continue;
 			seenBy[candidateIndex] = root;
 			taken.push(candidateIndex);
 			if (owner[candidateIndex] < 0) {
@@ -214,11 +292,12 @@ function canPlaceAll(
 	return true;
 }
 
-function matchArray(
+function startArray(
 	target: unknown[],
 	source: unknown[],
+	pair: OpenPair,
 	state: MatchState,
-): boolean {
+): MatchResult {
 	const wantedValues = new Map<unknown, number>();
 	const wantedShapes: object[] = [];
 	let unmet = 0;
@@ -245,28 +324,86 @@ function matchArray(
 		}
 	});
 	if (unmet > 0 || wantedShapes.length > candidates.length) return false;
-	if (wantedShapes.length === 1 && candidates.length === 1)
-		return matchValue(candidates[0], wantedShapes[0], state, "nested");
-	return canPlaceAll(candidates, wantedShapes, state);
+	if (wantedShapes.length === 0) return true;
+	if (wantedShapes.length === 1 && candidates.length === 1) {
+		return {
+			kind: "element",
+			pair,
+			source: wantedShapes[0],
+			target: candidates[0],
+		};
+	}
+	return {
+		kind: "placement",
+		pair,
+		placement: canPlaceAll(candidates, wantedShapes, state),
+	};
 }
 
-function matchObject(
+function startRecord(
 	target: unknown,
 	source: Record<PropertyKey, unknown>,
+	pair: OpenPair | undefined,
 	state: MatchState,
-): boolean {
+): MatchResult {
 	const keys = enumerableKeys(source);
-	if (target === null || target === undefined) return keys.length === 0;
-	const base = Object(target) as Record<PropertyKey, unknown>;
-	for (const key of keys) {
+	if (target === null || target === undefined) {
+		return finishPair(state, pair, keys.length === 0);
+	}
+	const frame: RecordFrame = {
+		kind: "record",
+		pair,
+		source,
+		keys,
+		base: Object(target) as Record<PropertyKey, unknown>,
+		next: 0,
+		actual: undefined,
+		wanted: undefined,
+	};
+	const result = scanRecord(frame, state);
+	return result === undefined ? frame : finishPair(state, pair, result);
+}
+
+/** Read primitive fields in place and pause at the first field requiring a match. */
+function scanRecord(
+	frame: RecordFrame,
+	state: MatchState,
+): boolean | undefined {
+	const { keys, base, source } = frame;
+	while (frame.next < keys.length) {
+		const key = keys[frame.next++];
 		const wanted = source[key];
 		if (wanted === undefined) {
 			if (!(key in base) || base[key] !== undefined) return false;
-		} else if (!matchValue(base[key], wanted, state, "nested")) {
-			return false;
+		} else {
+			const actual = base[key];
+			if (isObjectOrFunction(wanted)) {
+				frame.actual = actual;
+				frame.wanted = wanted;
+				return undefined;
+			}
+			step(state);
+			if (!isEqual(actual, wanted)) return false;
 		}
 	}
 	return true;
+}
+
+function resumeRecord(
+	frame: RecordFrame,
+	state: MatchState,
+	child: boolean | undefined,
+): MatchResult {
+	if (child === false) return false;
+	while (true) {
+		if (child === undefined) {
+			const result = matchValue(frame.actual, frame.wanted, state, "nested");
+			if (result !== true) return result;
+		}
+		const result = scanRecord(frame, state);
+		if (result !== undefined) return result;
+		child = undefined;
+	}
 }
 
 function matchValue(
@@ -274,7 +411,7 @@ function matchValue(
 	source: unknown,
 	state: MatchState,
 	level: MatchLevel,
-): boolean {
+): MatchResult {
 	step(state);
 	const isArray = Array.isArray(source);
 	if (!isArray && !isPlainObject(source)) return isEqual(target, source);
@@ -283,10 +420,61 @@ function matchValue(
 		return matchPair(target, source as object, state);
 	if (level === "nested") return false;
 	enterDepth();
+	state.depth++;
+	return startRecord(
+		target,
+		source as Record<PropertyKey, unknown>,
+		undefined,
+		state,
+	);
+}
+
+function resumeFrame(
+	frame: MatchFrame,
+	state: MatchState,
+	child: boolean | undefined,
+): MatchResult {
+	switch (frame.kind) {
+		case "record":
+			return resumeRecord(frame, state, child);
+		case "element":
+			return child ?? matchValue(frame.target, frame.source, state, "nested");
+		case "placement":
+			return frame.placement.next(child ?? true).value;
+	}
+}
+
+interface MatchParent {
+	readonly frame: MatchFrame;
+	readonly previous: MatchParent | undefined;
+}
+
+function match(target: unknown, source: unknown, state: MatchState): boolean {
 	try {
-		return matchObject(target, source as Record<PropertyKey, unknown>, state);
+		let result = matchValue(target, source, state, "top");
+		if (typeof result === "boolean") return result;
+		let frame = result;
+		let parent: MatchParent | undefined;
+		let child: boolean | undefined;
+		while (true) {
+			result = resumeFrame(frame, state, child);
+			if (typeof result === "boolean") {
+				child = finishPair(state, frame.pair, result);
+				if (parent === undefined) return child;
+				frame = parent.frame;
+				parent = parent.previous;
+			} else {
+				parent = { frame, previous: parent };
+				frame = result;
+				child = undefined;
+			}
+		}
 	} finally {
-		exitDepth();
+		// A getter can throw after entering a pair and before it has a frame.
+		while (state.depth > 0) {
+			exitDepth();
+			state.depth--;
+		}
 	}
 }
 
@@ -326,6 +514,6 @@ export function isMatch(obj: unknown, source: unknown): boolean {
 			low: Number.POSITIVE_INFINITY,
 			steps: 0,
 		};
-		return matchValue(obj, source, state, "top");
+		return match(obj, source, state);
 	});
 }
