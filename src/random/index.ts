@@ -9,6 +9,18 @@ import { values } from "../collections/entries.ts";
 import type { Collection, CollectionValue } from "../collections/shape.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { typedArrayLength } from "../internal/kind.ts";
+import { walkArray } from "../internal/sparse.ts";
+
+function samplingValues<C extends Collection>(
+	collection: C,
+): CollectionValue<C>[] {
+	if (!Array.isArray(collection)) return values(collection);
+	const items: CollectionValue<C>[] = [];
+	walkArray(collection, (event) => {
+		if (event.kind === "value") items.push(event.value as CollectionValue<C>);
+	});
+	return items;
+}
 
 /** The random source option every function in `atomic-fns/random` takes. */
 export interface RandomOptions {
@@ -241,7 +253,7 @@ export function sample<C extends Collection>(
 			return (collection as ArrayLike<CollectionValue<C>>)[index];
 		}
 	}
-	const items = values(collection);
+	const items = samplingValues(collection);
 	if (items.length === 0) return undefined;
 	return items[uniformInt(0, items.length - 1, source)];
 }
@@ -289,7 +301,7 @@ export function sampleSize<C extends Collection>(
 			return indices.map((index) => items[index]);
 		}
 	}
-	const items = values(collection);
+	const items = samplingValues(collection);
 	return drawInPlace(items, Math.min(n, items.length), source);
 }
 
@@ -311,6 +323,6 @@ export function shuffle<C extends Collection>(
 	options?: RandomOptions,
 ): CollectionValue<C>[] {
 	const source = sourceOf(options);
-	const items = values(collection);
+	const items = samplingValues(collection);
 	return drawInPlace(items, items.length, source);
 }

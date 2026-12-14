@@ -2,6 +2,21 @@ import { describe, expect, it } from "vitest";
 import { FrozenSet } from "../../src/collections/index.ts";
 
 describe("FrozenSet", () => {
+	it("retains the indexed values visited by the published 2.0 constructor", () => {
+		const source = new Array<number>(1_000);
+		Object.setPrototypeOf(
+			source,
+			Object.create(Array.prototype, {
+				1: { value: 2 },
+				800: { value: 8 },
+			}),
+		);
+		Object.defineProperty(source, 2, { value: 3 });
+		Object.defineProperty(source, 900, { value: 9 });
+		source[999] = 4;
+		expect([...new FrozenSet(source)]).toEqual([undefined, 2, 3, 4]);
+	});
+
 	it("holds the distinct items it was built from and is a Set", () => {
 		const fs = new FrozenSet([1, 2, 2, 3]);
 		expect(fs.size).toBe(3);

@@ -1,8 +1,15 @@
 /**
- * Sparse-array helpers for own enumerable indices, with hole-run events.
+ * Sparse-array helpers with hole-run events.
  */
 
 import { isEnumerable } from "./keys.ts";
+
+type IndexPresence = (arr: readonly unknown[], index: number) => boolean;
+
+/** Collection index presence before the walk switches to own enumerable keys. */
+export function hasArrayIndex(arr: readonly unknown[], index: number): boolean {
+	return index in arr;
+}
 
 /** ECMAScript canonical array index name (0 .. 2^32-2). */
 export function isCanonicalArrayIndex(key: string): boolean {
@@ -36,9 +43,9 @@ type ArrayIndexWalkEvent =
 const HOLE_BUDGET_BEFORE_KEYS = 256;
 
 /**
- * Walks the own enumerable indices of `arr` (the set `Object.keys` lists) without expanding huge
- * hole runs index by index. Inherited and non-enumerable indices are treated as holes. Dense
- * indices are checked one by one. Once the hole count passes {@link HOLE_BUDGET_BEFORE_KEYS} plus
+ * Walks the indices of `arr` without expanding huge hole runs index by index. The presence
+ * predicate defaults to own enumerable indices. Once the hole count passes
+ * {@link HOLE_BUDGET_BEFORE_KEYS} plus
  * the elements seen so far, it calls `Object.keys` once and continues over only the remaining
  * canonical indices, keeping the cost proportional to the elements regardless of how they are
  * spaced. Holes are reported as a single `holeRun` event (`end` exclusive). Return `false` from
@@ -47,13 +54,14 @@ const HOLE_BUDGET_BEFORE_KEYS = 256;
 export function walkArrayIndices(
 	arr: readonly unknown[],
 	visit: (event: ArrayIndexWalkEvent) => false | undefined,
+	present: IndexPresence = isEnumerable,
 ): void {
 	const len = arr.length;
 	let i = 0;
 	let elements = 0;
 	let holes = 0;
 	while (i < len) {
-		if (isEnumerable(arr, i)) {
+		if (present(arr, i)) {
 			if (visit({ kind: "index", index: i }) === false) return;
 			i++;
 			elements++;
@@ -61,7 +69,7 @@ export function walkArrayIndices(
 		}
 		const holeStart = i;
 		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + elements;
-		while (i < len && !isEnumerable(arr, i) && holes < holeLimit) {
+		while (i < len && !present(arr, i) && holes < holeLimit) {
 			i++;
 			holes++;
 		}
@@ -89,13 +97,17 @@ export function walkArrayIndices(
 export function walkArray(
 	arr: readonly unknown[],
 	visit: (event: ArrayWalkEvent) => false | undefined,
+	present: IndexPresence = isEnumerable,
 ): void {
-	walkArrayIndices(arr, (event) =>
-		visit(
-			event.kind === "index"
-				? { kind: "value", index: event.index, value: arr[event.index] }
-				: event,
-		),
+	walkArrayIndices(
+		arr,
+		(event) =>
+			visit(
+				event.kind === "index"
+					? { kind: "value", index: event.index, value: arr[event.index] }
+					: event,
+			),
+		present,
 	);
 }
 
@@ -111,23 +123,33 @@ const HUGE_SPARSE_SLACK = 1024;
  * holes. Counts via {@link walkArrayIndices}, stopping early for a dense array as soon as its own
  * indices prove it cannot qualify.
  */
-function isHugeSparse(arr: readonly unknown[]): boolean {
+function isHugeSparse(
+	arr: readonly unknown[],
+	present: IndexPresence,
+): boolean {
 	const len = arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	// own > (len - SLACK) / 2  =>  len < 2 * own + SLACK, so the final test is false: stop there.
 	const denseOwn = (len - HUGE_SPARSE_SLACK) / 2;
 	let own = 0;
-	walkArrayIndices(arr, (ev) => {
-		if (ev.kind !== "index") return;
-		own++;
-		if (own > denseOwn) return false;
-	});
+	walkArrayIndices(
+		arr,
+		(ev) => {
+			if (ev.kind !== "index") return;
+			own++;
+			if (own > denseOwn) return false;
+		},
+		present,
+	);
 	return len > 2 * own + HUGE_SPARSE_SLACK;
 }
 
 /** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
-export function assertNotHugeSparse(arr: readonly unknown[]): void {
-	if (isHugeSparse(arr)) {
+export function assertNotHugeSparse(
+	arr: readonly unknown[],
+	present: IndexPresence = isEnumerable,
+): void {
+	if (isHugeSparse(arr, present)) {
 		throw new RangeError("sparse array too large");
 	}
 }

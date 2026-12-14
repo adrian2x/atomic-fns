@@ -1,4 +1,8 @@
-import { assertNotHugeSparse, walkArray } from "../../internal/sparse.ts";
+import {
+	assertNotHugeSparse,
+	walkArray,
+	hasArrayIndex,
+} from "../../internal/sparse.ts";
 
 function isIterable(x: unknown): x is Iterable<unknown> {
 	if (x == null) return false;
@@ -33,7 +37,7 @@ export function iteratesAsArray(value: unknown): value is unknown[] {
  */
 export function arrayFromIterable<T>(value: unknown): T[] {
 	const it = requireIterable<T>(value);
-	if (iteratesAsArray(it)) assertNotHugeSparse(it);
+	if (iteratesAsArray(it)) assertNotHugeSparse(it, hasArrayIndex);
 	const out: T[] = [];
 	for (const x of it) out.push(x);
 	return out;
@@ -48,7 +52,7 @@ export function arrayFromIterableMap<U>(
 	mapFn: (item: unknown, index: number) => U,
 ): U[] {
 	const it = requireIterable(value);
-	if (iteratesAsArray(it)) assertNotHugeSparse(it);
+	if (iteratesAsArray(it)) assertNotHugeSparse(it, hasArrayIndex);
 	const out: U[] = [];
 	let i = 0;
 	for (const x of it) {
@@ -67,11 +71,15 @@ export function forEachArrayElement<T>(
 	arr: T[],
 	visit: (value: T, index: number) => boolean | undefined,
 ): void {
-	walkArray(arr, (ev) => {
-		const result =
-			ev.kind === "value"
-				? visit(ev.value as T, ev.index)
-				: visit(undefined as T, ev.start);
-		return result === false ? false : undefined;
-	});
+	walkArray(
+		arr,
+		(ev) => {
+			const result =
+				ev.kind === "value"
+					? visit(ev.value as T, ev.index)
+					: visit(undefined as T, ev.start);
+			return result === false ? false : undefined;
+		},
+		hasArrayIndex,
+	);
 }

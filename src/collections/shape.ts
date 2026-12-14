@@ -1,5 +1,5 @@
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
-import { walkArray } from "../internal/sparse.ts";
+import { walkArray, hasArrayIndex } from "../internal/sparse.ts";
 
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
@@ -68,12 +68,16 @@ export type Visit = (
  */
 export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
 	let stopped = false;
-	walkArray(arr, (event) => {
-		if (event.kind === "value" && visit(event.value, event.index) === true) {
-			stopped = true;
-			return false;
-		}
-	});
+	walkArray(
+		arr,
+		(event) => {
+			if (event.kind === "value" && visit(event.value, event.index) === true) {
+				stopped = true;
+				return false;
+			}
+		},
+		hasArrayIndex,
+	);
 	return stopped;
 }
 
