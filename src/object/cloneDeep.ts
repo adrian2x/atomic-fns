@@ -18,9 +18,9 @@ import {
 import { isEnumerable } from "../internal/keys.ts";
 import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
 import {
+	ArrayIndexCursor,
 	growArray,
 	isCanonicalArrayIndex,
-	walkArrayIndices,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
@@ -58,8 +58,20 @@ const VIEW_CONSTRUCTORS = new Map<string, TypedArrayConstructor>([
 	["BigUint64Array", BigUint64Array],
 ]);
 
-/** Which own enumerable keys {@link copyKeys} copies besides symbols. */
-type StringKeys = "all" | "non-index" | "none";
+type CopyMode = "all" | "array" | "map" | "set" | "regexp" | "symbols";
+type CloneSteps = Generator<object, void, unknown>;
+
+interface CloneFrame {
+	readonly parent: CloneFrame | undefined;
+	readonly out: object;
+	readonly steps: CloneSteps | undefined;
+	readonly resumeView: (() => CloneFrame) | undefined;
+}
+
+interface PendingView {
+	readonly src: ArrayBufferView;
+	readonly name: string | undefined;
+}
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
 	const proto: unknown = Object.getPrototypeOf(out);
@@ -81,24 +93,88 @@ function defineValue(out: object, key: PropertyKey, value: unknown): void {
 	});
 }
 
-function copyKeys(
+function isObject(value: unknown): value is object {
+	return value !== null && typeof value === "object";
+}
+
+// Each suspension keeps the current read or iterator open until its child is copied.
+function* copyContents(
 	src: object,
 	out: object,
 	copies: Copies,
-	strings: StringKeys,
-): void {
+	mode: CopyMode,
+): CloneSteps {
+	switch (mode) {
+		case "array": {
+			const list = src as unknown[];
+			const array = out as unknown[];
+			const length = list.length;
+			const indices = new ArrayIndexCursor(list, list.length);
+			for (
+				let index = indices.nextOwnIndex();
+				index !== undefined;
+				index = indices.nextOwnIndex()
+			) {
+				const value = list[index];
+				defineValue(array, index, isObject(value) ? yield value : value);
+			}
+			if (array.length < length)
+				growArray(array, length, Object.keys(array).length);
+			break;
+		}
+		case "map":
+			for (const [key, value] of mapEntries.call(src) as MapIterator<
+				[unknown, unknown]
+			>) {
+				mapSet.call(
+					out as Map<unknown, unknown>,
+					key,
+					isObject(value) ? yield value : value,
+				);
+			}
+			break;
+		case "set":
+			for (const value of setValues.call(src) as SetIterator<unknown>) {
+				setAdd.call(out as Set<unknown>, isObject(value) ? yield value : value);
+			}
+			break;
+		case "regexp": {
+			const lastIndex: unknown = (src as RegExp).lastIndex;
+			(out as RegExp).lastIndex = (
+				isObject(lastIndex) ? yield lastIndex : lastIndex
+			) as number;
+			copies.set(src, out);
+			break;
+		}
+	}
+
 	const record = src as Record<PropertyKey, unknown>;
-	if (strings !== "none") {
+	if (mode !== "symbols") {
 		for (const key of Object.keys(src)) {
-			if (strings === "non-index" && isCanonicalArrayIndex(key)) continue;
-			defineValue(out, key, cloneValue(record[key], copies));
+			if (mode === "array" && isCanonicalArrayIndex(key)) continue;
+			const value = record[key];
+			defineValue(out, key, isObject(value) ? yield value : value);
 		}
 	}
 	for (const sym of Object.getOwnPropertySymbols(src)) {
 		if (!isEnumerable(src, sym)) continue;
-		defineValue(out, sym, cloneValue(record[sym], copies));
+		const value = record[sym];
+		defineValue(out, sym, isObject(value) ? yield value : value);
 	}
 }
+
+// Keep internal continuations private even if a getter patches the generator prototype.
+const stepsPrototype = Object.getPrototypeOf(
+	copyContents.prototype,
+) as CloneSteps;
+const advanceSteps: (
+	steps: CloneSteps,
+	value: unknown,
+) => IteratorResult<object, void> = Function.prototype.call.bind(
+	stepsPrototype.next,
+);
+const throwIntoSteps: (steps: CloneSteps, error: unknown) => unknown =
+	Function.prototype.call.bind(stepsPrototype.throw);
 
 function withPrototype<T extends object>(out: T, src: object): T {
 	const proto = Object.getPrototypeOf(src) as object | null;
@@ -106,21 +182,31 @@ function withPrototype<T extends object>(out: T, src: object): T {
 	return out;
 }
 
-function finish<T extends object>(
+function registerFrame(
 	src: object,
-	out: T,
+	out: object,
 	copies: Copies,
-	strings: StringKeys,
-): T {
+	parent: CloneFrame | undefined,
+	mode: CopyMode = "all",
+	resumeView?: () => CloneFrame,
+): CloneFrame {
 	copies.set(src, out);
-	copyKeys(src, out, copies, strings);
-	return out;
+	return {
+		parent,
+		out,
+		steps: copyContents(src, out, copies, mode),
+		resumeView,
+	};
 }
 
-function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
-	const buffers = (copies.buffers ??= new Map());
-	const known = buffers.get(src);
-	if (known !== undefined) return known;
+function completedFrame(
+	out: object,
+	parent: CloneFrame | undefined,
+): CloneFrame {
+	return { parent, out, steps: undefined, resumeView: undefined };
+}
+
+function copyBufferBytes(src: ArrayBufferLike): ArrayBufferLike {
 	const bytes = bytesOf(src);
 	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
@@ -141,21 +227,52 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	}
 	// Shared memory can grow between allocation and copying.
 	new Uint8Array(out).set(bytes.subarray(0, length));
-	withPrototype(out, src);
+	return withPrototype(out, src);
+}
+
+function openBuffer(
+	src: ArrayBufferLike,
+	copies: Copies,
+	parent: CloneFrame | undefined,
+	view?: PendingView,
+): CloneFrame {
+	const buffers = (copies.buffers ??= new Map());
+	const known = buffers.get(src);
+	if (known !== undefined) {
+		return view === undefined
+			? completedFrame(known, parent)
+			: openView(view, known, copies, parent);
+	}
+	const out = copyBufferBytes(src);
 	buffers.set(src, out);
 	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
 	const tag = nativeTag(src);
-	return tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]"
-		? finish(src, out, copies, "all")
-		: out;
+	if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+		return registerFrame(
+			src,
+			out,
+			copies,
+			parent,
+			"all",
+			view === undefined
+				? undefined
+				: () => openView(view, out, copies, parent),
+		);
+	}
+	return view === undefined
+		? completedFrame(out, parent)
+		: openView(view, out, copies, parent);
 }
 
-function cloneView(src: ArrayBufferView, copies: Copies): unknown {
-	const name = typedArrayName(src);
-	const buffer = cloneBuffer(viewBuffer(src), copies);
+function openView(
+	{ src, name }: PendingView,
+	buffer: ArrayBufferLike,
+	copies: Copies,
+	parent: CloneFrame | undefined,
+): CloneFrame {
 	// The buffer's own keys can lead back to this view, in which case it has already been copied.
-	const known = copies.get(src);
-	if (known !== undefined) return known;
+	const known = copies.get(src) as object | undefined;
+	if (known !== undefined) return completedFrame(known, parent);
 	let offset = 0;
 	let byteLength = 0;
 	try {
@@ -180,68 +297,54 @@ function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 			Math.floor(byteLength / ctor.BYTES_PER_ELEMENT),
 		);
 	}
-	return finish(src, withPrototype(out, src), copies, "none");
+	return registerFrame(src, withPrototype(out, src), copies, parent, "symbols");
 }
 
-function cloneValue(value: unknown, copies: Copies): unknown {
-	if (value === null || typeof value !== "object") return value;
-	const known = copies.get(value);
-	if (known !== undefined) return known;
-	const src = value;
+function openFrame(
+	src: object,
+	copies: Copies,
+	parent?: CloneFrame,
+): CloneFrame {
 	enterDepth();
 	try {
 		switch (kindOf(src)) {
 			case "plain":
-				return finish(
+				return registerFrame(
 					src,
 					Object.create(Object.getPrototypeOf(src) as object | null),
 					copies,
-					"all",
+					parent,
 				);
-			case "array": {
-				const list = src as unknown[];
-				const out = withPrototype([] as unknown[], src);
-				copies.set(src, out);
-				const length = list.length;
-				walkArrayIndices(list, (event) => {
-					if (event.kind === "index")
-						defineValue(
-							out,
-							event.index,
-							cloneValue(list[event.index], copies),
-						);
-				});
-				if (out.length < length)
-					growArray(out, length, Object.keys(out).length);
-				copyKeys(src, out, copies, "non-index");
-				return out;
-			}
-			case "map": {
-				const out = withPrototype(new Map<unknown, unknown>(), src);
-				copies.set(src, out);
-				for (const [key, value] of mapEntries.call(src) as MapIterator<
-					[unknown, unknown]
-				>) {
-					mapSet.call(out, key, cloneValue(value, copies));
-				}
-				copyKeys(src, out, copies, "all");
-				return out;
-			}
-			case "set": {
-				const out = withPrototype(new Set<unknown>(), src);
-				copies.set(src, out);
-				for (const value of setValues.call(src) as SetIterator<unknown>) {
-					setAdd.call(out, cloneValue(value, copies));
-				}
-				copyKeys(src, out, copies, "all");
-				return out;
-			}
+			case "array":
+				return registerFrame(
+					src,
+					withPrototype([], src),
+					copies,
+					parent,
+					"array",
+				);
+			case "map":
+				return registerFrame(
+					src,
+					withPrototype(new Map(), src),
+					copies,
+					parent,
+					"map",
+				);
+			case "set":
+				return registerFrame(
+					src,
+					withPrototype(new Set(), src),
+					copies,
+					parent,
+					"set",
+				);
 			case "date":
-				return finish(
+				return registerFrame(
 					src,
 					withPrototype(new Date(dateTime.call(src)), src),
 					copies,
-					"all",
+					parent,
 				);
 			case "regexp": {
 				const re = src as RegExp;
@@ -249,30 +352,82 @@ function cloneValue(value: unknown, copies: Copies): unknown {
 					new RegExp(regexpSource(re), regexpFlags(re)),
 					src,
 				);
-				copies.set(src, out);
-				out.lastIndex = cloneValue(re.lastIndex, copies) as number;
-				return finish(src, out, copies, "all");
+				return registerFrame(src, out, copies, parent, "regexp");
 			}
 			case "buffer":
-				return cloneBuffer(src as ArrayBuffer | SharedArrayBuffer, copies);
-			case "view":
-				return cloneView(src as ArrayBufferView, copies);
+				return openBuffer(src as ArrayBufferLike, copies, parent);
+			case "view": {
+				const view = src as ArrayBufferView;
+				const name = typedArrayName(view);
+				return openBuffer(viewBuffer(view), copies, parent, {
+					src: view,
+					name,
+				});
+			}
 			case "boxed": {
 				const primitive = unbox(src);
 				const out = withPrototype(Object(primitive) as object, src);
 				// A String wrapper lists one index key per character; only its symbol keys are copied.
-				return finish(
+				return registerFrame(
 					src,
 					out,
 					copies,
-					typeof primitive === "string" ? "none" : "all",
+					parent,
+					typeof primitive === "string" ? "symbols" : "all",
 				);
 			}
 			default:
-				return src;
+				return completedFrame(src, parent);
 		}
-	} finally {
+	} catch (error) {
 		exitDepth();
+		throw error;
+	}
+}
+
+function cloneValue(value: unknown, copies: Copies): unknown {
+	if (!isObject(value)) return value;
+	const known = copies.get(value);
+	if (known !== undefined) return known;
+	let frame = openFrame(value, copies);
+	let result: unknown;
+	try {
+		for (;;) {
+			const step =
+				frame.steps === undefined
+					? undefined
+					: advanceSteps(frame.steps, result);
+			if (step !== undefined && !step.done) {
+				result = copies.get(step.value);
+				if (result === undefined) frame = openFrame(step.value, copies, frame);
+				continue;
+			}
+			if (frame.resumeView !== undefined) {
+				// Backing metadata runs at the view's depth, then view creation resumes.
+				frame = frame.resumeView();
+				continue;
+			}
+			result = frame.out;
+			exitDepth();
+			if (frame.parent === undefined) return result;
+			frame = frame.parent;
+		}
+	} catch (error) {
+		for (
+			let pending: CloneFrame | undefined = frame;
+			pending !== undefined;
+			pending = pending.parent
+		) {
+			if (pending.steps !== undefined) {
+				try {
+					throwIntoSteps(pending.steps, error);
+				} catch {
+					// An abrupt child copy closes any enclosing iterator with the original error.
+				}
+			}
+			exitDepth();
+		}
+		throw error;
 	}
 }
 
