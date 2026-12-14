@@ -6,9 +6,66 @@ import {
 	entries,
 	FrozenSet,
 	hash,
+	includes,
+	isEmpty,
 	isEqual,
+	size,
 	values,
 } from "../../src/index.ts";
+
+it.each(["has", "getPrototypeOf"] as const)(
+	"traverses a record proxy with a throwing %s trap",
+	(trap) => {
+		const proxy = new Proxy(
+			{ x: 1 },
+			{
+				[trap]() {
+					throw new Error(`unexpected ${trap} trap`);
+				},
+			},
+		);
+		expect(entries(proxy)).toEqual([["x", 1]]);
+	},
+);
+
+it("traverses a native Set after its prototype is removed", () => {
+	const set = Object.setPrototypeOf(new Set(["x"]), null);
+	expect(includes(set, "x")).toBe(true);
+	expect(entries(set)).toEqual([["x", "x"]]);
+	expect(isEmpty(set)).toBe(false);
+	expect(size(set)).toBe(1);
+});
+
+it("traverses and clones a native Map after its prototype is removed", () => {
+	const map = Object.setPrototypeOf(new Map([["k", 1]]), null);
+	expect.soft(entries(map)).toEqual([["k", 1]]);
+	const copy = cloneDeep(map);
+	expect(Object.getPrototypeOf(copy)).toBeNull();
+	expect(Map.prototype.get.call(copy, "k")).toBe(1);
+});
+
+it("clones native buffer bytes after its prototype is removed", () => {
+	const buffer = Object.setPrototypeOf(new Uint8Array([5]).buffer, null);
+	const copy = cloneDeep(buffer);
+	expect(Object.getPrototypeOf(copy)).toBeNull();
+	expect([...new Uint8Array(copy)]).toEqual([5]);
+});
+
+it.each([
+	["cloneDeep", cloneDeep],
+	["hash", hash],
+] as const)(
+	"%s walks a record proxy with a throwing has trap",
+	(_name, walk) => {
+		const record = { x: 1 };
+		const proxy = new Proxy(record, {
+			has() {
+				throw new Error("unexpected has trap");
+			},
+		});
+		expect(walk(proxy)).toEqual(walk(record));
+	},
+);
 
 it("recognizes native maps and sets by their slots across realms and tags", () => {
 	const map = runInNewContext('new Map([["key", 1]])') as Map<string, number>;
@@ -51,6 +108,19 @@ it("clones a tagged growable SharedArrayBuffer with its native geometry", () => 
 	expect(new Uint8Array(copy)[0]).toBe(5);
 });
 
+it("clones resizable ArrayBuffer geometry from native slots", () => {
+	const buffer = new ArrayBuffer(2, { maxByteLength: 8 });
+	new Uint8Array(buffer).set([5, 6]);
+	Object.defineProperties(buffer, {
+		resizable: { value: false },
+		maxByteLength: { value: 2 },
+	});
+	const copy = cloneDeep(buffer);
+	expect(copy.byteLength).toBe(2);
+	copy.resize(8);
+	expect([...new Uint8Array(copy)]).toEqual([5, 6, 0, 0, 0, 0, 0, 0]);
+});
+
 it("clones typed array and DataView geometry from native slots", () => {
 	const buffer = new Uint8Array([0, 5, 6]).buffer;
 	const typed = Object.defineProperties(new Uint8Array(buffer, 1, 1), {
@@ -78,13 +148,31 @@ it("uses native set size for equality and hashing", () => {
 	expect(hash(full)).toBe(hash(same));
 });
 
+it("uses native Map size for equality and hashing despite a custom tag", () => {
+	const full = Object.defineProperties(new Map([["x", 1]]), {
+		[Symbol.toStringTag]: { value: "custom" },
+		size: { value: 0 },
+	});
+	const empty = new Map<string, number>();
+	const same = new Map([["x", 1]]);
+	expect.soft(size(full)).toBe(1);
+	expect.soft(isEqual(empty, full)).toBe(false);
+	expect.soft(isEqual(full, empty)).toBe(false);
+	expect.soft(isEqual(full, same)).toBe(true);
+	expect.soft(isEqual(same, full)).toBe(true);
+	expect(hash(full)).toBe(hash(same));
+});
+
 it("uses native float view length for equality, hashing and traversal", () => {
 	const view = Object.defineProperty(new Float32Array([5]), "length", {
 		value: 0,
 	});
 	const same = new Float32Array([5]);
-	expect(isEqual(view, new Float32Array())).toBe(false);
+	const empty = new Float32Array();
+	expect(isEqual(view, empty)).toBe(false);
+	expect(isEqual(empty, view)).toBe(false);
 	expect(isEqual(view, same)).toBe(true);
+	expect(isEqual(same, view)).toBe(true);
 	expect(hash(view)).toBe(hash(same));
 	expect(values(view)).toEqual([5]);
 });
@@ -104,9 +192,12 @@ it("skips failing native slot probes for ordinary records and Dates", () => {
 				},
 			});
 		}
-		const { entries, hash } = await import(process.argv[1]);
+		const { entries, hash, includes, size } = await import(process.argv[1]);
 		assert.deepEqual(entries(record), [["x", 1]]);
 		assert.equal(hash(date), hash(new Date(1)));
+		assert.equal(probes, 0);
+		assert.equal(size(record), 1);
+		assert.equal(includes(record, 1), true);
 		assert.equal(probes, 0);
 	`;
 	execFileSync(

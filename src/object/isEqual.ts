@@ -1,5 +1,5 @@
 import { sameValueZero } from "../internal/compare.ts";
-import { setSize, typedArrayLength } from "../internal/intrinsics.ts";
+import { mapSize, setSize, typedArrayLength } from "../internal/intrinsics.ts";
 import {
 	ERROR_LOCATION_KEYS,
 	enumerableKeys,
@@ -204,7 +204,7 @@ function mapsEqual(
 	b: Map<unknown, unknown>,
 	session: Session,
 ): boolean {
-	if (a.size !== b.size) return false;
+	if (mapSize(a) !== mapSize(b)) return false;
 	for (const [key, value] of Map.prototype.entries.call(a)) {
 		if (!Map.prototype.has.call(b, key)) return false;
 		if (!equalValues(value, Map.prototype.get.call(b, key), key, session))

@@ -70,22 +70,32 @@ export type Kind =
 	| "boxed"
 	| "other";
 
+function untaggedObjectTag(value: object): string | undefined {
+	try {
+		if (Symbol.toStringTag in value) return undefined;
+	} catch {
+		return undefined;
+	}
+	return Object.prototype.toString.call(value);
+}
+
 export function kindOf(value: object): Kind {
 	if (Array.isArray(value)) return "array";
 	if (ArrayBuffer.isView(value)) return "view";
 	// Slot checks come before reading a custom tag, but ordinary records and Dates skip them.
-	const tagged = Symbol.toStringTag in value;
-	if (!tagged && isPlainObject(value)) return "plain";
-	const untaggedKind = tagged
-		? undefined
-		: Object.prototype.toString.call(value);
-	if (untaggedKind === "[object Date]") return "date";
+	const untaggedTag = untaggedObjectTag(value);
+	if (untaggedTag === "[object Date]") return "date";
+	if (
+		untaggedTag === "[object Object]" &&
+		Object.getPrototypeOf(value) !== null &&
+		isPlainObject(value)
+	)
+		return "plain";
 	if (isMap(value)) return "map";
 	if (isSet(value)) return "set";
 	if (isArrayBuffer(value) || isSharedArrayBuffer(value)) return "buffer";
-	const tag = untaggedKind ?? Object.prototype.toString.call(value);
-	if (tag === "[object Object]" && tagged && isPlainObject(value))
-		return "plain";
+	const tag = untaggedTag ?? Object.prototype.toString.call(value);
+	if (tag === "[object Object]" && isPlainObject(value)) return "plain";
 	switch (tag) {
 		case "[object Date]":
 			return "date";

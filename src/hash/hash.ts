@@ -1,4 +1,4 @@
-import { setSize, typedArrayLength } from "../internal/intrinsics.ts";
+import { mapSize, setSize, typedArrayLength } from "../internal/intrinsics.ts";
 import { enumerableKeys, ERROR_LOCATION_KEYS } from "../internal/keys.ts";
 import {
 	bytesOf,
@@ -199,7 +199,7 @@ class Unfolding {
 						finish(mix(memberHash(k), this.of(v, below))),
 					);
 				}
-				return mix(mix(Tag.Map, (value as Map<unknown, unknown>).size), sum);
+				return mix(mix(Tag.Map, mapSize(value)), sum);
 			}
 			case "error":
 				return this.#error(value as Error, below);
