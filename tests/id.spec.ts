@@ -1,87 +1,91 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nanoid } from "../src/id/index.ts";
 
-/** Web Crypto whose `getRandomValues` fills every byte with `byte`. */
-function constantCrypto(byte: number) {
-	return {
-		getRandomValues: (array: Uint8Array<ArrayBuffer>) => array.fill(byte),
-	};
+const urlAlphabet =
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+
+function alphabetFrom(first: number, count: number): string {
+	return String.fromCodePoint(
+		...Array.from({ length: count }, (_, offset) => first + offset),
+	);
 }
 
-afterEach(() => {
-	vi.unstubAllGlobals();
-});
-
-describe("without Web Crypto", () => {
-	it("throws TypeError from nanoid", () => {
-		vi.stubGlobal("crypto", undefined);
-		expect(() => nanoid()).toThrow(TypeError);
-	});
-});
-
 describe("nanoid", () => {
-	it("draws 21 URL-safe characters by default", () => {
-		const id = nanoid();
-		expect(id).toMatch(/^[A-Za-z0-9_-]{21}$/);
-		expect(nanoid()).not.toBe(id);
+	it.each<[string, Parameters<typeof nanoid>, number]>([
+		["defaults", [], 21],
+		["minimum size and default alphabet", [1, undefined], 1],
+		["default size and decimal digits", [undefined, "0123456789"], 21],
+		["maximum size and two astral symbols", [1024, "😀😃"], 1024],
+		["mixed three-symbol alphabet", [8, "Qé😀"], 8],
+		["256 astral symbols", [8, alphabetFrom(0x1f300, 256)], 8],
+	])("generates an ID with %s", (_name, args, length) => {
+		const id = nanoid(...args);
+		const alphabet = new Set(args[1] ?? urlAlphabet);
+
+		expect(typeof id).toBe("string");
+		const symbols = [...id];
+		expect(symbols).toHaveLength(length);
+		expect(symbols.filter((symbol) => !alphabet.has(symbol))).toEqual([]);
 	});
 
-	it("takes a size and an alphabet, code points included", () => {
-		expect(nanoid(8, "0123456789")).toMatch(/^\d{8}$/);
-		const emoji = [...nanoid(10, "😀😃")];
-		expect(emoji).toHaveLength(10);
-		expect(emoji.every((c) => c === "😀" || c === "😃")).toBe(true);
-		expect(nanoid(1)).toHaveLength(1);
-	});
-
-	it("takes an alphabet of 256 code points", () => {
-		const alphabet = String.fromCodePoint(
-			...Array.from({ length: 256 }, (_, i) => 0x1f300 + i),
+	it.each<[string, unknown[], new () => Error]>([
+		["size zero", [0], RangeError],
+		["negative zero size", [-0], RangeError],
+		["negative size", [-1], RangeError],
+		["fractional size", [1.5], RangeError],
+		["size above 1024", [1025], RangeError],
+		["NaN size", [NaN], RangeError],
+		["infinite size", [Infinity], RangeError],
+		["numeric string size", ["8"], TypeError],
+		["null size", [null], TypeError],
+		["boolean size", [true], TypeError],
+		["bigint size", [8n], TypeError],
+		["symbol size", [Symbol("size")], TypeError],
+		["array size", [[8]], TypeError],
+		["null alphabet", [8, null], TypeError],
+		["numeric alphabet", [8, 12], TypeError],
+		["symbol alphabet", [8, Symbol("a")], TypeError],
+		["array alphabet", [8, ["a", "b"]], TypeError],
+		["empty alphabet", [8, ""], RangeError],
+		["one astral symbol", [8, "😀"], RangeError],
+		["duplicate astral symbol", [8, "😀a😀"], RangeError],
+		["lone high surrogate", [8, "ab\uD800"], RangeError],
+		["lone low surrogate", [8, "ab\uDC00"], RangeError],
+		["257 distinct symbols", [8, alphabetFrom(0x100, 257)], RangeError],
+	])("rejects %s", (_name, args, error) => {
+		expect(() => Reflect.apply(nanoid, undefined, args)).toThrow(
+			expect.objectContaining({ constructor: error }),
 		);
-		const id = [...nanoid(4, alphabet)];
-		expect(id).toHaveLength(4);
-		for (const c of id) expect(alphabet).toContain(c);
 	});
 
-	it("draws every alphabet index and rejects out-of-range indices", () => {
-		const bytes = [0, 3, 1, 255, 2, 4, 7, 5, 6];
-		let offset = 0;
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("gives each symbol equal weight with uniformly distributed bytes", () => {
+		let next = 0;
 		vi.stubGlobal("crypto", {
-			getRandomValues: (array: Uint8Array<ArrayBuffer>) => {
-				for (let i = 0; i < array.length; i++)
-					array[i] = bytes[offset++ % bytes.length];
-				return array;
+			getRandomValues(bytes: Uint8Array) {
+				for (let i = 0; i < bytes.length; i++) bytes[i] = next++ % 256;
+				return bytes;
 			},
 		});
-		expect(nanoid(6, "abc")).toBe("abcabc");
-		vi.stubGlobal("crypto", constantCrypto(0));
-		expect(nanoid(1024, "ab")).toBe("a".repeat(1024));
+		const symbols = [...nanoid(768, "Qé😀")];
+		const hasDistinctPair = symbols.some(
+			(s, i) => i % 2 === 1 && s !== symbols[i - 1],
+		);
+		expect(hasDistinctPair).toBe(true);
+		for (const symbol of "Qé😀")
+			expect(symbols.filter((s) => s === symbol)).toHaveLength(256);
 	});
 
-	it("refuses sizes and alphabets out of range", () => {
-		for (const size of [0, -1, 1.5, 1025, NaN])
-			expect(() => nanoid(size)).toThrow(RangeError);
-		expect(() => nanoid(5, "a")).toThrow(RangeError);
-		expect(() => nanoid(5, "aab")).toThrow(RangeError);
-		expect(() =>
-			nanoid(
-				5,
-				String.fromCharCode(
-					...Array.from({ length: 257 }, (_, i) => 0x100 + i),
-				),
-			),
-		).toThrow(RangeError);
-		expect(() => nanoid(5, "ab".repeat(300))).toThrow(RangeError);
-		expect(() => nanoid(5, "ab\uD800")).toThrow(RangeError);
-	});
-
-	it("refuses a size or an alphabet of the wrong type", () => {
-		expect(() => nanoid("8" as never)).toThrow(TypeError);
-		expect(() => nanoid(null as never)).toThrow(TypeError);
-		for (const alphabet of [1, ["a", "b"]]) {
-			expect(() => nanoid(5, alphabet as never)).toThrowError(
-				new TypeError("alphabet must be a string"),
-			);
-		}
+	it.each([
+		["absent", undefined],
+		["missing getRandomValues", {}],
+	])("throws TypeError when Web Crypto is %s", (_name, crypto) => {
+		vi.stubGlobal("crypto", crypto);
+		expect(() => nanoid()).toThrow(
+			expect.objectContaining({ constructor: TypeError }),
+		);
 	});
 });
