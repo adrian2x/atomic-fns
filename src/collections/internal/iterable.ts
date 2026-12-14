@@ -43,8 +43,13 @@ export function withIterator<T>(
 	};
 }
 
-/** Retain the iterator after validation and guard native iteration on huge sparse arrays. */
+/** Retain the iterator after validation. */
 export function requireIterable<T>(value: unknown): Iterable<T> {
+	return withIterator(value, requireIteratorMethod<T>(value));
+}
+
+/** Retain the iterator after validation and guard native iteration on huge sparse arrays. */
+export function checkedIterable<T>(value: unknown): Iterable<T> {
 	const method = requireIteratorMethod<T>(value);
 	if (Array.isArray(value) && isArrayIterator(method))
 		assertNotHugeSparse(value, hasArrayIndex);
@@ -58,7 +63,7 @@ export function requireIterable<T>(value: unknown): Iterable<T> {
  * huge sparse arrays, both before allocating.
  */
 export function arrayFromIterable<T>(value: unknown): T[] {
-	return Array.from(requireIterable<T>(value));
+	return Array.from(checkedIterable<T>(value));
 }
 
 /**
@@ -69,7 +74,7 @@ export function arrayFromIterableMap<U>(
 	value: unknown,
 	mapFn: (item: unknown, index: number) => U,
 ): U[] {
-	return Array.from(requireIterable(value), mapFn);
+	return Array.from(checkedIterable(value), mapFn);
 }
 
 /**

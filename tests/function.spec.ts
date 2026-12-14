@@ -999,6 +999,23 @@ describe("flow and compose", () => {
 		expect(compose(steps)(2)).toBe(5);
 	});
 
+	it.each([
+		["flow", flow],
+		["compose", compose],
+	] as const)(
+		"%s reads stage arrays before validating stages",
+		(_name, pipeline) => {
+			const failure = new RangeError("stage source");
+			const stages = [(x: number) => x];
+			stages[Symbol.iterator] = () => {
+				throw failure;
+			};
+			expect(() =>
+				pipeline(null as unknown as (x: number) => number, stages),
+			).toThrow(failure);
+		},
+	);
+
 	it("flow and compose refuse holes in a nested array", () => {
 		const add1 = (x: number) => x + 1;
 		const sparse = new Array<(x: number) => number>(3);

@@ -206,9 +206,10 @@ it("constructs Deque, Trie and SplayTree with one iterator lookup", () => {
 	expect(values(once(7))).toEqual([7]);
 });
 
-it("rejects native iteration on a huge foreign array before reading indices", () => {
+it("preserves constructor behavior for huge foreign arrays", () => {
+	// A non-enumerable index beyond the sparse walk's hole budget requires native iteration.
 	const sparse = runInNewContext(
-		"Object.defineProperty(Array(2 ** 25), 0, { get() { throw new Error('read index'); } })",
+		"Object.defineProperty(Array(2 ** 25), 1024, { get() { throw new Error('read index'); } })",
 	) as [number, number][];
 	for (const construct of [
 		() => new Heap(sparse),
@@ -217,9 +218,7 @@ it("rejects native iteration on a huge foreign array before reading indices", ()
 		() => new Deque(sparse),
 	])
 		expect(construct).toThrow(tooLarge);
-	expect([
-		...new FrozenSet(runInNewContext("Array(2 ** 25)") as number[]),
-	]).toEqual([undefined]);
+	expect(() => new FrozenSet(sparse)).toThrow("read index");
 });
 
 it("guards or consumes the same resolved iterator in Deque and FrozenSet", () => {
@@ -276,4 +275,22 @@ describe("forEachArrayElement", () => {
 		});
 		expect(seen).toEqual([1, 2]);
 	});
+});
+
+it("leaves non-materializing constructors on their ordinary iterator path", () => {
+	expect(() => new Trie(new Array<string>(2 ** 25))).toThrow(TypeError);
+	expect(() => new SplayTree(new Array<[number, number]>(2 ** 25))).toThrow(
+		TypeError,
+	);
+
+	const marker = new Error("read first item");
+	const source = Object.defineProperty(hugeSparse(), 0, {
+		get() {
+			throw marker;
+		},
+	});
+	expect(() => new Trie(source as unknown as string[])).toThrow(marker);
+	expect(() => new SplayTree(source as unknown as [number, number][])).toThrow(
+		marker,
+	);
 });
