@@ -2,13 +2,14 @@ import {
 	dateTime,
 	mapEntries,
 	mapSize,
+	nativeTag,
+	readWrapper,
 	regexpFlags,
 	regexpSource,
 	setSize,
 	setValues,
 	typedArrayElementCount,
 	typedArrayName,
-	unbox,
 } from "../internal/intrinsics.ts";
 import { enumerableKeys, ERROR_LOCATION_KEYS } from "../internal/keys.ts";
 import {
@@ -155,7 +156,8 @@ class Unfolding {
 	}
 
 	#object(value: object, levels: number): number {
-		const kind = contentKindOf(value);
+		const tag = nativeTag(value);
+		const kind = contentKindOf(value, tag);
 		if (levels === 0) return CONTENT_TAGS[kind];
 		const below = levels - 1;
 		switch (kind) {
@@ -179,7 +181,7 @@ class Unfolding {
 			case "view":
 				return this.#view(value as ArrayBufferView);
 			case "boxed":
-				return mix(Tag.Boxed, memberHash(unbox(value)));
+				return mix(Tag.Boxed, memberHash(readWrapper(value, tag)));
 			case "plain":
 				return this.#record(value, below);
 			case "array":
@@ -237,16 +239,22 @@ class Unfolding {
 	#array(value: unknown[], below: number, tag: number): number {
 		let sum = 0;
 		const length = value.length;
-		walkArrayIndices(
-			value,
-			(ev) => {
-				if (ev.kind !== "index") return;
-				const item = value[ev.index];
-				if (item !== undefined)
-					sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
-			},
-			hasArrayIndex,
-		);
+		const addIndex = (index: number) => {
+			const item = value[index];
+			if (item !== undefined)
+				sum = addUnordered(sum, finish(mix(index, this.of(item, below))));
+		};
+		let index = 0;
+		while (index < length && index in value) addIndex(index++);
+		if (index < length) {
+			walkArrayIndices(
+				value,
+				(event) => {
+					if (event.kind === "index") addIndex(event.index);
+				},
+				{ start: index, present: hasArrayIndex },
+			);
+		}
 		return mix(mix(tag, length), sum);
 	}
 

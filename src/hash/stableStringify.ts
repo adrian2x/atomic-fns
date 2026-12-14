@@ -1,5 +1,4 @@
 import { unbox } from "../internal/intrinsics.ts";
-import { untaggedObjectTag } from "../internal/kind.ts";
 import { assertNotHugeSparse } from "../internal/sparse.ts";
 import { Ancestors, guardDepth } from "../internal/walk.ts";
 
@@ -22,10 +21,6 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 	}
 	if (typeof value !== "object" || value === null || Array.isArray(value))
 		return value;
-	// Untagged Number, String and Boolean wrappers report their own tag, so records skip the slot
-	// probes, each of which throws for a non-wrapper. As in 2.0, an untagged BigInt wrapper with a
-	// replaced prototype reads as a record.
-	if (untaggedObjectTag(value) === "[object Object]") return value;
 	const primitive = unbox(value, "json");
 	// JSON coerces number and string wrappers, but reads boolean and bigint slots directly.
 	if (typeof primitive === "number") return +(value as Number);

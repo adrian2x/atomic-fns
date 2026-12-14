@@ -1,7 +1,7 @@
 import {
 	arrayBufferMaxByteLength,
 	arrayBufferResizable,
-	isSharedArrayBuffer,
+	isSharedBuffer,
 	mapEntries,
 	regexpFlags,
 	regexpSource,
@@ -60,6 +60,10 @@ if (typeof Float16Array === "function") {
 type StringKeys = "all" | "non-index" | "none";
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
+	if (!(key in out)) {
+		(out as Record<PropertyKey, unknown>)[key] = value;
+		return;
+	}
 	Object.defineProperty(out, key, {
 		value,
 		enumerable: true,
@@ -104,13 +108,16 @@ function finish<T extends object>(
 	return out;
 }
 
+const clonedBuffers = new WeakSet<object>();
+
 function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	const known = copies.get(src);
-	if (known !== undefined) return known as ArrayBufferLike;
+	if (known !== undefined && clonedBuffers.has(known as object))
+		return known as ArrayBufferLike;
 	const bytes = bytesOf(src);
 	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
-	if (SharedBuffer !== undefined && isSharedArrayBuffer(src)) {
+	if (SharedBuffer !== undefined && isSharedBuffer(src)) {
 		out = new SharedBuffer(
 			length,
 			sharedArrayBufferGrowable?.(src)
@@ -127,7 +134,10 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	}
 	// Shared memory can grow between allocation and copying.
 	new Uint8Array(out).set(bytes.subarray(0, length));
-	return finish(src, withPrototype(out, src), copies, "all");
+	clonedBuffers.add(out);
+	withPrototype(out, src);
+	// An untagged buffer reached before its view was already copied as a record; keep that copy.
+	return known === undefined ? finish(src, out, copies, "all") : out;
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {

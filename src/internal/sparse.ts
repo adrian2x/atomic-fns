@@ -13,7 +13,8 @@ export function hasArrayIndex(arr: readonly unknown[], index: number): boolean {
 
 /** ECMAScript canonical array index name (0 .. 2^32-2). */
 export function isCanonicalArrayIndex(key: string): boolean {
-	return /^(0|[1-9]\d*)$/.test(key) && Number(key) <= 0xffff_fffe;
+	const index = Number(key) >>> 0;
+	return index !== 0xffff_ffff && String(index) === key;
 }
 
 /** Own enumerable array indices in the interval, in the order returned by `Object.keys`. */

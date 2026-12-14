@@ -1,11 +1,16 @@
 import { sameValueZero } from "../internal/compare.ts";
-import { mapSize, setSize } from "../internal/intrinsics.ts";
-import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
+import {
+	mapSize,
+	nativeTag,
+	setSize,
+	typedArrayLength,
+} from "../internal/intrinsics.ts";
 import {
 	type Collection,
 	type CollectionKey,
 	type CollectionValue,
 	eachEntry,
+	eachIterableOrRecord,
 } from "./shape.ts";
 
 /**
@@ -92,16 +97,22 @@ export function entries<C extends Collection>(
  * ```
  */
 export function size(collection: Collection): number {
-	if (typeof collection === "object" && collection !== null) {
+	let n = 0;
+	const count = () => {
+		n++;
+	};
+	if (
+		typeof collection === "object" &&
+		collection !== null &&
+		!Array.isArray(collection)
+	) {
 		const length = typedArrayLength(collection);
 		if (length !== undefined) return length;
-		if (isMap(collection)) return mapSize(collection);
-		if (isSet(collection)) return setSize(collection);
-	}
-	let n = 0;
-	eachEntry(collection, () => {
-		n++;
-	});
+		const tag = nativeTag(collection);
+		if (tag === "[object Map]") return mapSize(collection);
+		if (tag === "[object Set]") return setSize(collection);
+		eachIterableOrRecord(collection, count);
+	} else eachEntry(collection, count);
 	return n;
 }
 
@@ -149,6 +160,11 @@ export function includes<C extends Collection>(
 export function includes(collection: Collection, value: unknown): boolean {
 	if (typeof collection === "string")
 		return collection.includes(value as string);
-	if (isSet(collection)) return Set.prototype.has.call(collection, value);
+	if (
+		typeof collection === "object" &&
+		collection !== null &&
+		nativeTag(collection) === "[object Set]"
+	)
+		return Set.prototype.has.call(collection, value);
 	return eachEntry(collection, (v) => sameValueZero(v, value));
 }

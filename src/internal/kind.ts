@@ -2,21 +2,12 @@
  * The built-in kinds a deep walk handles, including values from other realms.
  */
 
-import {
-	isArrayBuffer,
-	isDate,
-	isMap,
-	isRegExp,
-	isSet,
-	isSharedArrayBuffer,
-	typedArrayName,
-	unbox,
-	viewBytes,
-} from "./intrinsics.ts";
+import { nativeTag, typedArrayName, viewBytes } from "./intrinsics.ts";
+import { isObjectPrototype } from "./objectPrototype.ts";
 import { isError } from "../is/isError.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 
-export { isMap, isSet, unbox } from "./intrinsics.ts";
+export { unbox } from "./intrinsics.ts";
 
 /**
  * Identify arguments by their object tag, including across realms.
@@ -48,16 +39,6 @@ export type Kind =
 	| "boxed"
 	| "other";
 
-/** `Object.prototype.toString` for an object without a `Symbol.toStringTag`, else `undefined`. */
-export function untaggedObjectTag(value: object): string | undefined {
-	try {
-		if (Symbol.toStringTag in value) return undefined;
-	} catch {
-		return undefined;
-	}
-	return Object.prototype.toString.call(value);
-}
-
 export function kindOf(value: object): Kind {
 	const kind = contentKindOf(value);
 	return kind === "error" || kind === "arguments" ? "other" : kind;
@@ -69,25 +50,39 @@ export type ContentKind = Kind | "error" | "arguments";
 /**
  * The {@link ContentKind} of `value`: the kind by which `isEqual` compares and `hash` hashes it.
  */
-export function contentKindOf(value: object): ContentKind {
-	if (Array.isArray(value)) return "array";
-	if (ArrayBuffer.isView(value)) return "view";
-	// Ordinary records and Dates skip failing native slot probes.
-	const tag = untaggedObjectTag(value);
-	if (tag === "[object Date]") return "date";
-	if (
-		tag === "[object Object]" &&
-		Object.getPrototypeOf(value) !== null &&
-		isPlainObject(value)
-	)
-		return "plain";
-	// Native slots survive prototype changes and take precedence over a property tag.
-	if (isDate(value)) return "date";
-	if (isMap(value)) return "map";
-	if (isSet(value)) return "set";
-	if (isArrayBuffer(value) || isSharedArrayBuffer(value)) return "buffer";
-	if (isRegExp(value)) return "regexp";
-	if (unbox(value) !== value) return "boxed";
+export function contentKindOf(
+	value: object,
+	tag = nativeTag(value),
+): ContentKind {
+	switch (tag) {
+		case "[object Array]":
+			return "array";
+		case "[object View]":
+			return "view";
+		case "[object Object]": {
+			const proto = Object.getPrototypeOf(value) as object | null;
+			return proto === null || isObjectPrototype(proto) ? "plain" : "other";
+		}
+		case "[object Map]":
+			return "map";
+		case "[object Set]":
+			return "set";
+		case "[object Date]":
+			return "date";
+		case "[object RegExp]":
+			return "regexp";
+		case "[object ArrayBuffer]":
+		case "[object SharedArrayBuffer]":
+			return "buffer";
+		case "[object Number]":
+		case "[object String]":
+		case "[object Boolean]":
+		case "[object BigInt]":
+		case "[object Symbol]":
+			return "boxed";
+		case "[object Arguments]":
+			return "arguments";
+	}
 	if (isError(value)) return "error";
 	if (isPlainObject(value)) return "plain";
 	return isArguments(value) ? "arguments" : "other";
