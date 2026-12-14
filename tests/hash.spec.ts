@@ -124,10 +124,21 @@ describe("hashString", () => {
 		expect(hashString("a")).toBe(0xe40c292c);
 		expect(hashString("foobar")).toBe(0xbf9cf968);
 		for (const str of [
+			"\u0000",
+			"\u007f",
+			"\u0080",
 			"\u00e9",
 			"\u0100",
+			"\u07ff",
+			"\u0800",
 			"\u20ac",
+			"\ud7ff",
+			"\ue000",
+			"\uffff",
+			"\u{10000}",
 			"\u{1f600}",
+			"\u{10ffff}",
+			"a\u00e9\u4e2d\u{1f600}z",
 			"a\ud800b",
 			"\udc00",
 			"x\ud83d",

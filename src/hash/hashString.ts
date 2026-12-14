@@ -26,6 +26,10 @@ export function hashString(str: string): number {
 	// it encounters, and an allocation per call made it about five times slower.
 	for (let i = 0; i < str.length; i++) {
 		let code = str.charCodeAt(i);
+		if (code < 0x80) {
+			state = step(state, code);
+			continue;
+		}
 		if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
 			const low = str.charCodeAt(i + 1);
 			if (low >= 0xdc00 && low <= 0xdfff) {
@@ -34,9 +38,7 @@ export function hashString(str: string): number {
 			}
 		}
 		if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-		if (code < 0x80) {
-			state = step(state, code);
-		} else if (code < 0x800) {
+		if (code < 0x800) {
 			state = step(state, 0xc0 | (code >> 6));
 			state = step(state, 0x80 | (code & 0x3f));
 		} else if (code < 0x10000) {
