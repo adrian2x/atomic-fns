@@ -18,7 +18,7 @@ import {
 	contentKindOf,
 	isFloatView,
 } from "../internal/kind.ts";
-import { hasArrayIndex, walkArrayIndices } from "../internal/sparse.ts";
+import { walkArrayIndices } from "../internal/sparse.ts";
 import { hashString } from "./hashString.ts";
 
 /** Number of levels below the root that a hash reads; deeper structure counts only by its kind. */
@@ -185,9 +185,9 @@ class Unfolding {
 			case "plain":
 				return this.#record(value, below);
 			case "array":
-				return this.#array(value as unknown[], below, Tag.Array);
+				return this.#array(value as ArrayLike<unknown>, below, Tag.Array);
 			case "arguments":
-				return this.#array(value as unknown as unknown[], below, Tag.Arguments);
+				return this.#array(value as ArrayLike<unknown>, below, Tag.Arguments);
 			case "map": {
 				let sum = 0;
 				for (const [k, v] of mapEntries.call(value)) {
@@ -236,20 +236,19 @@ class Unfolding {
 	}
 
 	/** `undefined` and holes add nothing, since `isEqual` treats a hole as equal to `undefined`. */
-	#array(value: unknown[], below: number, tag: number): number {
+	#array(value: ArrayLike<unknown>, below: number, tag: number): number {
 		let sum = 0;
 		const length = value.length;
-		walkArrayIndices(
-			value,
-			(ev) => {
-				if (ev.kind !== "index") return;
-				const item = value[ev.index];
-				if (item !== undefined)
-					sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
-			},
-			hasArrayIndex,
+		walkArrayIndices(value, (ev) => {
+			if (ev.kind !== "index") return;
+			const item = value[ev.index];
+			if (item !== undefined)
+				sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
+		});
+		return mix(
+			mix(tag, typeof length === "bigint" ? memberHash(length) : length),
+			sum,
 		);
-		return mix(mix(tag, length), sum);
 	}
 
 	#view(value: ArrayBufferView): number {
@@ -266,9 +265,8 @@ class Unfolding {
  * Structural hash, consistent with `isEqual`: whenever `isEqual(a, b)` is true, `hash(a)` equals
  * `hash(b)`, so values can be bucketed before they are compared. It reads the kinds `isEqual`
  * compares by content (plain objects, arrays, `Map`, `Set`, Dates, RegExps, buffers, typed arrays,
- * boxed primitives, errors and `arguments`), ignoring key order. Each array counts inherited and
- * non-enumerable indices until its walk switches to own enumerable keys to skip long gaps.
- * Holes hash like `undefined`. Class instances, functions,
+ * boxed primitives, errors and `arguments`), ignoring key order. Arrays and `arguments` use
+ * own enumerable indexed values. Holes hash like `undefined`. Class instances, functions,
  * unregistered symbols and `Map` keys or `Set` members that are objects hash by identity, which
  * holds only for the life of the process. Not cryptographic, and not resistant to keys crafted to
  * collide.

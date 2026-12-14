@@ -3,20 +3,39 @@ import { describe, expect, it } from "vitest";
 import { entries, FrozenSet, hash, isEqual } from "../../src/index.ts";
 
 describe("FrozenSet", () => {
-	it("retains the indexed values visited by the published 2.0 constructor", () => {
-		const source = new Array<number>(1_000);
-		Object.setPrototypeOf(
-			source,
-			Object.create(Array.prototype, {
-				1: { value: 2 },
-				800: { value: 8 },
-			}),
-		);
-		Object.defineProperty(source, 2, { value: 3 });
-		Object.defineProperty(source, 900, { value: 9 });
-		source[999] = 4;
-		expect([...new FrozenSet(source)]).toEqual([undefined, 2, 3, 4]);
+	it("treats a non-enumerable array element as undefined", () => {
+		const source = Object.defineProperty(Array(1), 0, { value: 5 });
+		expect([...new FrozenSet(source)]).toEqual([undefined]);
 	});
+
+	it.each(["local", "foreign"])(
+		"reads only own enumerable indices of a %s native array",
+		(realm) => {
+			const source =
+				realm === "local"
+					? new Array<number>(2 ** 25)
+					: (runInNewContext("Array(2 ** 25)") as number[]);
+			const unreadable = {
+				get: () => {
+					throw new Error("read an ignored index");
+				},
+			};
+			Object.setPrototypeOf(
+				source,
+				Object.create(Object.getPrototypeOf(source), {
+					1: unreadable,
+					800: unreadable,
+				}),
+			);
+			Object.defineProperties(source, {
+				0: { enumerable: true, get: () => 1 },
+				2: unreadable,
+				900: unreadable,
+				999: { enumerable: true, get: () => 4 },
+			});
+			expect([...new FrozenSet(source)]).toEqual([1, undefined, 4]);
+		},
+	);
 
 	it("holds the distinct items it was built from and is a Set", () => {
 		const fs = new FrozenSet([1, 2, 2, 3]);
@@ -136,11 +155,4 @@ describe("FrozenSet", () => {
 		expect(fs.has(0)).toBe(true);
 		expect(fs.size).toBe(2);
 	});
-});
-
-it("preserves the published iterator behavior for foreign arrays", () => {
-	const source = runInNewContext(
-		'Object.defineProperty(Array(600), "599", { value: "hidden" })',
-	) as string[];
-	expect([...new FrozenSet(source)]).toEqual([undefined, "hidden"]);
 });

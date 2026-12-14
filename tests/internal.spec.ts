@@ -21,7 +21,6 @@ import {
 import {
 	assertNotHugeSparse,
 	growArray,
-	hasArrayIndex,
 	isCanonicalArrayIndex,
 	walkArray,
 	walkArrayIndices,
@@ -231,13 +230,9 @@ describe("sparse arrays", () => {
 			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
 		});
 		const values: unknown[] = [];
-		walkArray(
-			arr,
-			(event) => {
-				if (event.kind === "value") values.push([event.index, event.value]);
-			},
-			hasArrayIndex,
-		);
+		walkArray(arr, (event) => {
+			if (event.kind === "value") values.push([event.index, event.value]);
+		});
 		expect(values).toEqual([
 			[300, 1],
 			[301, 2],
@@ -287,21 +282,17 @@ describe("sparse arrays", () => {
 		(length) => {
 			const arr = sparse(length, { 300: 1, 301: 2, 400: 3 });
 			const result: unknown[] = [];
-			walkArray(
-				arr,
-				(event) => {
-					if (event.kind !== "value") return;
-					if (event.index === 300) {
-						Reflect.deleteProperty(arr, 301);
-						arr[400] = 9;
-						arr[302] = 4;
-						arr[length - 1] = 5;
-						if (length === 500) arr[length] = 6;
-					}
-					result.push([event.index, event.value]);
-				},
-				hasArrayIndex,
-			);
+			walkArray(arr, (event) => {
+				if (event.kind !== "value") return;
+				if (event.index === 300) {
+					Reflect.deleteProperty(arr, 301);
+					arr[400] = 9;
+					arr[302] = 4;
+					arr[length - 1] = 5;
+					if (length === 500) arr[length] = 6;
+				}
+				result.push([event.index, event.value]);
+			});
 			expect(result).toEqual([
 				[300, 1],
 				[400, 9],

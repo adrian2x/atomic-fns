@@ -1,5 +1,5 @@
 import { type Comparator, defaultCompare } from "../internal/compare.ts";
-import { assertNotHugeSparse, hasArrayIndex } from "../internal/sparse.ts";
+import { assertNotHugeSparse } from "../internal/sparse.ts";
 
 /**
  * Check the search bounds and return the exclusive end: `hi` clamped to the length of `array`, or
@@ -156,7 +156,7 @@ export function insort<T>(
 	hi?: number,
 ): T[] {
 	const end = searchBounds(array, lo, hi);
-	assertNotHugeSparse(array, hasArrayIndex);
+	assertNotHugeSparse(array);
 	Array.prototype.splice.call(
 		array,
 		search(array, value, compareFn, lo, end, "right"),
@@ -191,7 +191,7 @@ export function insortLeft<T>(
 	hi?: number,
 ): T[] {
 	const end = searchBounds(array, lo, hi);
-	assertNotHugeSparse(array, hasArrayIndex);
+	assertNotHugeSparse(array);
 	Array.prototype.splice.call(
 		array,
 		search(array, value, compareFn, lo, end, "left"),

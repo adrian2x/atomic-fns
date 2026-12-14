@@ -193,60 +193,53 @@ describe("hash", () => {
 		}
 	});
 
-	it.each([0, 2, 300])("observes the same indices at index %i", (index) => {
-		const length = index + 1;
-		const prototype = Object.create(Array.prototype, { [index]: { value: 5 } });
-		const array = () => Object.setPrototypeOf(Array(length), prototype);
-		const inherited = array();
-		const hole = new Proxy(array(), {
-			has: (target, key) => key !== String(index) && Reflect.has(target, key),
-		});
-		const explicit = Object.defineProperty(array(), index, {
-			value: undefined,
-			enumerable: true,
-		});
-		const hidden = Object.defineProperty(array(), index, { value: 5 });
-		const visible = Object.defineProperty(array(), index, {
-			value: 5,
-			enumerable: true,
-		});
-		const equalToVisible =
-			index < 256 ? [visible, hidden, inherited] : [visible];
-		const equalToHole =
-			index < 256 ? [hole, explicit] : [hole, explicit, hidden, inherited];
-
-		for (const group of [equalToVisible, equalToHole]) {
-			for (const a of group) {
-				for (const b of group) {
+	it.each([0, 2, 300])(
+		"treats hidden indices as holes at index %i",
+		(index) => {
+			const length = index + 1;
+			const hole = Array(length);
+			const explicit = sparse(length, { [index]: undefined });
+			const hidden = Object.defineProperty(Array(length), index, { value: 5 });
+			const visible = sparse(length, { [index]: 5 });
+			const equivalent = [hole, explicit, hidden];
+			for (const a of equivalent) {
+				for (const b of equivalent) {
 					expect(isEqual(a, b)).toBe(true);
 					expect(hash(a)).toBe(hash(b));
 				}
+				expect(isEqual(a, visible)).toBe(false);
+				expect(isEqual(visible, a)).toBe(false);
 			}
-		}
-		for (const a of equalToVisible) {
-			for (const b of equalToHole) {
-				expect(isEqual(a, b)).toBe(false);
-				expect(isEqual(b, a)).toBe(false);
+		},
+	);
+
+	it("keeps indexed values consistent when only one operand skips the gap", () => {
+		for (const enumerable of [false, true]) {
+			const [a, b] = [Array(257), sparse(257, { 0: undefined })];
+			for (const value of [a, b])
+				Object.defineProperty(value, 256, { value: 5, enumerable });
+			const expected = enumerable ? sparse(257, { 256: 5 }) : Array(257);
+			for (const value of [a, b]) {
+				expect(isEqual(value, expected)).toBe(true);
+				expect(isEqual(expected, value)).toBe(true);
+				expect(hash(value)).toBe(hash(expected));
 			}
 		}
 	});
 
-	it("decides when to skip long gaps independently for each array", () => {
-		const ignored = Object.defineProperty(Array(257), 256, { value: 5 });
-		const counted = Object.defineProperty(Array(257), 256, { value: 5 });
-		counted[0] = undefined;
-		const present = sparse(257, { 256: 5 });
-		const hole = Array(257);
-		for (const [a, b] of [
-			[ignored, hole],
-			[counted, present],
-		]) {
-			expect(isEqual(a, b)).toBe(true);
-			expect(isEqual(b, a)).toBe(true);
-			expect(hash(a)).toBe(hash(b));
-		}
-		expect(isEqual(ignored, counted)).toBe(false);
-		expect(isEqual(counted, ignored)).toBe(false);
+	it("hashes arguments with a BigInt length and own enumerable indexed values", () => {
+		const len = 2n ** 40n;
+		const a = Object.assign(argumentsOf(), { length: len, 300: 5 });
+		const b = Object.assign(argumentsOf(), { length: len });
+		Object.defineProperties(b, {
+			0: { value: 7 },
+			300: { enumerable: true, get: () => 5 },
+			301: { value: 8 },
+		});
+		expectUnsignedHash(a);
+		expect(isEqual(a, b)).toBe(true);
+		expect(isEqual(b, a)).toBe(true);
+		expect(hash(a)).toBe(hash(b));
 	});
 
 	it("hashes native collection sizes without reading overrides", () => {

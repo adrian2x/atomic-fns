@@ -292,8 +292,13 @@ describe("bisect", () => {
 		expect(bisectLeft(new Float64Array([0.5, 1.5, 2.5]), 2)).toBe(2);
 	});
 
-	it("both insorts refuse huge sparse arrays", () => {
-		const hugeSparse = (): number[] => new Array<number>(2 ** 24 + 2048);
+	it("both insorts guard huge sparse arrays by own indices", () => {
+		const hugeSparse = () =>
+			new Proxy(new Array<number>(2 ** 24 + 2048), {
+				has() {
+					throw new Error("unexpected inherited presence check");
+				},
+			});
 		const tooLarge = new RangeError("sparse array too large");
 		expect(() => insort(hugeSparse(), 1)).toThrow(tooLarge);
 		expect(() => insortLeft(hugeSparse(), 1)).toThrow(tooLarge);

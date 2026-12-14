@@ -88,9 +88,9 @@ describe("isEqual", () => {
 
 	it("stops at a leading mismatch without scanning the dense operand", () => {
 		const dense = new Proxy([1, 2, 3], {
-			has(target, key) {
+			getOwnPropertyDescriptor(target, key) {
 				if (key === "1") throw new Error("read past mismatch");
-				return Reflect.has(target, key);
+				return Reflect.getOwnPropertyDescriptor(target, key);
 			},
 		});
 		expect(isEqual(Array(3), dense)).toBe(false);
@@ -99,9 +99,9 @@ describe("isEqual", () => {
 	it("stops at a mismatch after a shared hole", () => {
 		const a = sparse(3, { 1: 1 });
 		const b = new Proxy(sparse(3, { 1: 2, 2: 3 }), {
-			has(target, key) {
+			getOwnPropertyDescriptor(target, key) {
 				if (key === "2") throw new Error("late index");
-				return Reflect.has(target, key);
+				return Reflect.getOwnPropertyDescriptor(target, key);
 			},
 		});
 		expect(isEqual(a, b)).toBe(false);
@@ -111,6 +111,99 @@ describe("isEqual", () => {
 		const make = (last: string) => sparse(4_294_967_294, { 0: "x", 4e9: last });
 		expect(isEqual(make("y"), make("y"))).toBe(true);
 		expect(isEqual(make("y"), make("z"))).toBe(false);
+	});
+
+	it.each([0, 300])(
+		"skips masked getters and reads own enumerable getters at index %i",
+		(index) => {
+			class Items extends Array<number> {}
+			const unreadable = {
+				get: () => {
+					throw new Error("read a masked index");
+				},
+			};
+			Object.defineProperty(Items.prototype, index, unreadable);
+			const inherited = new Items(index + 1);
+			const hidden = Object.defineProperty(
+				new Items(index + 1),
+				index,
+				unreadable,
+			);
+			const visible = Object.defineProperty(new Items(index + 1), index, {
+				enumerable: true,
+				get: () => 5,
+			});
+			const five = Object.defineProperty(new Items(index + 1), index, {
+				enumerable: true,
+				value: 5,
+			});
+			const explicit = Object.defineProperty(new Items(index + 1), index, {
+				enumerable: true,
+				value: undefined,
+			});
+
+			for (const masked of [inherited, hidden]) {
+				expect(isEqual(masked, explicit)).toBe(true);
+				expect(isEqual(explicit, masked)).toBe(true);
+				expect(isEqualWith(masked, explicit, () => undefined)).toBe(true);
+				expect(hash(masked)).toBe(hash(explicit));
+			}
+			expect(isEqual(visible, five)).toBe(true);
+			expect(hash(visible)).toBe(hash(five));
+			expect(isEqual(visible, sparse(index + 1, { [index]: 5 }))).toBe(false);
+		},
+	);
+
+	it.each([0, 300])(
+		"rechecks the right index after reading the left getter at index %i",
+		(index) => {
+			const right = sparse(index + 1, { [index]: 5 });
+			const left = Object.defineProperty(Array(index + 1), index, {
+				enumerable: true,
+				get() {
+					Object.defineProperty(right, index, {
+						enumerable: false,
+						get() {
+							throw new Error("read a newly hidden index");
+						},
+					});
+					return undefined;
+				},
+			});
+			expect(isEqual(left, right)).toBe(true);
+		},
+	);
+
+	it("selects a missing index once before reading the pair", () => {
+		const right = new Proxy(Array(1), {
+			getOwnPropertyDescriptor(target, key) {
+				const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+				if (key === "0") target[0] = 7;
+				return descriptor;
+			},
+		});
+		expect(isEqual([undefined], right)).toBe(true);
+		expect(right[0]).toBe(7);
+		expect(isEqual([undefined], right)).toBe(false);
+	});
+
+	it("rechecks the left index after probing the right descriptor", () => {
+		const prototype = Object.create(Array.prototype, {
+			0: {
+				get() {
+					throw new Error("read a newly inherited index");
+				},
+			},
+		});
+		const left = Object.setPrototypeOf([undefined], prototype);
+		const right = new Proxy(Object.setPrototypeOf([undefined], prototype), {
+			getOwnPropertyDescriptor(target, key) {
+				if (key === "0") Reflect.deleteProperty(left, key);
+				return Reflect.getOwnPropertyDescriptor(target, key);
+			},
+		});
+		expect(isEqual(left, right)).toBe(true);
+		expect(Object.hasOwn(left, 0)).toBe(false);
 	});
 
 	it("compares Maps by key membership, then value", () => {
@@ -284,6 +377,40 @@ describe("isEqual", () => {
 		expect(isEqual(args(1), [1])).toBe(false);
 		expect(isEqual(args(1), { 0: 1 })).toBe(false);
 	});
+
+	it.each([0, 300])(
+		"ignores hidden and inherited arguments accessors at index %i",
+		(index) => {
+			function args() {
+				// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
+				return arguments;
+			}
+			const unreadable = {
+				get: () => {
+					throw new Error("read a masked arguments index");
+				},
+			};
+			const prototype = Object.create(Object.prototype, {
+				[index]: unreadable,
+			});
+			const make = () =>
+				Object.setPrototypeOf(
+					Object.assign(args(), { length: index + 1 }),
+					prototype,
+				);
+			const inherited = make();
+			const hidden = Object.defineProperty(make(), index, unreadable);
+			const explicit = Object.defineProperty(make(), index, {
+				value: undefined,
+				enumerable: true,
+			});
+			for (const masked of [hidden, inherited]) {
+				expect(isEqual(masked, explicit)).toBe(true);
+				expect(isEqual(explicit, masked)).toBe(true);
+				expect(hash(masked)).toBe(hash(explicit));
+			}
+		},
+	);
 
 	it("compares sparse arguments objects whose length is a BigInt", () => {
 		const args = function () {

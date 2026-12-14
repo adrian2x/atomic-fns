@@ -268,7 +268,8 @@ source, flags and `lastIndex`, using SameValueZero for `lastIndex`. Errors compa
 `message`, own `cause` and `errors`, and own enumerable properties, excluding `stack` and
 JavaScriptCore's `line`, `column` and `sourceURL`.
 
-Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
+Equality and hashing use only own enumerable indices in arrays and `arguments`. A hole,
+an inherited index or a non-enumerable index is equivalent to `undefined` at that index.
 
 A `Map` compares key membership and then values; a `Set` compares membership. Both match keys or
 members with SameValueZero, so object keys and members match by identity. Other class instances also
@@ -445,9 +446,9 @@ const commands = new Trie(["open", "open-recent", "save"]);
 [...commands.withPrefix("open")]; // ["open", "open-recent"]
 ```
 
-`FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`. Its array
-shortcut for the local built-in iterator uses indexed presence before switching to own enumerable keys for long stretches of
-holes, adding `undefined` at the first hole. Arrays with a custom iterator follow that iterator.
+`FrozenSet` is a `Set` whose `add`, `delete` and `clear` methods throw `TypeError`. For arrays
+using a built-in array iterator from any realm, it reads own enumerable indices and adds
+`undefined` at the first hole. Arrays with a custom iterator follow that iterator.
 
 ```ts
 import { FrozenSet } from "atomic-fns/collections";

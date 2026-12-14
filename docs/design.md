@@ -98,7 +98,15 @@ The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampli
 
 `hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`), `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does) and `digest(algorithm, data)` (hex string over `crypto.subtle`; throws `TypeError` when `crypto.subtle` is missing).
 
-Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
+Array and `arguments` equality and hashing use own enumerable indices. Inherited and
+non-enumerable indices count as holes, and a hole equals `undefined` at the same index.
+Indexed walks test presence as they go until they encounter enough holes to snapshot the
+remaining own enumerable indices. They visit those indices in numeric order, checking that
+each is still present and reading its current value. Equality selects both sides of an
+index before reading either value and skips selected indices that become hidden or are
+deleted. Equality and hashing require stable inputs for consistent results across calls.
+Sparse guards also count only own enumerable indices. Ordinary array operations, iterable
+materialization and JSON serialization use their usual indexed reads.
 
 ### `atomic-fns/encoding`
 
@@ -118,7 +126,7 @@ The encoders accept buffers, views and UTF-8 strings, and Base64 supports the ba
 
 This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with range queries, `at`, `rank` and O(1) `clone`), `SortedSet`, `SplayTree`, `Heap`, `Deque`, `LRUCache`, `Trie` and `FrozenSet`, along with `bisect`, `bisectLeft`, `bisectRight`, `insort`, `insortLeft` and `binarySearch`. Each sorted structure takes an optional comparator (defaulting to rule 4). `Heap`, `Deque` and `FrozenSet` use SameValueZero for membership. These structures follow native `Map`/`Set` method names where the concept matches (`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach`, `[Symbol.iterator]`). `Deque` is indexed like an array, so it follows Array's method names instead (`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)`, `includes`), with `keys` returning indices and no `has` or `delete`. The shared base classes are internal.
 
-`SortedMap` read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for `k` entries in a nonempty range. `FrozenSet` uses indexed presence before switching to own enumerable keys across long stretches of holes, adding `undefined` at the first hole. It honors custom iterators.
+`SortedMap` read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for `k` entries in a nonempty range. For arrays using a built-in array iterator from any realm, `FrozenSet` walks the initial length directly, reads own enumerable indices and adds `undefined` at the first hole. It honors custom iterators.
 
 ## Repository
 

@@ -212,16 +212,29 @@ describe("Deque", () => {
 		);
 	});
 
-	it("checks huge sparse array presence without reading index descriptors", () => {
-		const source = new Proxy(new Array<number>(2 ** 24 + 1), {
+	it("checks own descriptors before reading values from a huge sparse array", () => {
+		const array = new Array<number>(2 ** 24 + 1);
+		Object.setPrototypeOf(
+			array,
+			Object.create(Array.prototype, {
+				0: {
+					get() {
+						throw new Error("read inherited index");
+					},
+				},
+			}),
+		);
+		let checkedFirstIndex = false;
+		const source = new Proxy(array, {
 			getOwnPropertyDescriptor(target, key) {
-				if (key === "0") throw new Error("index descriptor read");
+				if (key === "0") checkedFirstIndex = true;
 				return Reflect.getOwnPropertyDescriptor(target, key);
 			},
 		});
 		expect(() => new Deque(source)).toThrow(
 			new RangeError("sparse array too large"),
 		);
+		expect(checkedFirstIndex).toBe(true);
 	});
 
 	it("reads an array through its own Symbol.iterator, even a huge sparse one", () => {
