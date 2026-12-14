@@ -117,6 +117,9 @@ property is an own data property on a plain object or array. Both also refuse in
 segments. A final `constructor` or `prototype` segment is an exception for `set`: it writes an own
 data property, but refuses an existing own accessor or non-writable property.
 
+`unset` returns `false` for a string's own indices and `length`, including when the string is
+reached through an object path. A missing property on a primitive returns `true`.
+
 ### Pick, copy, merge and match
 
 `pick` and `omit` keep or remove paths. `pickBy` and `omitBy` select properties by a predicate.
@@ -133,8 +136,9 @@ pick(user, "address.city"); // { address: { city: "Oslo" } }
 omit(user, "password"); // { name: "Alex", address: { city: "Oslo", postcode: "0150" } }
 ```
 
-For objects, `omit` copies own enumerable string and symbol keys; for arrays, it copies elements
-along with own enumerable symbol keys.
+`omit` copies own enumerable string and symbol properties as own data properties. Arrays keep
+their length and holes, including holes left by omitted elements. You can omit named or symbol
+properties of arrays or paths within those properties.
 
 `pick` and `omit` return exact `Pick` and `Omit` types under two conditions: the input is a
 non-null, non-array object with no string, numeric or symbol index signature, and you pass a literal

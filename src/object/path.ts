@@ -180,7 +180,8 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * @returns `true` when the property is removed (or was never there); `false` when it could not be
  * deleted, or when the path crosses an inherited step or a `__proto__`, `constructor`, or
  * `prototype` segment that is not an own data property of a plain object or array. An empty path
- * names no property, so nothing is deleted and the result is `true`.
+ * names no property, so nothing is deleted and the result is `true`. A string's own indices and
+ * `length` cannot be deleted, including when the string is reached through an object path.
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts
@@ -194,16 +195,18 @@ export function unset(obj: unknown, path: Path): boolean {
 	if (segments.length === 0) return true;
 	let cur: unknown = obj;
 	for (let i = 0; i < segments.length - 1; i++) {
-		if (!isObjectOrFunction(cur)) return true;
+		if (cur === null || cur === undefined) return true;
+		const base: object = Object(cur);
 		const key = segments[i];
-		if (isUnsafeWrite(cur, key)) return false;
-		if (!Object.hasOwn(cur, key)) return !(key in cur);
-		cur = (cur as Record<PropertyKey, unknown>)[key];
+		if (isUnsafeWrite(base, key)) return false;
+		if (!Object.hasOwn(base, key)) return !(key in base);
+		cur = (base as Record<PropertyKey, unknown>)[key];
 	}
-	if (!isObjectOrFunction(cur)) return true;
 	const key = segments[segments.length - 1];
-	if (isUnsafeWrite(cur, key)) return false;
-	return Reflect.deleteProperty(cur, key);
+	if (cur === null || cur === undefined) return true;
+	const base: object = Object(cur);
+	if (isUnsafeWrite(base, key)) return false;
+	return Reflect.deleteProperty(base, key);
 }
 
 /** An array whose prototype is `Array.prototype` (from this realm or another), not a subclass. */

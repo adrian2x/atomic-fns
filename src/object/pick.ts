@@ -268,6 +268,29 @@ function openOmitChild(
 	return openOmitFrame(value, trie, { frame, key });
 }
 
+function arrayMetadataKeys(source: object): (string | symbol)[] {
+	const keys = Reflect.ownKeys(source);
+	const names = keys.filter(
+		(key) =>
+			typeof key === "string" &&
+			key !== "length" &&
+			!isCanonicalArrayIndex(key) &&
+			isEnumerable(source, key),
+	);
+	return names.concat(
+		keys.filter((key) => typeof key === "symbol" && isEnumerable(source, key)),
+	);
+}
+
+function writeOmitValue(out: object, key: PropertyKey, value: unknown): void {
+	Object.defineProperty(out, key, {
+		value,
+		enumerable: true,
+		writable: true,
+		configurable: true,
+	});
+}
+
 function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
 	const { source, kids } = frame;
 	if (frame.keys === undefined && frame.indices !== undefined) {
@@ -282,22 +305,20 @@ function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
 			const element = source[index];
 			if (child?.kids && isObjectOrFunction(element))
 				return openOmitChild(element, child, frame, index);
-			out[index] = element;
+			writeOmitValue(out, index, element);
 		}
 		if (out.length < length) growArray(out, length, Object.keys(out).length);
-		frame.keys = Object.getOwnPropertySymbols(source).filter((key) =>
-			isEnumerable(source, key),
-		);
+		frame.keys = arrayMetadataKeys(source);
 	}
 	const { keys, out } = frame;
 	while (keys !== undefined && frame.offset < keys.length) {
 		const key = keys[frame.offset++];
 		const child = kids?.get(key);
-		if (child?.leaf) continue;
+		if (child?.leaf || !isEnumerable(source, key)) continue;
 		const element = source[key];
 		if (child?.kids && isObjectOrFunction(element))
 			return openOmitChild(element, child, frame, key);
-		writeKey(out, key, element);
+		writeOmitValue(out, key, element);
 	}
 	return undefined;
 }
@@ -316,11 +337,8 @@ function omitIn(value: object, trie: Trie): object {
 			const out = frame.out;
 			frame = parent?.frame;
 			exitDepth();
-			if (parent !== undefined) {
-				const { key } = parent;
-				if (typeof key === "number") (parent.frame.out as unknown[])[key] = out;
-				else writeKey(parent.frame.out, key, out);
-			}
+			if (parent !== undefined)
+				writeOmitValue(parent.frame.out, parent.key, out);
 		}
 		return root.out;
 	} finally {
@@ -332,11 +350,12 @@ function omitIn(value: object, trie: Trie): object {
 }
 
 /**
- * Returns a copy of `obj` without the values at `paths`. For an object, copies own enumerable
- * string and symbol keys; for an array, copies its elements and own enumerable symbol keys. Plain
- * objects and arrays along each path are also copied so `obj` is never modified; every other value
- * is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples of
- * individual plain keys produce precise result types; union keys and index signatures produce
+ * Returns a copy of `obj` without the values at `paths`. Copies own enumerable string and symbol
+ * properties as own data properties. Arrays keep their length and holes, including holes left by
+ * omitted elements. Paths can also omit named or symbol properties of arrays or their descendants.
+ * Plain objects and arrays along each path are also copied so `obj` is never modified; every other
+ * value is kept by reference. A null-prototype object is copied as a null-prototype object. Tuples
+ * of individual plain keys produce precise result types; union keys and index signatures produce
  * partial results.
  * @param obj A plain object or array.
  * @param paths A path, or a list of paths or keys.

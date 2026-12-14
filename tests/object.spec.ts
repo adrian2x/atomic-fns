@@ -464,11 +464,26 @@ describe("unset", () => {
 		expect(unset(frozen, "a")).toBe(false);
 	});
 
+	it.each(["0", "length", "missing"] as const)(
+		"reports whether a string's %s can be deleted",
+		(key) => {
+			const source = { text: "abc" };
+			const expected = key === "missing";
+			expect(unset(source.text, key)).toBe(expected);
+			expect(unset(source, ["text", key])).toBe(expected);
+			expect(source.text).toBe("abc");
+			expect(unset(3, key)).toBe(true);
+		},
+	);
+
 	test.for(["__proto__", "constructor", "prototype"])(
 		"refuses %s at every position",
 		(key) => {
 			const target = { a: {} };
 
+			expect(unset("abc", [key])).toBe(false);
+			expect(unset({ text: "abc" }, ["text", key])).toBe(false);
+			expect(unset({ text: "abc" }, ["text", key, "x"])).toBe(false);
 			expect(unset(target, [key])).toBe(false);
 			expect(unset(target, [key, "x"])).toBe(false);
 			expect(unset(target, ["a", key])).toBe(false);
@@ -478,6 +493,8 @@ describe("unset", () => {
 	);
 
 	it("never deletes through a prototype-reaching or inherited step", () => {
+		expect(unset("abc", "toString.x")).toBe(false);
+		expect(unset("abc", "0.length")).toBe(false);
 		expect(unset({}, "__proto__.toString")).toBe(false);
 		expect(unset({}, "constructor.prototype.toString")).toBe(false);
 		expect(unset(Object.create({ a: { b: 1 } }), "a.b")).toBe(false);
@@ -788,7 +805,10 @@ describe("omit", () => {
 			const out = nested
 				? omit({ child: value }, [["child", dropped]])
 				: omit(value, [dropped]);
-			const expected = Object.assign(array ? [1] : { keep: 1 }, { [kept]: 2 });
+			const expected = Object.assign(
+				array ? Object.assign([1], { named: "not an element" }) : { keep: 1 },
+				{ [kept]: 2 },
+			);
 
 			expect(out).toStrictEqual(nested ? { child: expected } : expected);
 			expect(reads).toBe(1);
@@ -810,6 +830,173 @@ describe("omit", () => {
 			expect(child).toStrictEqual({ keep: 1, drop: 2 });
 		},
 	);
+
+	it("copies array metadata in order and applies terminal and nested omissions", () => {
+		const tag = Symbol("tag");
+		const excluded = Symbol("excluded");
+		const reads: string[] = [];
+		const child = { keep: 1, drop: 2 };
+		const source = Object.assign(sparse(5, { 0: 1 }), { named: 3 });
+		const unreadable = {
+			get() {
+				throw new Error("read omitted or hidden field");
+			},
+		};
+		Object.defineProperties(source, {
+			2: {
+				enumerable: true,
+				get() {
+					reads.push("index");
+					return 4;
+				},
+			},
+			details: {
+				enumerable: true,
+				get() {
+					reads.push("details");
+					return child;
+				},
+			},
+			excluded: { ...unreadable, enumerable: true },
+			hidden: unreadable,
+			3: unreadable,
+			[tag]: {
+				enumerable: true,
+				get() {
+					reads.push("symbol");
+					return child;
+				},
+			},
+			[excluded]: { ...unreadable, enumerable: true },
+		});
+
+		const copy = omit(source, [
+			"0",
+			"length",
+			"excluded",
+			excluded,
+			"details.drop",
+			[tag, "drop"],
+		]);
+
+		expect(reads).toEqual(["index", "details", "symbol"]);
+		expect(Array.isArray(copy)).toBe(true);
+		expect(copy.length).toBe(5);
+		expect(Reflect.ownKeys(copy)).toEqual([
+			"2",
+			"length",
+			"named",
+			"details",
+			tag,
+		]);
+		expect(copy[2]).toBe(4);
+		expect(copy.named).toBe(3);
+		expect(Object.getOwnPropertyDescriptor(copy, "details")).toEqual({
+			value: { keep: 1 },
+			enumerable: true,
+			configurable: true,
+			writable: true,
+		});
+		expect(Object.getOwnPropertyDescriptor(copy, tag)?.value).toEqual({
+			keep: 1,
+		});
+		expect(child).toEqual({ keep: 1, drop: 2 });
+	});
+
+	it("copies array indices and metadata without running inherited setters", () => {
+		const tag = Symbol("tag");
+		const source = sparse(10, { 7: 1, 8: { keep: 2, drop: 3 } });
+		const setter = {
+			configurable: true,
+			set() {
+				throw new Error("inherited setter");
+			},
+		};
+		Object.defineProperties(source, {
+			omitMeta: { value: 4, enumerable: true },
+			[tag]: { value: 5, enumerable: true },
+		});
+		let copy: Partial<typeof source>;
+		Object.defineProperties(Array.prototype, {
+			7: setter,
+			8: setter,
+			omitMeta: setter,
+			[tag]: setter,
+		});
+		try {
+			copy = omit(source, [[8, "drop"]]);
+		} finally {
+			Reflect.deleteProperty(Array.prototype, 7);
+			Reflect.deleteProperty(Array.prototype, 8);
+			Reflect.deleteProperty(Array.prototype, "omitMeta");
+			Reflect.deleteProperty(Array.prototype, tag);
+		}
+		expect(copy.length).toBe(10);
+		expect(copy[7]).toBe(1);
+		expect(copy[8]).toEqual({ keep: 2 });
+		expect(Object.getOwnPropertyDescriptor(copy, "omitMeta")?.value).toBe(4);
+		expect(Object.getOwnPropertyDescriptor(copy, tag)?.value).toBe(5);
+	});
+
+	it("skips array metadata deleted or hidden by an earlier getter", () => {
+		const tag = Symbol("removed");
+		const source = [1];
+		const unreadable = {
+			configurable: true,
+			enumerable: true,
+			get() {
+				throw new Error("read hidden or inherited value");
+			},
+		};
+		Object.defineProperties(source, {
+			first: {
+				enumerable: true,
+				get() {
+					Reflect.deleteProperty(source, "omitRemoved");
+					Reflect.deleteProperty(source, tag);
+					Object.defineProperty(source, "hidden", { enumerable: false });
+					return 2;
+				},
+			},
+			omitRemoved: unreadable,
+			hidden: unreadable,
+			[tag]: unreadable,
+		});
+		let copy: Partial<typeof source>;
+		Object.defineProperties(Array.prototype, {
+			omitRemoved: unreadable,
+			[tag]: unreadable,
+		});
+		try {
+			copy = omit(source, []);
+		} finally {
+			Reflect.deleteProperty(Array.prototype, "omitRemoved");
+			Reflect.deleteProperty(Array.prototype, tag);
+		}
+		expect(Reflect.ownKeys(copy)).toEqual(["0", "length", "first"]);
+	});
+
+	it("defines dangerous array metadata as own data keys", () => {
+		const source = [1];
+		Object.defineProperties(source, {
+			["__proto__"]: { value: { keep: 2, drop: 3 }, enumerable: true },
+			constructor: { value: 4, enumerable: true },
+			prototype: { value: 5, enumerable: true },
+		});
+
+		const copy = omit(source, ["__proto__.drop", "constructor"]);
+		expect(Object.getPrototypeOf(copy)).toBe(Array.prototype);
+		expect(Reflect.ownKeys(copy)).toEqual([
+			"0",
+			"length",
+			"__proto__",
+			"prototype",
+		]);
+		expect(Object.getOwnPropertyDescriptor(copy, "__proto__")?.value).toEqual({
+			keep: 2,
+		});
+		expect(Object.getOwnPropertyDescriptor(copy, "prototype")?.value).toBe(5);
+	});
 
 	it("copies everything but the paths", () => {
 		expect(omit({ a: 1, b: 2, c: 3 }, ["a", "c"])).toEqual({ b: 2 });
