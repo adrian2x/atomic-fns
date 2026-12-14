@@ -418,9 +418,9 @@ export class SortedMap<K = unknown, V = unknown> {
 	 * in traversal order (default `Infinity`). With a zero limit, only the default comparator
 	 * validates the bounds.
 	 * @throws {TypeError} when options are invalid, `limit` is not a number or the comparator
-	 * cannot order the bounds, including `NaN` against a nonnumeric value in default order.
-	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint,
-	 * or when a numeric limit is neither a non-negative integer nor `Infinity`.
+	 * cannot order the bounds.
+	 * @throws {RangeError} when either bound is `NaN` in default order, or when a numeric limit
+	 * is neither a non-negative integer nor `Infinity`.
 	 * @example
 	 * ```ts
 	 * const map = new SortedMap([

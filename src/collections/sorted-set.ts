@@ -156,9 +156,8 @@ export class SortedSet<T = unknown> {
 	 * If a comparison throws, the set stays unchanged. O(k log n) for k values removed
 	 * in a nonempty range.
 	 * @returns The number of values removed.
-	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds,
-	 * including `NaN` against a nonnumeric value in default order.
-	 * @throws {RangeError} when the default comparator compares `NaN` with a number or bigint.
+	 * @throws {TypeError} when options are invalid or the comparator cannot order the bounds.
+	 * @throws {RangeError} when either bound is `NaN` in default order.
 	 * @example
 	 * ```ts
 	 * const ids = new SortedSet([1, 2, 3]);

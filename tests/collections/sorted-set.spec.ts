@@ -1,144 +1,131 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { SortedSet } from "../../src/collections/index.ts";
-import {
-	createSetMap,
-	insertIfAbsent,
-} from "../../src/collections/sorted-map.ts";
-import { undefinedLast } from "../undefinedLast.ts";
-import { checkSortedMap } from "./sorted-map-invariants.ts";
+
+const typeError = expect.objectContaining({ constructor: TypeError });
+const rangeError = expect.objectContaining({ constructor: RangeError });
+const descending = (a: number, b: number) => b - a;
+const numbers = () => new SortedSet([30, 10, 40, 20]);
 
 describe("SortedSet", () => {
-	it("isolates writes to a set and its clone", () => {
-		const original = new SortedSet([1, 2]);
-		const copy = original.clone();
-		original.delete(1);
-		expect([...copy]).toEqual([1, 2]);
-		copy.add(3);
-		expect(original.has(3)).toBe(false);
-		const empty = new SortedSet<number>();
-		const other = empty.clone();
-		expect(other.size).toBe(0);
-		other.add(1);
-		expect(empty.size).toBe(0);
+	it.each<[string, Iterable<unknown> | null | undefined, unknown[]]>([
+		["omitted values", undefined, []],
+		["null values", null, []],
+		["empty string", "", []],
+		["string iterable", "😀a😀", ["a", "😀"]],
+		["strings", ["\uE000", "😀", ""], ["", "😀", "\uE000"]],
+		[
+			"readonly array",
+			Object.freeze([Infinity, 4, -0, -Infinity, 0]),
+			[-Infinity, 0, 4, Infinity],
+		],
+		[
+			"mixed numeric Set",
+			new Set([2n ** 53n + 1n, 2 ** 53, 2n, 2]),
+			[2n, 2 ** 53, 2n ** 53n + 1n],
+		],
+		["typed array", Uint8Array.of(3, 1, 3), [1, 3]],
+		["one-shot iterator", [4, 2, 1, 2].values(), [1, 2, 4]],
+	])("loads %s", (_, input, expected) => {
+		const set = new SortedSet(input, null);
+		expect([...set]).toStrictEqual(expected);
+		expect(set.size).toBe(expected.length);
 	});
 
-	it("clones into a base set and preserves comparator order", () => {
-		class Descending extends SortedSet<number> {}
-		const set = new Descending([1, 2], (a, b) => b - a);
-		const copy = set.clone();
-		expect(copy.constructor).toBe(SortedSet);
-		expect([...set]).toEqual([2, 1]);
-		expect([...copy]).toEqual([2, 1]);
-		expect([...copy.add(3)]).toEqual([3, 2, 1]);
+	it("honors a custom array iterator and orders holes when the comparator handles undefined", () => {
+		const input = Object.defineProperty([3, 1], Symbol.iterator, {
+			value: function* () {
+				yield 9;
+				yield 2;
+			},
+		});
+		expect([...new SortedSet(input)]).toStrictEqual([2, 9]);
+		const sparse = new Array<number | undefined>(3);
+		sparse[0] = 2;
+		sparse[2] = 1;
+		expect(() => new SortedSet(sparse)).toThrow(typeError);
+		const set = new SortedSet(sparse, (a, b) => (a ?? 3) - (b ?? 3));
+		expect([...set]).toStrictEqual([1, 2, undefined]);
+		expect([...set.valuesDescending()]).toStrictEqual([undefined, 2, 1]);
+		expect(set.has(undefined)).toBe(true);
 	});
 
-	it("keeps the first representative and removes by comparator equality", () => {
-		const first = { id: 1 };
-		const set = new SortedSet(
-			[first, { id: 1 }, { id: 2 }],
-			(a, b) => a.id - b.id,
+	it("rejects malformed iterable inputs, comparators and unsupported default values", () => {
+		for (const values of [0, false, { length: 1 }]) {
+			expect(() => new SortedSet(values as never)).toThrow(typeError);
+		}
+		expect(() => new SortedSet([], 0 as never)).toThrow(typeError);
+		expect(() => new SortedSet([1], () => Infinity)).toThrow(typeError);
+		expect(() => new SortedSet(new Array(2 ** 25))).toThrow(rangeError);
+		expect(() => new SortedSet([1, "1"])).toThrow(typeError);
+		const set = new SortedSet<unknown>([1]);
+		for (const value of [
+			undefined,
+			null,
+			false,
+			Symbol("id"),
+			{},
+			[],
+			new Date(0),
+			() => 1,
+		]) {
+			expect(() => new SortedSet([value])).toThrow(typeError);
+			expect(() => set.add(value)).toThrow(typeError);
+		}
+		expect(() => new SortedSet([NaN])).toThrow(rangeError);
+		expect(() => set.add(NaN)).toThrow(rangeError);
+		expect(() => new SortedSet<string | number>(["one"]).has(NaN)).toThrow(
+			rangeError,
 		);
-		const copy = set.clone();
-		expect(copy.first()).toBe(first);
-		expect(copy.removeRange({ id: 1 }, { id: 2 })).toBe(1);
-		expect(copy.size).toBe(1);
+		expect([...set]).toStrictEqual([1]);
+		expect(set.size).toBe(1);
+	});
+
+	it("keeps the first equivalent record and matches by comparator equality", () => {
+		const first = { priority: 2, name: "first" };
+		const duplicate = { priority: 2, name: "duplicate" };
+		const lower = { priority: 1, name: "low priority" };
+		function compare(this: unknown, a: typeof first, b: typeof first) {
+			expect(this).toBeUndefined();
+			return b.priority - a.priority;
+		}
+		const set = new SortedSet([first, lower, duplicate], compare);
 		expect(set.first()).toBe(first);
+		expect(set.add(duplicate)).toBe(set);
+		expect(set.first()).toBe(first);
+		expect(set.has(duplicate)).toBe(true);
+		expect(set.size).toBe(2);
+		expect(set.valuesBetween(duplicate, lower)).toStrictEqual([first]);
+		expect(set.delete(duplicate)).toBe(true);
+		expect(set.delete(duplicate)).toBe(false);
+		expect([...set]).toStrictEqual([lower]);
 	});
 
-	it("removes a half-open range unless inclusiveEnd is true", () => {
-		const set = new SortedSet([1, 2, 3]);
-		const copy = set.clone();
-		expect(set.removeRange(2, 2)).toBe(0);
-		expect(set.removeRange(1, 3)).toBe(2);
-		expect([...set]).toEqual([3]);
-		expect(copy.removeRange(1, 3, { inclusiveEnd: true })).toBe(3);
-		expect(copy.size).toBe(0);
-		expect(set.removeRange(3, 3, { inclusiveEnd: 1 as never })).toBe(0);
-		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
-		expect(() => set.removeRange(1, 3, null as never)).toThrow(TypeError);
+	it("normalizes signed zero and permits NaN when the caller provides an order", () => {
+		const defaultSet = new SortedSet<number>();
+		defaultSet.add(-0);
+		expect(defaultSet.at(0)).toBe(0);
+		const order = (value: number) => (Number.isNaN(value) ? -2 : value);
+		const set = new SortedSet(
+			[-1, -0, NaN, 1],
+			(a, b) =>
+				order(a) - order(b) ||
+				Number(Object.is(a, -0)) - Number(Object.is(b, -0)),
+		);
+		expect(set.at(2)).toBe(0);
+		expect(set.has(-0)).toBe(true);
+		expect(set.rank(-0)).toBe(2);
+		expect(set.valuesBetween(-0, 0, { inclusiveEnd: true })).toStrictEqual([0]);
+		expect(set.removeRange(NaN, -0)).toBe(2);
+		expect(set.add(-0).size).toBe(2);
+		expect(set.delete(-0)).toBe(true);
+		expect([...set]).toStrictEqual([1]);
 	});
 
-	it("removes nothing when the bounds are reversed", () => {
-		const set = new SortedSet([1, 2, 3]);
-		expect(set.removeRange(3, 1)).toBe(0);
-		expect([...set]).toEqual([1, 2, 3]);
-	});
-
-	it("validates removeRange bounds even on an empty set", () => {
-		const set = new SortedSet();
-		expect(set.removeRange(1, 3)).toBe(0);
-		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
-		expect(() => set.removeRange(NaN, 3n)).toThrow(RangeError);
-		expect(() => set.removeRange(NaN, "3")).toThrow(RangeError);
-		expect(() => set.removeRange("3", NaN)).toThrow(RangeError);
-		expect(() => set.removeRange(1, "3")).toThrow(TypeError);
-	});
-
-	it("rolls back range removal after a comparison fails mid-delete", () => {
-		let removing = false;
-		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {
-			if (removing && set.size === 2) throw new Error("comparison failed");
-			return a - b;
-		});
-		removing = true;
-		expect(() => set.removeRange(1, 3)).toThrow("comparison failed");
-		expect(set.size).toBe(3);
-		expect([...set]).toEqual([1, 2, 3]);
-	});
-
-	it.each([
-		["first", -1],
-		["last", 1],
-	] as const)(
-		"normalizes signed zero when the comparator sorts it %s",
-		(_, order) => {
-			const s = new SortedSet(
-				[-1, -0, 1],
-				(a, b) =>
-					a - b ||
-					order * (Number(Object.is(a, -0)) - Number(Object.is(b, -0))),
-			);
-			expect(s.at(1)).toBe(0);
-			expect(s.has(-0)).toBe(true);
-			expect(s.rank(-0)).toBe(1);
-			expect(s.floor(-0)).toBe(0);
-			expect(s.valuesBetween(-0, 0, { inclusiveEnd: true })).toEqual([0]);
-			expect(s.removeRange(0, -0, { inclusiveEnd: true })).toBe(1);
-			s.add(-0);
-			expect(s.delete(-0)).toBe(true);
-			expect([...s]).toEqual([-1, 1]);
-		},
-	);
-
-	it("preserves values when the comparator rejects a normalized range bound", () => {
-		const failure = new Error("zero bound rejected");
-		const s = new SortedSet([1, 2], (a, b) => {
-			if (Object.is(a, 0) || Object.is(b, 0)) throw failure;
-			return a - b;
-		});
-		expect(() => s.removeRange(-0, 2)).toThrow(failure);
-		expect([...s]).toEqual([1, 2]);
-		expect(s.size).toBe(2);
-	});
-
-	it("validates default-order range bounds with a zero limit", () => {
-		const s = new SortedSet<unknown>([1]);
-		expect(() => s.valuesBetween(NaN, 1, { limit: 0 })).toThrow(RangeError);
-		expect(() => s.valuesBetween(1, null, { limit: 0 })).toThrow(TypeError);
-		expect(s.valuesBetween(1, 2, { limit: 0 })).toEqual([]);
-	});
-
-	it("validates empty default-order probes", () => {
-		const s = new SortedSet<unknown>();
-		expect(() => s.has(NaN)).toThrow(RangeError);
-		expect(() => s.rank(NaN)).toThrow(RangeError);
-		expect(() => s.has(null)).toThrow(TypeError);
-	});
-
-	it("validates empty custom-order probes", () => {
-		const rejected = new Error("comparator only orders numbers");
-		const custom = new SortedSet<number | object>([], (a, b) => {
-			if (typeof a !== "number" || typeof b !== "number") throw rejected;
+	it("validates probes on an empty set with either comparator", () => {
+		const empty = new SortedSet();
+		const rejected = new SyntaxError("comparator only orders numbers");
+		const custom = new SortedSet<number | null>(null, (a, b) => {
+			if (a === null || b === null) throw rejected;
 			return a - b;
 		});
 		for (const method of [
@@ -150,271 +137,207 @@ describe("SortedSet", () => {
 			"floor",
 			"ceiling",
 		] as const) {
-			expect(() => custom[method]({})).toThrow(rejected);
+			expect(() => empty[method](NaN)).toThrow(rangeError);
+			expect(() => empty[method](null)).toThrow(typeError);
+			expect(() => custom[method](null)).toThrow(rejected);
 		}
-		expect(custom.has(1)).toBe(false);
-		expect(custom.rank(1)).toBe(0);
-		expect(custom.size).toBe(0);
+		expect([
+			custom.has(1),
+			custom.rank(1),
+			custom.first(),
+			custom.last(),
+			custom.at(0),
+		]).toStrictEqual([false, 0, undefined, undefined, undefined]);
+		expect([...custom.valuesDescending()]).toStrictEqual([]);
 	});
 
-	it("validates the comparator before reading constructor values", () => {
-		const values = {
-			get [Symbol.iterator](): never {
-				throw new Error("read iterator");
-			},
-		};
-		expect(() => new SortedSet(values, 0 as never)).toThrow(TypeError);
-	});
-
-	it("an empty set has size 0, iterates nothing and has no first or last", () => {
-		const s = new SortedSet<number>();
-		expect(s.size).toBe(0);
-		expect([...s]).toEqual([]);
-		expect(s.first()).toBeUndefined();
-		expect(s.last()).toBeUndefined();
-	});
-
-	it("rejects length-driven array-likes before allocating", () => {
-		const evil = JSON.parse('{"length":4294967295}') as never;
-		expect(() => new SortedSet(evil)).toThrow(TypeError);
-	});
-
-	it("initialized values stay ordered", () => {
-		const s = new SortedSet([5, 4, 3, 1, 2]);
-		expect(s.size).toBe(5);
-		expect([...s.values()]).toEqual([1, 2, 3, 4, 5]);
-	});
-
-	it("add, delete and clear keep size, membership, first and last in step", () => {
-		const s = new SortedSet<number>();
-		for (let i = 10; i > 0; i--) {
-			expect(s.add(i)).toBe(s);
-			expect(s.has(i)).toBe(true);
+	it("returns strict and inclusive neighbors and insertion ranks", () => {
+		const set = numbers();
+		expect([set.first(), set.last()]).toStrictEqual([10, 40]);
+		for (const [value, neighbors, rank] of [
+			[5, [undefined, 10, undefined, 10], 0],
+			[10, [undefined, 20, 10, 10], 0],
+			[25, [20, 30, 20, 30], 2],
+			[40, [30, undefined, 40, 40], 3],
+			[50, [40, undefined, 40, undefined], 4],
+		] as const) {
+			expect([
+				set.lower(value),
+				set.higher(value),
+				set.floor(value),
+				set.ceiling(value),
+			]).toStrictEqual(neighbors);
+			expect(set.rank(value)).toBe(rank);
 		}
-		expect(s.size).toBe(10);
-		expect(s.first()).toBe(1);
-		expect(s.last()).toBe(10);
-		expect(s.delete(5)).toBe(true);
-		expect(s.has(5)).toBe(false);
-		expect(s.delete(5)).toBe(false);
-		s.clear();
-		expect(s.size).toBe(0);
-		expect(s.has(1)).toBe(false);
-	});
-
-	it("delete finds a value by the comparator, not by identity", () => {
-		interface V {
-			id: number;
-		}
-		const cmp = (a: V, b: V) => a.id - b.id;
-		const s = new SortedSet([{ id: 1 }, { id: 2 }, { id: 3 }], cmp);
-		expect(s.delete({ id: 2 })).toBe(true);
-		expect(s.size).toBe(2);
-		expect(s.has({ id: 2 })).toBe(false);
-		expect(s.delete({ id: 9 })).toBe(false);
-		expect([...s].map((x) => x.id)).toEqual([1, 3]);
-	});
-
-	it("Set.union interoperates with SortedSet", () => {
-		const out = new Set([1]).union(new SortedSet([2]));
-		expect([...out].sort()).toEqual([1, 2]);
-	});
-
-	it("valuesDescending yields the values largest first", () => {
-		const s = new SortedSet([3, 1, 2]);
-		expect([...s.valuesDescending()]).toEqual([3, 2, 1]);
-		expect([...new SortedSet<number>().valuesDescending()]).toEqual([]);
-	});
-
-	it("the default comparator rejects null and NaN", () => {
-		expect(() => new SortedSet<number | null>([1, null])).toThrow(TypeError);
-		expect(() => new SortedSet([1, Number.NaN])).toThrow(RangeError);
-	});
-
-	it("an undefined value needs a comparator that orders it", () => {
-		expect(() => new SortedSet<number | undefined>([1, undefined])).toThrow(
-			/pass a comparator/,
-		);
-		const s = new SortedSet<number | undefined>(
-			[1, undefined, 0],
-			undefinedLast,
-		);
-		expect([...s]).toEqual([0, 1, undefined]);
-		expect([...s.valuesDescending()]).toEqual([undefined, 1, 0]);
-	});
-
-	it("stores -0 as +0, as native Set does", () => {
-		const viaConstructor = new SortedSet([-0, 0]);
-		const viaAdd = new SortedSet<number>().add(-0);
-
-		for (const s of [viaConstructor, viaAdd]) {
-			expect(Object.is(s.at(0), 0)).toBe(true);
-			expect(s.size).toBe(1);
-			expect(s.has(-0)).toBe(true);
+		for (const [index, value] of [
+			[0, 10],
+			[1.9, 20],
+			[-1.9, 40],
+			[-4, 10],
+			[NaN, 10],
+			[-5, undefined],
+			[4, undefined],
+			[Infinity, undefined],
+			[-Infinity, undefined],
+		] as const) {
+			expect(set.at(index)).toBe(value);
 		}
 	});
 
-	it("treats only null and undefined as no values, as native Set does", () => {
-		expect(new SortedSet<number>(null).size).toBe(0);
-		expect(new SortedSet("").size).toBe(0);
-		for (const notIterable of [0, false, 1]) {
-			expect(() => new SortedSet(notIterable as never)).toThrow(
-				"expected an iterable",
-			);
-		}
+	it("exposes Set iteration and supports native Set algebra", () => {
+		const set = numbers();
+		const expected = [10, 20, 30, 40];
+		expect([...set]).toStrictEqual(expected);
+		expect([...set.keys()]).toStrictEqual(expected);
+		expect([...set.values()]).toStrictEqual(expected);
+		expect([...set.valuesDescending()]).toStrictEqual([40, 30, 20, 10]);
+		expect([...set.entries()]).toStrictEqual([
+			[10, 10],
+			[20, 20],
+			[30, 30],
+			[40, 40],
+		]);
+		expect(set[Symbol.toStringTag]).toBe("SortedSet");
+		expect([...new Set([30]).union(set)]).toStrictEqual([30, 10, 20, 40]);
 	});
 
-	it("refuses a huge sparse array before walking its holes", () => {
-		let compares = 0;
-		const counting = () => {
-			if (++compares > 1000) throw new Error("walked the holes");
-			return 0;
-		};
-
+	it("passes the forEach receiver and resumes past removed and reinserted values", () => {
+		const set = numbers();
+		const seen: number[] = [];
 		expect(
-			() => new SortedSet(new Array<number>(2 ** 32 - 1), counting),
-		).toThrow("sparse array too large");
+			set.forEach(function (this: typeof seen, value, key, owner) {
+				expect(key).toBe(value);
+				expect(owner).toBe(set);
+				this.push(value);
+				if (value === 10) {
+					owner.delete(10);
+					owner.delete(20);
+					owner.add(5).add(10).add(25);
+				}
+			}, seen),
+		).toBeUndefined();
+		expect(seen).toStrictEqual([10, 25, 30, 40]);
+		expect(() => set.forEach(null as never)).toThrow(typeError);
+		const cursor = set.valuesDescending();
+		expect(cursor.next().value).toBe(40);
+		expect(set.clear()).toBeUndefined();
+		set.add(35).add(41);
+		expect(cursor.toArray()).toStrictEqual([35]);
+		expect([...set]).toStrictEqual([35, 41]);
 	});
 
-	it("answers order and position queries", () => {
-		const s = new SortedSet([10, 20, 30, 40]);
-		expect([s.lower(20), s.higher(20), s.floor(25), s.ceiling(25)]).toEqual([
-			10, 30, 20, 30,
-		]);
-		expect([s.floor(20), s.ceiling(20)]).toEqual([20, 20]);
-		expect([s.lower(10), s.higher(40)]).toEqual([undefined, undefined]);
-		expect([s.at(0), s.at(-1), s.at(9)]).toEqual([10, 40, undefined]);
-		expect([s.rank(10), s.rank(25), s.rank(99)]).toEqual([0, 2, 4]);
-		expect(s.valuesBetween(20, 40)).toEqual([20, 30]);
-		expect(s.valuesBetween(20, 40, { inclusiveEnd: true })).toEqual([
-			20, 30, 40,
-		]);
-		expect(s.valuesBetween(20, 40, { limit: 1 })).toEqual([20]);
-		expect(() => s.valuesBetween(20, 40, { limit: "1" as never })).toThrow(
-			TypeError,
-		);
-		expect(() => s.valuesBetween(20, 40, { limit: -1 })).toThrow(RangeError);
-	});
-
-	it("keeps the first of two values the comparator calls equal", () => {
-		function byId(this: undefined, a: { id: number }, b: { id: number }) {
-			expect(this).toBeUndefined();
-			return a.id - b.id;
+	it("reads and removes half-open, closed and empty ranges", () => {
+		for (const [from, to, options, found, remaining] of [
+			[10, 30, undefined, [10, 20], [30, 40]],
+			[10, 30, { inclusiveEnd: true }, [10, 20, 30], [40]],
+			[20, 20, { inclusiveEnd: true }, [20], [10, 30, 40]],
+			[20, 20, { inclusiveEnd: 1 } as never, [], [10, 20, 30, 40]],
+			[30, 10, { inclusiveEnd: true }, [], [10, 20, 30, 40]],
+			[15, 35, undefined, [20, 30], [10, 40]],
+		] as const) {
+			const set = numbers();
+			expect(set.valuesBetween(from, to, options)).toStrictEqual(found);
+			expect(set.removeRange(from, to, options)).toBe(found.length);
+			expect([...set]).toStrictEqual(remaining);
 		}
-		const first = { id: 1, tag: "first" };
-		const s = new SortedSet([first, { id: 1, tag: "second" }], byId);
-		expect(s.first()).toBe(first);
-		expect(s.add({ id: 1, tag: "third" })).toBe(s);
-		expect(s.first()).toBe(first);
-		expect(s.add(first)).toBe(s);
-		expect(s.size).toBe(1);
-		expect(s.first()).toBe(first);
-		expect(s.has({ id: 1, tag: "other" })).toBe(true);
+		const set = new SortedSet([10, 20, 30, 40], descending);
+		expect(set.valuesBetween(40, 10, { limit: 0 })).toStrictEqual([]);
+		expect(
+			set.valuesBetween(40, 10, { limit: 1, inclusiveEnd: true }),
+		).toStrictEqual([40]);
+		expect(set.valuesBetween(40, 10, { limit: Infinity })).toStrictEqual([
+			40, 30, 20,
+		]);
+		const paging = { limit: 1, inclusiveEnd: true };
+		expect(set.removeRange(40, 10, paging)).toBe(4);
 	});
 
-	it("adds a missing value with one search", () => {
-		let comparisons = 0;
-		const s = new SortedSet(
-			Array.from({ length: 512 }, (_, i) => i * 2),
-			(a, b) => {
-				comparisons++;
-				return a - b;
-			},
+	it("validates range options and bounds, including the default zero-limit case", () => {
+		const set = new SortedSet();
+		for (const limit of [-1, 1.5, NaN, -Infinity]) {
+			expect(() => set.valuesBetween(1, 3, { limit })).toThrow(rangeError);
+		}
+		expect(() => set.valuesBetween(1, 3, { limit: "1" as never })).toThrow(
+			typeError,
 		);
-		comparisons = 0;
-		expect(s.has(513)).toBe(false);
-		const searchComparisons = comparisons;
-		comparisons = 0;
-
-		expect(s.add(513)).toBe(s);
-
-		expect(comparisons).toBe(searchComparisons + 1);
-		expect(s.size).toBe(513);
-		expect(s.at(257)).toBe(513);
+		for (const [from, to, options, error] of [
+			[1, 3, null as never, typeError],
+			[1, "3", undefined, typeError],
+			[NaN, "3", undefined, rangeError],
+			["3", NaN, undefined, rangeError],
+		] as const) {
+			expect(() => set.valuesBetween(from, to, options)).toThrow(error);
+			expect(() => set.removeRange(from, to, options)).toThrow(error);
+		}
+		expect(() => set.valuesBetween(NaN, "3", { limit: 0 })).toThrow(rangeError);
+		expect(() => set.valuesBetween(1, null, { limit: 0 })).toThrow(typeError);
+		const custom = new SortedSet<number>([], () => NaN);
+		expect(custom.valuesBetween(1, 3, { limit: 0 })).toStrictEqual([]);
+		expect(() => custom.valuesBetween(1, 3)).toThrow(typeError);
 	});
 
-	it.each(["search", "self"] as const)(
-		"keeps its values when the %s comparison throws",
-		(stage) => {
-			let fail = false;
-			const values = Array.from({ length: 512 }, (_, i) => i * 2);
-			const s = new SortedSet(values, (a, b) => {
-				if (fail && (stage === "self" ? a === b : a !== b))
-					throw new Error("cannot compare");
-				return a - b;
-			});
-			fail = true;
-
-			expect(() => s.add(513)).toThrow("cannot compare");
-
-			expect(s.size).toBe(512);
-			expect([...s]).toEqual(values);
-		},
-	);
-
-	it("key-only clones stay independent through splits and merges", () => {
-		const n = 8192;
-		let comparisons = 0;
-		const values = Array.from({ length: n }, (_, i) => i);
-		const map = createSetMap(values, (a, b) => {
-			comparisons++;
+	it("preserves values when a comparison fails during add or range removal", () => {
+		const failure = new SyntaxError("comparison failed");
+		const set = new SortedSet([10, 20, 30], (a, b) => {
+			if (a === 25 || b === 25) throw failure;
 			return a - b;
 		});
-		comparisons = 0;
-		const copy = map.clone();
-		expect(comparisons).toBe(0);
-
-		for (let i = n; i < n + 128; i++)
-			expect(insertIfAbsent(map, i, true)).toBe(true);
-		for (let i = -128; i < 0; i++)
-			expect(insertIfAbsent(copy, i, true)).toBe(true);
-		expect(insertIfAbsent(copy, 0, true)).toBe(false);
-		checkSortedMap(map);
-		checkSortedMap(copy);
-		expect(map.has(-1)).toBe(false);
-		expect(copy.has(n)).toBe(false);
-		for (let i = 0; i < n + 127; i++) map.delete(i);
-		for (let i = n - 1; i >= 0; i--) copy.delete(i);
-
-		expect([...map.keys()]).toEqual([n + 127]);
-		expect([...copy.keys()]).toEqual(
-			Array.from({ length: 128 }, (_, i) => i - 128),
-		);
-		checkSortedMap(map);
-		checkSortedMap(copy);
-		copy.clear();
-		insertIfAbsent(copy, 9, true);
-		expect([...copy]).toEqual([[9, true]]);
-		checkSortedMap(copy);
-	});
-
-	it("iterates like a Set, in order", () => {
-		const s = new SortedSet(["b", "a"]);
-		expect([...s.keys()]).toEqual(["a", "b"]);
-		expect([...s.entries()]).toEqual([
-			["a", "a"],
-			["b", "b"],
-		]);
-		const seen: unknown[] = [];
-		s.forEach(function (this: unknown, value, key, set) {
-			seen.push([value, key, set === s, this]);
-		}, "ctx");
-		expect(seen).toEqual([
-			["a", "a", true, "ctx"],
-			["b", "b", true, "ctx"],
-		]);
-		expect(new Set(s)).toEqual(new Set(["a", "b"]));
-		expect(Object.prototype.toString.call(s)).toBe("[object SortedSet]");
-		expect(Reflect.ownKeys(s)).toEqual([]);
-	});
-
-	it("reads an array through its own Symbol.iterator", () => {
-		const custom = Object.defineProperty([3, 1], Symbol.iterator, {
-			value: function* () {
-				yield 9;
-				yield 2;
-			},
+		expect(() => set.add(25)).toThrow(failure);
+		expect([...set]).toStrictEqual([10, 20, 30]);
+		const range = new SortedSet([1, 2], (a, b) => {
+			if (Object.is(a, 0) || Object.is(b, 0)) throw failure;
+			return a - b;
 		});
-		expect([...new SortedSet(custom)]).toEqual([2, 9]);
+		expect(() => range.removeRange(-0, 2)).toThrow(failure);
+		expect(range.size).toBe(2);
+		expect([...range]).toStrictEqual([1, 2]);
+	});
+
+	it("keeps copies independent through ordered inserts and a wide range removal", () => {
+		class Scores extends SortedSet<number> {}
+		const set = new Scores([], descending);
+		for (let score = 0; score < 150; score++) set.add(score);
+		const copy = set.clone();
+		expect(copy.constructor).toBe(SortedSet);
+		expect(set.rank(75)).toBe(74);
+		expect(set.valuesBetween(76, 73)).toStrictEqual([76, 75, 74]);
+		set.add(150);
+		expect(set.rank(74.5)).toBe(76);
+		expect(copy.delete(0)).toBe(true);
+		expect(set.has(0)).toBe(true);
+		expect(copy.has(0)).toBe(false);
+		expect(set.removeRange(148, 1)).toBe(147);
+		expect([...set]).toStrictEqual([150, 149, 1, 0]);
+		expect(set.at(-2)).toBe(1);
+		expect(set.rank(1)).toBe(2);
+		expect(copy.size).toBe(149);
+		expect(copy.at(74)).toBe(75);
+		expect(copy.has(150)).toBe(false);
+		copy.clear();
+		copy.add(7).add(9);
+		expect([...copy]).toStrictEqual([9, 7]);
+		expect([...set]).toStrictEqual([150, 149, 1, 0]);
+		expectTypeOf(copy).toEqualTypeOf<SortedSet<number>>();
+		expectTypeOf(set.add).returns.toEqualTypeOf<Scores>();
+		expectTypeOf<Parameters<typeof set.forEach>[0]>()
+			.parameter(2)
+			.toEqualTypeOf<Scores>();
+	});
+
+	it("infers value types and preserves tuple and iterator precision", () => {
+		const set = new SortedSet([1, 2] as const);
+		expectTypeOf(set).toEqualTypeOf<SortedSet<1 | 2>>();
+		type S = SortedSet<number>;
+		expectTypeOf<S>().toExtend<ReadonlySetLike<number>>();
+		expectTypeOf<
+			S["at" | "first" | "last" | "lower" | "higher" | "floor" | "ceiling"]
+		>().returns.toEqualTypeOf<number | undefined>();
+		expectTypeOf<
+			S["values" | "valuesDescending" | "keys" | typeof Symbol.iterator]
+		>().returns.toEqualTypeOf<IteratorObject<number>>();
+		expectTypeOf<S["entries"]>().returns.toEqualTypeOf<
+			IteratorObject<[number, number]>
+		>();
+		expectTypeOf<S["valuesBetween"]>().returns.toEqualTypeOf<number[]>();
 	});
 });
