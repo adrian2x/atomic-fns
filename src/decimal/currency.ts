@@ -88,6 +88,9 @@ function assertCurrency(value: unknown): asserts value is Currency {
  * Amount proposal does. Arithmetic and ordering with another currency throw `RangeError`; nothing
  * converts between currencies.
  *
+ * Arithmetic and rounding return a fresh base Currency with a fresh base Decimal amount.
+ * Neither carries over operand annotations.
+ *
  * @example
  * ```ts
  * const price = new Currency("19.99", "USD");
@@ -211,7 +214,10 @@ export class Currency {
 	/**
 	 * This amount divided by a plain divisor, rounded like {@link Decimal.divide} (to 34 significant
 	 * digits by default); follow with {@link Currency.round} for the minor unit.
-	 * @throws {RangeError} for a zero divisor.
+	 * @throws {TypeError} when `options` is not an object or a supplied `precision` or
+	 * `roundingMode` has the wrong type.
+	 * @throws {RangeError} for a zero divisor, an out-of-range `precision`, an unknown mode, or a
+	 * rounded quotient past the exponent bound.
 	 * @example
 	 * ```ts
 	 * new Currency(10, "USD").divide(3).round().toString(); // "3.33 USD"
@@ -251,8 +257,9 @@ export class Currency {
 	 * displayed values half away from zero, like `Intl.NumberFormat`.
 	 * @param digits Fractional digits (may be negative); defaults to the minor unit.
 	 * @param roundingMode One of the `Intl.NumberFormat` rounding modes; defaults to `'halfEven'`.
-	 * @throws {RangeError} when `digits` is omitted and ISO 4217 defines no minor unit for the code
-	 * (such as XAU or an unlisted code).
+	 * @throws {TypeError} when supplied `digits` is not a number or `roundingMode` is not a string.
+	 * @throws {RangeError} for `digits` out of range, an unknown mode, a result past the exponent
+	 * bound, or default digits for a code with no ISO 4217 minor unit (such as XAU).
 	 * @example
 	 * ```ts
 	 * new Currency("2.675", "USD").round().toString(); // "2.68 USD"

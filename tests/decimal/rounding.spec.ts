@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { Decimal, type RoundingMode } from "../../src/decimal/index.ts";
+import {
+	Decimal,
+	type DivideOptions,
+	type RoundingMode,
+} from "../../src/decimal/index.ts";
 import { d, seededRandom } from "./helpers.ts";
 
 const MODES: RoundingMode[] = [
@@ -20,46 +24,103 @@ const everyMode = (value: string, digits: number) =>
 		MODES.map((mode) => [mode, d(value).round(digits, mode).toString()]),
 	) as Record<RoundingMode, string>;
 
+describe.each([
+	["divide", (options?: DivideOptions) => d(5).divide(2, options)],
+	["sqrt", (options?: DivideOptions) => d("6.25").sqrt(options)],
+] as const)("%s options", (_, calculate) => {
+	it.each([
+		[
+			"explicit undefined",
+			{ precision: undefined, roundingMode: undefined },
+			"2.5",
+		],
+		["default precision with a mode", { roundingMode: "ceil" }, "2.5"],
+		[
+			"default half-even mode at precision 1",
+			{ precision: 1, roundingMode: undefined },
+			"2",
+		],
+	] as const)("uses defaults for %s", (_, options, result) => {
+		expect(calculate(options).toString()).toBe(result);
+	});
+
+	it("uses defaults when options are omitted", () => {
+		expect(calculate().toString()).toBe("2.5");
+	});
+
+	it.each([
+		["null options", null, TypeError],
+		["numeric options", 2, TypeError],
+		["null precision", { precision: null }, TypeError],
+		["string precision", { precision: "2" }, TypeError],
+		["zero precision", { precision: 0 }, RangeError],
+		["fractional precision", { precision: 1.5 }, RangeError],
+		["nonfinite precision", { precision: Infinity }, RangeError],
+		[
+			"precision above the limit",
+			{ precision: Decimal.MAX_DIGITS + 1 },
+			RangeError,
+		],
+		["null mode", { roundingMode: null }, TypeError],
+		["numeric mode", { roundingMode: 2 }, TypeError],
+		["unknown mode", { roundingMode: "halfUp" }, RangeError],
+	] as const)("rejects %s", (_, options, error) => {
+		expect(() => calculate(options as DivideOptions)).toThrow(error);
+	});
+
+	it("rejects invalid precision before reading the mode", () => {
+		let readMode = false;
+		expect(() =>
+			calculate({
+				precision: 0,
+				get roundingMode() {
+					readMode = true;
+					return "ceil" as const;
+				},
+			}),
+		).toThrow(RangeError);
+		expect(readMode).toBe(false);
+	});
+});
+
+describe.each([
+	[
+		"round",
+		(digits?: number, mode?: RoundingMode) =>
+			d("2.5").round(digits, mode).toString(),
+		"2",
+	],
+	[
+		"toFixed",
+		(digits?: number, mode?: RoundingMode) => d("2.5").toFixed(digits, mode),
+		"3",
+	],
+] as const)("%s arguments", (_, format, expected) => {
+	it("defaults omitted digits and accepts an explicit mode", () => {
+		expect(format()).toBe(expected);
+		expect(format(undefined, "ceil")).toBe("3");
+	});
+
+	it.each([
+		["null digits", null, undefined, TypeError],
+		["string digits", "2", undefined, TypeError],
+		["noninteger digits", 1.5, undefined, RangeError],
+		["NaN digits before a wrong-type mode", NaN, null, RangeError],
+		[
+			"digits above the limit",
+			Decimal.MAX_PRECISION + 1,
+			undefined,
+			RangeError,
+		],
+		["null mode", undefined, null, TypeError],
+		["numeric mode", 0, 2, TypeError],
+		["unknown mode", 0, "halfUp", RangeError],
+	] as const)("rejects %s", (_, digits, mode, error) => {
+		expect(() => format(digits as number, mode as RoundingMode)).toThrow(error);
+	});
+});
+
 describe("rounding modes", () => {
-	it("uses default divide and sqrt options when omitted", () => {
-		Object.defineProperty(Object.prototype, "precision", {
-			configurable: true,
-			value: 1,
-		});
-		try {
-			expect(d(1).divide(3).toString()).toBe(
-				"0.3333333333333333333333333333333333",
-			);
-			expect(d(2).sqrt().toString()).toBe(
-				"1.414213562373095048801688724209698",
-			);
-		} finally {
-			Reflect.deleteProperty(Object.prototype, "precision");
-		}
-	});
-
-	it("preserves RangeError for invalid digits, precision and modes", () => {
-		const value = d(2);
-		expect(() => value.round("2" as never)).toThrow(RangeError);
-		expect(() => value.toFixed("2" as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { precision: "2" as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ precision: "2" as never })).toThrow(RangeError);
-		expect(() => value.round(0, 2 as never)).toThrow(RangeError);
-		expect(() => value.toFixed(0, 2 as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { roundingMode: 2 as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ roundingMode: 2 as never })).toThrow(RangeError);
-	});
-
-	it("preserves the default precision and mode for nullish option fields", () => {
-		const options = { precision: null, roundingMode: null } as never;
-		expect(d(1).divide(3, options).toString()).toBe(d(1).divide(3).toString());
-		expect(d(2).sqrt(options).toString()).toBe(d(2).sqrt().toString());
-	});
-
 	it("round ties and remainders as Intl.NumberFormat names them", () => {
 		expect(everyMode("2.5", 0)).toEqual({
 			ceil: "3",
@@ -340,8 +401,27 @@ describe("toFixed", () => {
 		expect(d("3").toFixed(2)).toBe("3.00");
 		expect(d("0.1").toFixed(3)).toBe("0.100");
 		expect(d("1e21").toFixed(1)).toBe(`1${"0".repeat(21)}.0`);
-		expect(d("-0.4").toFixed()).toBe("0");
 		expect(d("2.5").toFixed(0, "halfEven")).toBe("2");
+	});
+
+	it.each([
+		["-0.004", 2, undefined, "-0.00"],
+		["-0.4", undefined, undefined, "-0"],
+		["-0.5", 0, "halfEven", "-0"],
+		["-0.5", 0, "halfExpand", "-1"],
+		["0.004", 2, undefined, "0.00"],
+		["-0", 2, undefined, "0.00"],
+	] as const)(
+		"formats %s at %s digits in %s mode as %s",
+		(input, digits, mode, expected) => {
+			expect(d(input).toFixed(digits, mode)).toBe(expected);
+		},
+	);
+
+	it("keeps rounded arithmetic zero canonical", () => {
+		const rounded = d("-0.004").round(2);
+		expect(rounded.toNumber()).toBe(0);
+		expect(rounded.toFixed(2)).toBe("0.00");
 	});
 
 	it("refuses digits out of range", () => {

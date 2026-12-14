@@ -16,6 +16,37 @@ const formatEnUS = (
 	}).format(value);
 
 describe("Currency", () => {
+	describe("arithmetic results", () => {
+		const zero = Object.assign(new Decimal("-0"), { invoice: "INV-000" });
+		const price = Object.assign(new Decimal("1.25"), { invoice: "INV-001" });
+		const balance = new Currency(zero, "USD");
+		const charge = Object.assign(new Currency(price, "USD"), { taxed: true });
+
+		it.each([
+			["add to zero", () => balance.add(charge), "1.25 USD"],
+			["add zero", () => charge.add(balance), "1.25 USD"],
+			["subtract zero", () => charge.subtract(balance), "1.25 USD"],
+			["divide zero", () => balance.divide(3), "0 USD"],
+			["absolute value", () => charge.abs(), "1.25 USD"],
+			["round unchanged", () => charge.round(), "1.25 USD"],
+		] as const)(
+			"%s returns a fresh currency and amount",
+			(_, calculate, expected) => {
+				const result = calculate();
+				const next = calculate();
+				expect(result.toString()).toBe(expected);
+				expect(result).not.toBe(balance);
+				expect(result).not.toBe(charge);
+				expect(result).not.toBe(next);
+				expect(result).not.toHaveProperty("taxed");
+				expect(result.amount).not.toBe(zero);
+				expect(result.amount).not.toBe(price);
+				expect(result.amount).not.toBe(next.amount);
+				expect(result.amount).not.toHaveProperty("invoice");
+			},
+		);
+	});
+
 	it("compares stored currency codes despite a subclass override", () => {
 		class Overridden extends Currency {
 			override compare(): -1 | 0 | 1 {
@@ -155,6 +186,40 @@ describe("Currency", () => {
 		).toBe("3.34 USD");
 		expect(usd(10).divide(3).round().toString()).toBe("3.33 USD");
 		expect(() => usd(1).divide(0)).toThrow(RangeError);
+	});
+
+	it.each([
+		["null divide options", () => usd(2).divide(3, null as never), TypeError],
+		[
+			"null precision",
+			() => usd(2).divide(3, { precision: null as never }),
+			TypeError,
+		],
+		["zero precision", () => usd(2).divide(3, { precision: 0 }), RangeError],
+		[
+			"null divide mode",
+			() => usd(2).divide(3, { roundingMode: null as never }),
+			TypeError,
+		],
+		[
+			"unknown divide mode",
+			() => usd(2).divide(3, { roundingMode: "halfUp" as never }),
+			RangeError,
+		],
+		["null digits", () => usd("2.665").round(null as never), TypeError],
+		["nonfinite digits", () => usd("2.665").round(Infinity), RangeError],
+		[
+			"null round mode",
+			() => usd("2.665").round(undefined, null as never),
+			TypeError,
+		],
+		[
+			"unknown round mode",
+			() => usd("2.665").round(undefined, "halfUp" as never),
+			RangeError,
+		],
+	] as const)("rejects %s", (_, calculate, error) => {
+		expect(calculate).toThrow(error);
 	});
 
 	it("rounds to the ISO 4217 minor unit by default, half to even", () => {

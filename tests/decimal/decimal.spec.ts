@@ -6,6 +6,35 @@ import { d, seededRandom } from "./helpers.ts";
 
 const MAX_INPUT_LENGTH = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 32;
 
+describe("Decimal arithmetic results", () => {
+	class InvoiceAmount extends Decimal {
+		invoice = "INV-001";
+	}
+	const zero = new InvoiceAmount("-0");
+	const price = new InvoiceAmount("1.25");
+
+	it.each([
+		["add to zero", () => zero.add(price), "1.25"],
+		["add zero", () => price.add(zero), "1.25"],
+		["subtract zero", () => price.subtract(zero), "1.25"],
+		["divide zero", () => zero.divide(price), "0"],
+		["absolute value", () => price.abs(), "1.25"],
+		["round unchanged", () => price.round(2), "1.25"],
+		["square root of zero", () => zero.sqrt(), "0"],
+	] as const)(
+		"%s returns a fresh value without invoice metadata",
+		(_, calculate, expected) => {
+			const result = calculate();
+			expect(result.toString()).toBe(expected);
+			expect(result).not.toBe(zero);
+			expect(result).not.toBe(price);
+			expect(result).not.toBe(calculate());
+			expect(result).not.toBeInstanceOf(InvoiceAmount);
+			expect(result).not.toHaveProperty("invoice");
+		},
+	);
+});
+
 describe("construction", () => {
 	it("counts coefficient digits on both sides of the 64-bit boundary", () => {
 		for (const value of [2n ** 64n - 1n, 2n ** 64n, 2n ** 64n + 1n]) {

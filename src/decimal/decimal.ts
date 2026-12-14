@@ -47,7 +47,8 @@ const ROUNDING_MODES: Readonly<Record<RoundingMode, true>> = {
 };
 
 /**
- * Options for {@link Decimal.divide} and {@link Decimal.sqrt}.
+ * Options for {@link Decimal.divide} and {@link Decimal.sqrt}. A field uses its default when
+ * omitted or `undefined`.
  * @example
  * ```ts
  * const options: DivideOptions = { precision: 3, roundingMode: "trunc" };
@@ -232,7 +233,10 @@ function roundQuotient(n: bigint, d: bigint, mode: RoundingMode): bigint {
 }
 
 function assertRoundingMode(mode: unknown): asserts mode is RoundingMode {
-	if (typeof mode !== "string" || !Object.hasOwn(ROUNDING_MODES, mode)) {
+	if (typeof mode !== "string") {
+		throw new TypeError("roundingMode must be a string");
+	}
+	if (!Object.hasOwn(ROUNDING_MODES, mode)) {
 		throw new RangeError(
 			`roundingMode must be one of ${Object.keys(ROUNDING_MODES).join(", ")}`,
 		);
@@ -247,9 +251,12 @@ function assertOptions(options: unknown): void {
 
 function readDivideOptions(options: DivideOptions | undefined) {
 	assertOptions(options);
-	const precision = options?.precision ?? DEFAULT_PRECISION;
-	const mode = options?.roundingMode ?? "halfEven";
+	const suppliedPrecision = options?.precision;
+	const precision =
+		suppliedPrecision === undefined ? DEFAULT_PRECISION : suppliedPrecision;
 	assertIntegerIn("precision", precision, 1, MAX_DIGITS);
+	const suppliedMode = options?.roundingMode;
+	const mode = suppliedMode === undefined ? "halfEven" : suppliedMode;
 	assertRoundingMode(mode);
 	return { precision, mode };
 }
@@ -260,6 +267,9 @@ function assertIntegerIn(
 	least: number,
 	most: number,
 ): void {
+	if (typeof value !== "number") {
+		throw new TypeError(`${name} must be a number`);
+	}
 	if (!Number.isInteger(value) || value < least || value > most) {
 		throw new RangeError(
 			`${name} must be an integer from ${String(least)} to ${String(most)}`,
@@ -285,6 +295,9 @@ function assertExponent(e: number): void {
  * exponent within {@link Decimal.MAX_EXPONENT}; a result past either throws `RangeError`. The time
  * for each operation grows with the number of digits in its operands, so limit the size of
  * untrusted lists before summing them.
+ *
+ * Arithmetic and rounding always return a fresh base Decimal without operand annotations,
+ * even when the value is unchanged.
  *
  * @example
  * ```ts
@@ -444,6 +457,10 @@ export class Decimal {
 		return d;
 	}
 
+	#copy(): Decimal {
+		return Decimal.#of(this.#i, this.#e, this.#digits);
+	}
+
 	/** Rounds `(n / d) * 10^e` to `fractionDigits` fractional digits. */
 	static #scaleRound(
 		n: bigint,
@@ -468,17 +485,20 @@ export class Decimal {
 	 * ```
 	 */
 	add(other: DecimalInput): Decimal {
-		return this.#add(Decimal.#from(other));
+		return this.#add(other, false);
 	}
 
-	#add(other: Decimal): Decimal {
-		if (this.#i === 0n) return other;
-		if (other.#i === 0n) return this;
-		const e = Math.min(this.#e, other.#e);
-		return Decimal.#fromIE(
-			this.#i * pow10(this.#e - e) + other.#i * pow10(other.#e - e),
-			e,
-		);
+	#add(other: DecimalInput, subtract: boolean): Decimal {
+		const b = Decimal.#from(other);
+		if (this.#i === 0n) {
+			if (subtract) return b.#negate();
+			return b === other ? b.#copy() : b;
+		}
+		if (b.#i === 0n) return this.#copy();
+		const e = Math.min(this.#e, b.#e);
+		const left = this.#i * pow10(this.#e - e);
+		const right = b.#i * pow10(b.#e - e);
+		return Decimal.#fromIE(subtract ? left - right : left + right, e);
 	}
 
 	/**
@@ -489,7 +509,7 @@ export class Decimal {
 	 * ```
 	 */
 	subtract(other: DecimalInput): Decimal {
-		return this.#add(Decimal.#from(other).#negate());
+		return this.#add(other, true);
 	}
 
 	/**
@@ -508,7 +528,8 @@ export class Decimal {
 	 * The quotient rounded to `precision` significant digits (default 34), as in the TC39 draft, so
 	 * `new Decimal('1e-30').divide(3)` keeps its scale. An exact quotient with fewer digits is
 	 * returned in full.
-	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {TypeError} when `options` is not an object or a supplied `precision` or
+	 * `roundingMode` has the wrong type.
 	 * @throws {RangeError} for a zero divisor, an out-of-range `precision`, an unknown mode, or a
 	 * rounded quotient past the exponent bound (too large, or whose last digit falls below
 	 * `10^-Decimal.MAX_EXPONENT`, as with `new Decimal('1e-9990').divide(3)` at 34 digits).
@@ -523,7 +544,7 @@ export class Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		const b = Decimal.#from(other);
 		if (b.#i === 0n) throw new RangeError("division by zero");
-		if (this.#i === 0n) return this;
+		if (this.#i === 0n) return new Decimal(0n);
 		// The quotient's order of magnitude is the difference between the operands' orders of magnitude,
 		// or one less.
 		const dividendMantissa = {
@@ -594,7 +615,7 @@ export class Decimal {
 	 * ```
 	 */
 	abs(): Decimal {
-		return this.#i < 0n ? this.#negate() : this;
+		return this.#i < 0n ? this.#negate() : this.#copy();
 	}
 
 	/**
@@ -602,6 +623,7 @@ export class Decimal {
 	 * @param digits Fractional digits, from `-Decimal.MAX_EXPONENT` to `Decimal.MAX_PRECISION`
 	 * (default 0).
 	 * @param roundingMode How ties and remainders round (default `'halfEven'`).
+	 * @throws {TypeError} when supplied `digits` is not a number or `roundingMode` is not a string.
 	 * @throws {RangeError} for `digits` out of range, an unknown mode, or a result past the
 	 * exponent bound.
 	 * @example
@@ -612,7 +634,8 @@ export class Decimal {
 	 * ```
 	 */
 	round(digits = 0, roundingMode: RoundingMode = "halfEven"): Decimal {
-		return this.#round(digits, roundingMode);
+		const rounded = this.#round(digits, roundingMode);
+		return rounded === this ? this.#copy() : rounded;
 	}
 
 	#round(digits: number, roundingMode: RoundingMode): Decimal {
@@ -625,7 +648,8 @@ export class Decimal {
 	/**
 	 * The square root rounded to `precision` significant digits (default 34). An exact root with fewer
 	 * digits is returned in full.
-	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {TypeError} when `options` is not an object or a supplied `precision` or
+	 * `roundingMode` has the wrong type.
 	 * @throws {RangeError} for a negative value, an out-of-range `precision`, an unknown mode, or a
 	 * rounded root whose last digit falls below `10^-Decimal.MAX_EXPONENT`.
 	 * @example
@@ -638,7 +662,7 @@ export class Decimal {
 	sqrt(options?: DivideOptions): Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		if (this.#i < 0n) throw new RangeError("square root of a negative number");
-		if (this.#i === 0n) return this;
+		if (this.#i === 0n) return new Decimal(0n);
 		// The root's order of magnitude is half this value's, rounded down.
 		const fractionDigits =
 			precision - 1 - Math.floor((this.#e + this.#digits - 1) / 2);
@@ -785,21 +809,26 @@ export class Decimal {
 	 * Plain notation with exactly `digits` fractional digits. Ties round half away from zero
 	 * (`'halfExpand'`), matching `Number.prototype.toFixed` rather than {@link Decimal.round}'s
 	 * default of half to even; pass `roundingMode` to choose another.
+	 * A negative nonzero value keeps its minus sign when rounded to zero. Exact zero is unsigned.
 	 * @param digits Fractional digits, from 0 to `Decimal.MAX_PRECISION` (default 0).
 	 * @param roundingMode How the last digit rounds (default `'halfExpand'`).
+	 * @throws {TypeError} when supplied `digits` is not a number or `roundingMode` is not a string.
 	 * @throws {RangeError} for `digits` out of range or an unknown mode.
 	 * @example
 	 * ```ts
 	 * new Decimal("2.5").toFixed(); // "3"
 	 * new Decimal("1.005").toFixed(2); // "1.01"
 	 * new Decimal("3").toFixed(2); // "3.00"
+	 * new Decimal("-0.004").toFixed(2); // "-0.00"
 	 * ```
 	 */
 	toFixed(digits = 0, roundingMode: RoundingMode = "halfExpand"): string {
 		assertIntegerIn("digits", digits, 0, MAX_PRECISION);
-		const [whole, fraction = ""] = this.#round(digits, roundingMode)
-			.#toPlainString()
-			.split(".");
+		const rounded = this.#round(digits, roundingMode);
+		if (rounded.#i === 0n && this.#i < 0n) {
+			return digits === 0 ? "-0" : `-0.${"0".repeat(digits)}`;
+		}
+		const [whole, fraction = ""] = rounded.#toPlainString().split(".");
 		return digits === 0 ? whole : `${whole}.${fraction.padEnd(digits, "0")}`;
 	}
 
