@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderedExports, type SymbolDoc } from "./check-docs.ts";
 import { pkg, root, specifier } from "./packages.ts";
 
 const typescript = process.env.CONSUMER_TYPESCRIPT;
@@ -69,6 +70,61 @@ function installApp(dir: string, dependencies: Record<string, string>): void {
 		throw new Error("npm install ran lifecycle scripts");
 }
 
+function typeProbes(
+	subpath: string,
+	spec: string,
+	entryIndex: number,
+): string[] {
+	const probes: string[] = [];
+
+	function addProbes(symbols: SymbolDoc[], prefix = ""): void {
+		// Deno renders a second name for the same symbol as a reference to one declaration.
+		// Recover the entire group so a reference to a value also probes its merged type.
+		const declarationsByLocation = new Map(
+			symbols.flatMap(({ declarations }) =>
+				declarations.map(
+					({ location }) =>
+						[
+							`${location.filename}:${location.byteIndex}`,
+							declarations,
+						] as const,
+				),
+			),
+		);
+		for (let { name, declarations } of symbols) {
+			const qualified = `${prefix}${name}`;
+			const target = declarations.find(({ def }) => def.target)?.def.target;
+			if (target) {
+				const original = declarationsByLocation.get(
+					`${target.filename}:${target.byteIndex}`,
+				);
+				if (!original)
+					throw new Error(`Cannot resolve ${spec} export ${qualified}`);
+				declarations = original;
+			}
+			const id = `Type${entryIndex}_${probes.length}`;
+			const type = declarations.find(({ kind }) =>
+				["typeAlias", "interface", "class", "enum"].includes(kind),
+			);
+			if (type) {
+				const args = type.def.typeParams?.map(() => "never") ?? [];
+				const generics = args.length ? `<${args.join(", ")}>` : "";
+				probes.push(
+					`export type ${id} = import('${spec}').${qualified}${generics}`,
+				);
+			} else if (!prefix) {
+				probes.push(`export type { ${name} as ${id} } from '${spec}'`);
+			}
+			for (const { def } of declarations) {
+				if (def.elements) addProbes(def.elements, `${qualified}.`);
+			}
+		}
+	}
+
+	addProbes(renderedExports(pkg.jsrExports[subpath]));
+	return probes;
+}
+
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
 	const tarballs = join(work, "tarballs");
@@ -98,7 +154,8 @@ try {
 	if (!pack) throw new Error(`npm pack produced no tarball for ${pkg.name}`);
 	const app = join(work, "app");
 	installApp(app, { [pkg.name]: `file:${join(tarballs, pack.filename)}` });
-	const names = Object.keys(pkg.exports).map(specifier);
+	const subpaths = Object.keys(pkg.exports);
+	const names = subpaths.map(specifier);
 	writeFileSync(
 		join(app, "probe.js"),
 		[
@@ -113,19 +170,23 @@ try {
 		string,
 		string[]
 	>;
-	const entries = Object.entries(loaded);
 	console.log(`ok ${pkg.name} alone: ${names.length} entry points load`);
 
 	const typesApp = join(work, "types");
 	if (typescript) installApp(typesApp, { typescript });
 	const bindings: string[] = [];
-	const lines = entries.map(([name, exports], entryIndex) => {
+	const lines = subpaths.flatMap((subpath, entryIndex) => {
+		const name = specifier(subpath);
+		const exports = loaded[name];
 		const imported = exports.map((exported) => {
 			const binding = `entry${entryIndex}_${bindings.length}`;
 			bindings.push(binding);
 			return `${exported} as ${binding}`;
 		});
-		return `import { ${imported.join(", ")} } from '${name}'`;
+		return [
+			`import { ${imported.join(", ")} } from '${name}'`,
+			...typeProbes(subpath, name, entryIndex),
+		];
 	});
 	writeFileSync(
 		join(app, "index.ts"),
@@ -148,7 +209,7 @@ try {
 
 	const tsc = join(typescript ? typesApp : root, "node_modules", ".bin", "tsc");
 	console.log(
-		`TypeScript ${run(tsc, ["--version"], app).trim()}, ${entries.length} entry points`,
+		`TypeScript ${run(tsc, ["--version"], app).trim()}, ${names.length} entry points`,
 	);
 	for (const file of Object.keys(projects)) {
 		execFileSync(tsc, ["-p", file], { cwd: app, stdio: "inherit" });
