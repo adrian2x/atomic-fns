@@ -25,6 +25,14 @@ function* arrayIndicesBetween(
 	}
 }
 
+function snapshotArrayIndices(
+	arr: ArrayLike<unknown>,
+	start: number,
+	end: number,
+): number[] {
+	return Array.from(arrayIndicesBetween(arr, start, end)).sort((a, b) => a - b);
+}
+
 /** A present index, or a contiguous hole run `[start, end)`. */
 type ArrayWalkEvent =
 	| { readonly kind: "value"; readonly index: number; readonly value: unknown }
@@ -80,7 +88,7 @@ export function walkArrayIndices(
 		if (holes >= holeLimit && i < len) {
 			walkSnapshot(
 				arr,
-				arrayIndicesBetween(arr, i, len),
+				snapshotArrayIndices(arr, i, len),
 				holeStart,
 				len,
 				visit,
@@ -93,13 +101,13 @@ export function walkArrayIndices(
 
 function walkSnapshot(
 	arr: ArrayLike<unknown>,
-	indices: Iterable<number>,
+	indices: readonly number[],
 	start: number,
 	end: number,
 	visit: IndexVisitor,
 ): void {
 	let cursor = start;
-	for (const index of Array.from(indices).sort((a, b) => a - b)) {
+	for (const index of indices) {
 		if (!isEnumerable(arr, index)) continue;
 		if (index > cursor) {
 			if (visit({ kind: "holeRun", start: cursor, end: index }) === false)
@@ -114,16 +122,17 @@ function walkSnapshot(
 }
 
 /**
- * One side of a paired walk with its own hole budget, as in {@link walkArrayIndices}.
- * The sparse key list preserves the keys reported by Object.keys, including for proxies.
+ * Resumes an own enumerable index walk without reading values. Use either
+ * {@link nextOwnIndex} for one array or {@link has} and {@link next} for a paired walk.
  */
-class ArrayIndexCursor {
+export class ArrayIndexCursor {
 	readonly #array: ArrayLike<unknown>;
 	readonly #end: number;
 	#holes = 0;
 	#elements = 0;
 	#keys: number[] | undefined;
 	#offset = 0;
+	#position = 0;
 
 	constructor(array: ArrayLike<unknown>, end: number) {
 		this.#array = array;
@@ -134,10 +143,59 @@ class ArrayIndexCursor {
 		return this.#keys !== undefined;
 	}
 
-	#takeSnapshot(from: number): void {
-		this.#keys = Array.from(
-			arrayIndicesBetween(this.#array, from, this.#end),
-		).sort((a, b) => a - b);
+	#takeSnapshot(from: number): number[] {
+		const keys = snapshotArrayIndices(this.#array, from, this.#end);
+		this.#keys = keys;
+		return keys;
+	}
+
+	/** Like {@link walkArrayIndices}, with the hole events discarded. */
+	nextOwnIndex(): number | undefined {
+		const keys = this.#keys;
+		if (keys !== undefined) return this.#nextSnapshotIndex(keys);
+		const index = this.#position;
+		if (!(index < this.#end)) return undefined;
+		if (!isEnumerable(this.#array, index)) return this.#nextAfterHole();
+		this.#elements++;
+		return this.#position++;
+	}
+
+	#nextAfterHole(): number | undefined {
+		const holeLimit = HOLE_BUDGET_BEFORE_KEYS + this.#elements;
+		do {
+			const start = this.#position;
+			while (
+				this.#position < this.#end &&
+				this.#holes < holeLimit &&
+				!isEnumerable(this.#array, this.#position)
+			) {
+				this.#position++;
+				this.#holes++;
+			}
+			if (this.#holes >= holeLimit && this.#position < this.#end) {
+				const keys = this.#takeSnapshot(this.#position);
+				this.#position = start;
+				return this.#nextSnapshotIndex(keys);
+			}
+			if (!(this.#position < this.#end)) return undefined;
+		} while (!isEnumerable(this.#array, this.#position));
+		this.#elements++;
+		return this.#position++;
+	}
+
+	#nextSnapshotIndex(keys: readonly number[]): number | undefined {
+		while (this.#offset < keys.length) {
+			const index = keys[this.#offset++];
+			if (!isEnumerable(this.#array, index)) continue;
+			if (index > this.#position) {
+				// The hole-run walk probes again at each gap boundary.
+				this.#position = index;
+				if (!isEnumerable(this.#array, index)) continue;
+			}
+			this.#position = index + 1;
+			return index;
+		}
+		return undefined;
 	}
 
 	next(from: number): number {

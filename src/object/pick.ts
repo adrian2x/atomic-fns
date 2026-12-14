@@ -1,10 +1,10 @@
 import { isPlainObject } from "./isPlainObject.ts";
 import { enumerableKeys, isEnumerable } from "../internal/keys.ts";
 import {
+	ArrayIndexCursor,
 	assertNotHugeSparse,
 	growArray,
 	isCanonicalArrayIndex,
-	walkArrayIndices,
 } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 import { type Path, parsePath, writeKey } from "./parsePath.ts";
@@ -184,52 +184,132 @@ function isOmitContainer(x: unknown): x is object {
 	return (isUnsubclassedArray(x) || isPlainObject(x)) && !hasOwnToJSON(x);
 }
 
-function omitIn(value: object, trie: Trie): object {
+interface OmitParent {
+	readonly frame: OmitFrame;
+	readonly key: PropertyKey;
+}
+
+type OmitFrame = {
+	readonly source: Record<PropertyKey, unknown>;
+	readonly kids: Trie["kids"];
+	readonly parent: OmitParent | undefined;
+	keys?: (string | symbol)[];
+	offset: number;
+} & (
+	| { readonly out: object; readonly indices?: undefined }
+	| {
+			readonly out: unknown[];
+			readonly indices: ArrayIndexCursor;
+			readonly length: number;
+	  }
+);
+
+function openOmitFrame(
+	value: object,
+	trie: Trie,
+	parent?: OmitParent,
+): OmitFrame {
 	enterDepth();
 	try {
-		let out: object;
-		let keys: (string | symbol)[];
+		const source = value as Record<PropertyKey, unknown>;
 		if (Array.isArray(value)) {
-			const array: unknown[] = [];
 			const length = value.length;
-			walkArrayIndices(value, (event) => {
-				if (event.kind !== "index") return;
-				const child = trie.kids?.get(String(event.index));
-				if (child?.leaf) return;
-				const element = value[event.index];
-				array[event.index] = child?.kids ? omitStep(element, child) : element;
-			});
-			if (array.length < length)
-				growArray(array, length, Object.keys(array).length);
-			out = array;
-			keys = Object.getOwnPropertySymbols(value).filter((key) =>
-				isEnumerable(value, key),
-			);
-		} else {
-			out = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
-			keys = enumerableKeys(value);
+			return {
+				source,
+				kids: trie.kids,
+				parent,
+				out: [],
+				length,
+				indices: new ArrayIndexCursor(value, length),
+				offset: 0,
+			};
 		}
-		const record = value as Record<PropertyKey, unknown>;
-		for (const key of keys) {
-			const child = trie.kids?.get(key);
-			if (child?.leaf) continue;
-			writeKey(
-				out,
-				key,
-				child?.kids ? omitStep(record[key], child) : record[key],
-			);
-		}
-		return out;
-	} finally {
+		return {
+			source,
+			kids: trie.kids,
+			parent,
+			out: Object.getPrototypeOf(value) === null ? Object.create(null) : {},
+			keys: enumerableKeys(value),
+			offset: 0,
+		};
+	} catch (error) {
 		exitDepth();
+		throw error;
 	}
 }
 
-function omitStep(value: unknown, trie: Trie): unknown {
-	if (!isObjectOrFunction(value)) return value;
+function openOmitChild(
+	value: object,
+	trie: Trie,
+	frame: OmitFrame,
+	key: PropertyKey,
+): OmitFrame {
 	if (!isOmitContainer(value))
 		throw new TypeError("omit cannot copy a non-plain object");
-	return omitIn(value, trie);
+	return openOmitFrame(value, trie, { frame, key });
+}
+
+function advanceOmitFrame(frame: OmitFrame): OmitFrame | undefined {
+	const { source, kids } = frame;
+	if (frame.keys === undefined && frame.indices !== undefined) {
+		const { indices, out, length } = frame;
+		for (
+			let index = indices.nextOwnIndex();
+			index !== undefined;
+			index = indices.nextOwnIndex()
+		) {
+			const child = kids?.get(String(index));
+			if (child?.leaf) continue;
+			const element = source[index];
+			if (child?.kids && isObjectOrFunction(element))
+				return openOmitChild(element, child, frame, index);
+			out[index] = element;
+		}
+		if (out.length < length) growArray(out, length, Object.keys(out).length);
+		frame.keys = Object.getOwnPropertySymbols(source).filter((key) =>
+			isEnumerable(source, key),
+		);
+	}
+	const { keys, out } = frame;
+	while (keys !== undefined && frame.offset < keys.length) {
+		const key = keys[frame.offset++];
+		const child = kids?.get(key);
+		if (child?.leaf) continue;
+		const element = source[key];
+		if (child?.kids && isObjectOrFunction(element))
+			return openOmitChild(element, child, frame, key);
+		writeKey(out, key, element);
+	}
+	return undefined;
+}
+
+function omitIn(value: object, trie: Trie): object {
+	const root = openOmitFrame(value, trie);
+	let frame: OmitFrame | undefined = root;
+	try {
+		while (frame !== undefined) {
+			const child = advanceOmitFrame(frame);
+			if (child !== undefined) {
+				frame = child;
+				continue;
+			}
+			const parent: OmitParent | undefined = frame.parent;
+			const out = frame.out;
+			frame = parent?.frame;
+			exitDepth();
+			if (parent !== undefined) {
+				const { key } = parent;
+				if (typeof key === "number") (parent.frame.out as unknown[])[key] = out;
+				else writeKey(parent.frame.out, key, out);
+			}
+		}
+		return root.out;
+	} finally {
+		while (frame !== undefined) {
+			exitDepth();
+			frame = frame.parent?.frame;
+		}
+	}
 }
 
 /**
