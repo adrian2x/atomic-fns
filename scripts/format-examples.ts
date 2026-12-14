@@ -24,8 +24,6 @@ type Block = {
 	end: number;
 	source: string;
 	prefix?: string;
-	indent?: string;
-	inline?: boolean;
 	replacement?: string;
 };
 
@@ -56,29 +54,17 @@ const LINE_COMMENT = "// ";
 
 const write = process.argv.includes("--write");
 
-function lines(text: string): Line[] {
+function lines(text: string, start: number): Line[] {
 	const parts = text.split("\n");
-	let start = 0;
 	return parts.map((part, index) => {
 		const line = {
-			text: part.endsWith("\r") ? part.slice(0, -1) : part,
+			text: part,
 			start,
 			next: start + part.length + (index < parts.length - 1 ? 1 : 0),
 		};
 		start = line.next;
 		return line;
 	});
-}
-
-function stripPrefix(text: string, prefix: string): string {
-	return text
-		.split("\n")
-		.map((line) => {
-			if (line === "" || line === prefix) return "";
-			if (line.startsWith(`${prefix} `)) return line.slice(prefix.length + 1);
-			throw new Error(`Invalid JSDoc line prefix: ${line}`);
-		})
-		.join("\n");
 }
 
 function addPrefix(text: string, prefix: string | undefined): string {
@@ -209,88 +195,141 @@ function requoteCommentStrings(code: string, extension: "ts" | "js"): string {
 }
 
 const FENCE = "```";
+// Recognize container prefixes to diagnose misplaced examples and skip opaque non-code fences.
+const FENCE_LINE =
+	/^[ \t]*(?:>[ \t]*|(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/;
+const DOC_PREFIX = /^[ \t]* \* /;
+const DOC_TAG = /^@\w+\b/;
+const EXAMPLE_CONTENT = "Use a fenced ts or js block for @example content";
 
-const EXTENSION_OF_FENCE_TAG: Record<string, "ts" | "js"> = {
-	ts: "ts",
-	typescript: "ts",
-	js: "js",
-	javascript: "js",
-};
+let invalidConvention = false;
 
-const FENCE_TAGS = Object.keys(EXTENSION_OF_FENCE_TAG).join("|");
-const MARKDOWN_FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const DOC_FENCE = new RegExp(`^([ \\t]*\\*) ?${FENCE}(${FENCE_TAGS})[ \\t]*$`);
-
-function makeBlock(
-	document: Document,
-	rows: Line[],
-	open: number,
-	close: number,
-	extension: "ts" | "js",
-	prefix?: string,
-): Block {
-	const start = rows[open].next;
-	const end = rows[close]?.start ?? document.text.length;
-	const text = document.text.slice(start, end).replaceAll("\r\n", "\n");
-	// `open` counts rows from 0 while line numbers start at 1, and the code starts on the row after
-	// the fence.
-	const firstCodeLine = open + 2;
-	return {
-		file: document.file,
-		line: firstCodeLine,
-		extension,
-		start,
-		end,
-		source: prefix === undefined ? text : stripPrefix(text, prefix),
-		prefix,
-	};
+function conventionError(file: string, line: number, message: string): void {
+	console.error(`${file}:${line}: ${message}`);
+	invalidConvention = true;
 }
 
-function markdownBlocks(document: Document): void {
-	const rows = lines(document.text);
-	for (let open = 0; open < rows.length; open++) {
-		const match = rows[open].text.match(MARKDOWN_FENCE);
-		if (!match) continue;
-		const [, indent, marker, info] = match;
-		if (marker[0] === "`" && info.includes("`")) continue;
+function scanFences(
+	document: Document,
+	text: string,
+	start: number,
+	firstLine: number,
+	jsdoc: boolean,
+): void {
+	const rows = lines(text, start);
+	const crlf = rows.findIndex((row) => row.text.endsWith("\r"));
+	if (crlf !== -1) {
+		conventionError(
+			document.file,
+			firstLine + crlf,
+			"CRLF line endings; use LF for example fences",
+		);
+		return;
+	}
+	const contents = rows.map((row, index) => {
+		if (!jsdoc) return row.text;
+		return index === 0
+			? row.text.trimStart()
+			: row.text.replace(/^[ \t]*\* ?/, "");
+	});
+
+	let inExample = false;
+	for (let index = 0; index < rows.length; index++) {
+		const open = index;
+		const content = contents[open];
+		const line = firstLine + open;
+		const fence = FENCE_LINE.exec(content);
+		if (!fence) {
+			if (jsdoc && DOC_TAG.test(content.trimStart())) {
+				inExample = /^@example(?:\s|$)/.test(content.trimStart());
+				if (!inExample || content.trim() === "@example") continue;
+			}
+			if (inExample && content.trim()) {
+				conventionError(document.file, line, EXAMPLE_CONTENT);
+				inExample = false;
+			}
+			continue;
+		}
+
+		const [, marker, info] = fence;
+		const example = /^(?:ts|js|typescript|javascript)(?:\s|$)/i.test(
+			info.trimStart(),
+		);
+		if (marker[0] === FENCE[0] && info.includes(FENCE[0])) {
+			if (example)
+				conventionError(
+					document.file,
+					line,
+					"Unsupported example fence; use exactly three backticks followed by ts or js",
+				);
+			continue;
+		}
 		let close = open + 1;
 		for (; close < rows.length; close++) {
-			const end = /^(?: {0,3})(`{3,}|~{3,})[ \t]*$/.exec(rows[close].text)?.[1];
-			if (end?.[0] === marker[0] && end.length >= marker.length) break;
+			const end = FENCE_LINE.exec(contents[close]);
+			if (
+				end?.[1][0] === marker[0] &&
+				end[1].length >= marker.length &&
+				!end[2].trim()
+			)
+				break;
 		}
-		const tag = info.trim().split(/\s+/, 1)[0];
-		if (Object.hasOwn(EXTENSION_OF_FENCE_TAG, tag)) {
-			const block = makeBlock(
-				document,
-				rows,
-				open,
-				close,
-				EXTENSION_OF_FENCE_TAG[tag],
-			);
-			block.indent = indent;
-			block.source = block.source.replace(
-				new RegExp(`^ {0,${indent.length}}`, "gm"),
-				"",
-			);
-			document.blocks.push(block);
+		index = close;
+		if (!example) {
+			if (inExample) {
+				conventionError(document.file, line, EXAMPLE_CONTENT);
+				inExample = false;
+			}
+			continue;
 		}
-		open = close;
+		const opener = rows[open].text;
+		const prefix = jsdoc ? opener.match(DOC_PREFIX)?.[0] : "";
+		if (
+			prefix === undefined ||
+			(info !== "ts" && info !== "js") ||
+			opener !== prefix + FENCE + info
+		) {
+			conventionError(
+				document.file,
+				line,
+				"Unsupported example fence; use exactly three backticks followed by ts or js at the start of the line or after the JSDoc prefix",
+			);
+			continue;
+		}
+		if (rows[close]?.text !== prefix + FENCE) {
+			conventionError(
+				document.file,
+				line,
+				"Close the example fence with exactly three backticks and the same prefix",
+			);
+			continue;
+		}
+		const body = rows.slice(open + 1, close);
+		const blankPrefix = prefix.trimEnd();
+		const invalid = prefix
+			? body.findIndex(
+					({ text }) =>
+						text !== "" && text !== blankPrefix && !text.startsWith(prefix),
+				)
+			: -1;
+		if (invalid !== -1) {
+			conventionError(
+				document.file,
+				line + invalid + 1,
+				"Use the same JSDoc prefix throughout the example fence",
+			);
+			continue;
+		}
+		document.blocks.push({
+			file: document.file,
+			line: line + 1,
+			extension: info,
+			start: rows[open].next,
+			end: rows[close].start,
+			source: body.map(({ text }) => `${text.slice(prefix.length)}\n`).join(""),
+			prefix: jsdoc ? blankPrefix : undefined,
+		});
 	}
-}
-
-function docFence(line: Line): RegExpMatchArray | null {
-	return line.text.match(DOC_FENCE);
-}
-
-function docFenceClose(line: Line, prefix: string): boolean {
-	const text = line.text.trimEnd();
-	return text === `${prefix}\`\`\`` || text === `${prefix} \`\`\``;
-}
-
-function docTag(line: Line, prefix: string): boolean {
-	return (
-		line.text.startsWith(`${prefix} @`) || line.text.startsWith(`${prefix}@`)
-	);
 }
 
 function sourceBlocks(document: Document): void {
@@ -303,88 +342,13 @@ function sourceBlocks(document: Document): void {
 			continue;
 		const { start, end, loc } = comment;
 		if (start == null || end == null || loc == null) continue;
-		const local: Document = {
-			...document,
-			text: document.text.slice(start, end - 2),
-			blocks: [],
-		};
-		docBlocks(local, loc.start.column);
-		for (const block of local.blocks) {
-			block.start += start;
-			block.end += start;
-			block.line += loc.start.line - 1;
-			document.blocks.push(block);
-		}
-	}
-}
-
-function docBlocks(document: Document, startColumn: number): void {
-	const rows = lines(document.text);
-	for (let open = 0; open < rows.length; open++) {
-		const line = rows[open];
-		const fence = docFence(line);
-		if (fence) {
-			const prefix = fence[1];
-			for (let close = open + 1; close < rows.length; close++) {
-				if (!docFenceClose(rows[close], prefix)) continue;
-				document.blocks.push(
-					makeBlock(
-						document,
-						rows,
-						open,
-						close,
-						EXTENSION_OF_FENCE_TAG[fence[2]],
-						prefix,
-					),
-				);
-				open = close;
-				break;
-			}
-		} else {
-			const example = line.text.match(
-				/^([ \t]*\*|\/\*\*) ?@example(?:[ \t]+(.*))?$/,
-			);
-			const inline = example?.[2]?.trimEnd();
-			if (example && inline) {
-				const start = line.start + line.text.length - example[2].length;
-				document.blocks.push({
-					file: document.file,
-					line: open + 1,
-					extension: "ts",
-					start,
-					end: start + inline.length,
-					source: inline,
-					inline: true,
-					prefix: open === 0 ? `${" ".repeat(startColumn + 1)}*` : example[1],
-				});
-			} else if (
-				example &&
-				!/^[ \t]*\* ?```/.test(rows[open + 1]?.text ?? "")
-			) {
-				const prefix = example[1];
-				let close = open + 1;
-				while (
-					close < rows.length &&
-					!docTag(rows[close], prefix) &&
-					rows[close].text.startsWith(prefix)
-				) {
-					close++;
-				}
-				let codeEnd = close;
-				while (
-					codeEnd > open + 1 &&
-					rows[codeEnd - 1].text.trimEnd() === prefix
-				) {
-					codeEnd--;
-				}
-				if (codeEnd > open + 1) {
-					document.blocks.push(
-						makeBlock(document, rows, open, codeEnd, "ts", prefix),
-					);
-				}
-				open = close - 1;
-			}
-		}
+		scanFences(
+			document,
+			document.text.slice(start + 3, end - 2),
+			start + 3,
+			loc.start.line,
+			true,
+		);
 	}
 }
 
@@ -396,7 +360,7 @@ function readDocument(file: string): Document {
 		text: readFileSync(path, "utf8"),
 		blocks: [],
 	};
-	if (file.endsWith(".md")) markdownBlocks(document);
+	if (file.endsWith(".md")) scanFences(document, document.text, 0, 1, false);
 	else sourceBlocks(document);
 	return document;
 }
@@ -491,22 +455,11 @@ try {
 
 	for (const { document, block, tempFile } of examples) {
 		if (invalid.has(block)) continue;
-		let formatted = requoteCommentStrings(
-			readFileSync(tempFile, "utf8"),
-			block.extension,
+		const formatted = addPrefix(
+			requoteCommentStrings(readFileSync(tempFile, "utf8"), block.extension),
+			block.prefix,
 		);
-		if (block.inline) {
-			const [first, ...rest] = formatted.trimEnd().split("\n");
-			formatted = rest.length
-				? `${first}\n${addPrefix(rest.join("\n"), block.prefix)}`
-				: first;
-		} else {
-			formatted = addPrefix(formatted, block.prefix);
-			if (block.indent) formatted = formatted.replace(/^(?=.)/gm, block.indent);
-		}
 		const original = document.text.slice(block.start, block.end);
-		if (original.includes("\r\n"))
-			formatted = formatted.replaceAll("\n", "\r\n");
 		if (formatted === original) continue;
 		block.replacement = formatted;
 	}
@@ -528,6 +481,7 @@ try {
 }
 
 if (
+	invalidConvention ||
 	invalid.size > 0 ||
 	(!write && examples.some(({ block }) => block.replacement !== undefined))
 ) {
