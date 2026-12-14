@@ -54,7 +54,7 @@ function siftDown<T>(
 	item: T,
 	compareFn: Comparator<T>,
 ): void {
-	const path: number[] = [];
+	let steps = 0;
 	let pos = start;
 	const half = Math.floor(end / 2);
 	while (pos < half) {
@@ -62,11 +62,15 @@ function siftDown<T>(
 		const right = child + 1;
 		if (right < end && compareFn(heap[child], heap[right]) > 0) child = right;
 		if (compareFn(heap[child], item) >= 0) break;
-		path.push(child);
+		steps++;
 		pos = child;
 	}
+	// In one-based indexing, dropping the last bit gives the parent. Replay the path only
+	// after all comparisons succeed. Array indices plus one fit in 32 unsigned bits.
 	let hole = start;
-	for (const child of path) {
+	while (steps > 0) {
+		steps--;
+		const child = ((pos + 1) >>> steps) - 1;
 		heap[hole] = heap[child];
 		hole = child;
 	}
@@ -139,6 +143,12 @@ export class Heap<T> {
 	 */
 	push(...items: T[]): number {
 		const heap = this.#heap;
+		if (items.length === 1) {
+			const item = items[0];
+			if (this.#checksItems) defaultCompare(item, item);
+			siftUp(heap, heap.length, item, this.#compare);
+			return heap.length;
+		}
 		const firstStart = heap.length;
 		const landed: number[] = [];
 		try {
