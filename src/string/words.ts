@@ -1,3 +1,4 @@
+import { isRegExp, regexpFlags, regexpSource } from "../internal/intrinsics.ts";
 import { isAsciiString, toText } from "../internal/text.ts";
 
 /** Lazy: Intl.Segmenter at module load fails where Intl is incomplete. */
@@ -20,6 +21,8 @@ const IS_MARK_OR_FORMAT = /^[\p{M}\p{Cf}]$/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 const ZWJ_EMOJI = /\u200D\p{ExtPict}/u;
 const RGI_EMOJI_AT = /\p{RGI_Emoji}/vy;
+// In mixed runs, modifiers are part of an emoji sequence or stay with the text.
+const RGI_EMOJI = /(?!\p{Emoji_Modifier})\p{RGI_Emoji}/gv;
 
 const COMBINING_ENCLOSING_KEYCAP = 0x20e3;
 
@@ -82,6 +85,20 @@ function classAt(
 	return i < s.length ? classifyCp(codePointAt(s, i), cache) : undefined;
 }
 
+/** Skips marks that belong to the preceding character. */
+function nextBaseIndex(
+	s: string,
+	index: number,
+	cache: Map<number, CharClass>,
+): number {
+	while (index < s.length) {
+		const cp = codePointAt(s, index);
+		if (classifyCp(cp, cache) !== "mark") break;
+		index += cp > 0xffff ? 2 : 1;
+	}
+	return index;
+}
+
 function isLetter(cls: CharClass): boolean {
 	return cls === "upper" || cls === "lower" || cls === "otherLetter";
 }
@@ -93,13 +110,13 @@ function isPluralAcronym(
 	cache: Map<number, CharClass>,
 ): boolean {
 	if (s[sIndex] !== "s") return false;
-	const afterCls = classAt(s, sIndex + 1, cache);
+	const afterCls = classAt(s, nextBaseIndex(s, sIndex + 1, cache), cache);
 	return afterCls === undefined || !isLetter(afterCls) || afterCls === "upper";
 }
 
 /**
  * `11th`, `1stPlace`, `1ST`: an ordinal suffix at `start` followed by the end, a non-letter or a
- * capital.
+ * capital. An uppercase suffix needs a case boundary before the following word.
  */
 function isOrdinalSuffix(
 	s: string,
@@ -109,12 +126,13 @@ function isOrdinalSuffix(
 	const two = s.slice(start, start + 2);
 	const lower = ORDINAL_LOWER.has(two);
 	if (!lower && !ORDINAL_UPPER.has(two)) return false;
-	const afterCls = classAt(s, start + 2, cache);
-	return (
-		afterCls === undefined ||
-		!isLetter(afterCls) ||
-		(afterCls === "upper" && lower)
-	);
+	const after = nextBaseIndex(s, start + 2, cache);
+	const afterCls = classAt(s, after, cache);
+	if (afterCls === undefined || !isLetter(afterCls)) return true;
+	if (afterCls !== "upper") return false;
+	if (lower) return true;
+	const end = after + (codePointAt(s, after) > 0xffff ? 2 : 1);
+	return classAt(s, nextBaseIndex(s, end, cache), cache) === "lower";
 }
 
 /** A camel boundary right after a mid-word apostrophe strands it; it belongs to neither word. */
@@ -182,12 +200,20 @@ function splitRun(s: string, cache: Map<number, CharClass>): string[] {
 			if ((prev === "lower" || prev === "otherLetter") && cls === "upper") {
 				boundary = true;
 			} else if (prev === "upper" && cls === "upper") {
+				const next = nextBaseIndex(s, end, cache);
 				boundary =
-					classAt(s, end, cache) === "lower" && !isPluralAcronym(s, end, cache);
+					classAt(s, next, cache) === "lower" &&
+					!isPluralAcronym(s, next, cache);
 			} else if (isLetter(prev) && cls === "number") {
 				boundary = true;
 			} else if (prev === "number" && isLetter(cls)) {
-				boundary = !isOrdinalSuffix(s, i, cache);
+				if (isOrdinalSuffix(s, i, cache)) {
+					// Consume both suffix letters. A following capital starts a new word.
+					prev = "lower";
+					i += 2;
+					continue;
+				}
+				boundary = true;
 			}
 		}
 
@@ -218,26 +244,38 @@ function fromSegments(s: string): string[] {
 		for (const part of splitRun(run, cache)) out.push(part);
 	};
 
-	const pushEmoji = (run: string): void => {
-		if (isRgiEmojiRun(run)) out.push(run);
-	};
-
-	const pushNonWord = (segment: string): void => {
-		if (!HAS_LETTER_OR_NUMBER.test(segment)) {
-			pushEmoji(segment);
-			return;
+	const pushMixed = (run: string): void => {
+		let start = 0;
+		RGI_EMOJI.lastIndex = 0;
+		let match: RegExpExecArray | null;
+		while ((match = RGI_EMOJI.exec(run)) !== null) {
+			// ICU can glue a preceding word to an emoji with a ZWJ.
+			const end =
+				run[match.index - 1] === "\u200D" ? match.index - 1 : match.index;
+			if (start < end) pushWords(run.slice(start, end));
+			out.push(match[0]);
+			start = RGI_EMOJI.lastIndex;
 		}
-		// ICU glues `word ZWJ emoji` into one segment and calls it non-word-like.
-		const glue = segment.search(ZWJ_EMOJI);
-		pushWords(glue < 0 ? segment : segment.slice(0, glue));
-		if (glue >= 0) pushEmoji(segment.slice(glue + 1));
+		if (start < run.length) pushWords(run.slice(start));
 	};
 
 	for (const { segment, isWordLike } of getWordSegmenter().segment(s)) {
-		const mayHoldWordOrEmoji =
-			segment.length > 1 || segment.charCodeAt(0) > 0x7f;
-		if (isWordLike) pushWords(segment);
-		else if (mayHoldWordOrEmoji) pushNonWord(segment);
+		if (!isWordLike && !HAS_LETTER_OR_NUMBER.test(segment)) {
+			const mayHoldEmoji = segment.length > 1 || segment.charCodeAt(0) > 0x7f;
+			if (mayHoldEmoji && isRgiEmojiRun(segment)) out.push(segment);
+			continue;
+		}
+		if (!isWordLike) {
+			// ICU can glue a word and a pictograph into one non-word segment.
+			const glue = segment.search(ZWJ_EMOJI);
+			if (glue >= 0) {
+				pushMixed(segment.slice(0, glue));
+				const emoji = segment.slice(glue + 1);
+				if (isRgiEmojiRun(emoji)) out.push(emoji);
+				continue;
+			}
+		}
+		pushMixed(segment);
 	}
 	return out;
 }
@@ -264,13 +302,16 @@ function fromSegments(s: string): string[] {
 export function words(s: unknown, pattern?: RegExp | null): string[] {
 	const text = toText(s);
 	if (pattern != null) {
-		if (!(pattern instanceof RegExp))
+		if (!isRegExp(pattern))
 			throw new TypeError("words expects pattern to be a RegExp");
-		const flags = pattern.flags.includes("g")
-			? pattern.flags
-			: `${pattern.flags}g`;
+		const flags = regexpFlags(pattern);
 		return Array.from(
-			text.matchAll(new RegExp(pattern.source, flags)),
+			text.matchAll(
+				new RegExp(
+					regexpSource(pattern),
+					flags.includes("g") ? flags : `${flags}g`,
+				),
+			),
 			(match) => match[0],
 		);
 	}

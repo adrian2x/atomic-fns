@@ -1,5 +1,6 @@
 import { inspect } from "node:util";
-import { describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
+import { describe, expect, it, vi } from "vitest";
 import { Decimal } from "../../src/decimal/index.ts";
 import { d, seededRandom } from "./helpers.ts";
 
@@ -199,6 +200,25 @@ describe("bounds", () => {
 });
 
 describe("arithmetic", () => {
+	it("subtracts the stored value of a Decimal subclass", () => {
+		class Overridden extends Decimal {
+			override negate(): Decimal {
+				return d(100);
+			}
+		}
+		expect(d(4).subtract(new Overridden(3)).toString()).toBe("1");
+		expect(Decimal.prototype.abs.call(new Overridden(-3)).toString()).toBe("3");
+	});
+
+	it("subtracts without calling a subclass add override", () => {
+		class Overridden extends Decimal {
+			override add(): Decimal {
+				return d(100);
+			}
+		}
+		expect(new Overridden(4).subtract(3).toString()).toBe("1");
+	});
+
 	it("adds, subtracts and multiplies exactly", () => {
 		expect(d("50000000000").add("0.00000000000000000005").toString()).toBe(
 			"50000000000.00000000000000000005",
@@ -243,6 +263,20 @@ describe("arithmetic", () => {
 });
 
 describe("comparison", () => {
+	it("uses stored values for Decimal equality and ordering", () => {
+		class Overridden extends Decimal {
+			override compare(): -1 | 0 | 1 {
+				return 0;
+			}
+		}
+		const value = new Overridden(3);
+		expect(value.equals(2)).toBe(false);
+		expect(value.lessThan(4)).toBe(true);
+		expect(value.lessThanOrEqual(2)).toBe(false);
+		expect(value.greaterThan(2)).toBe(true);
+		expect(value.greaterThanOrEqual(4)).toBe(false);
+	});
+
 	it("compare refuses a receiver that is not a Decimal", () => {
 		expect(() => Decimal.prototype.compare.call("5" as never, 3)).toThrow(
 			TypeError,
@@ -337,6 +371,118 @@ describe("comparison", () => {
 });
 
 describe("conversion", () => {
+	it("reports fractional bigint conversion using the stored value", () => {
+		class Overridden extends Decimal {
+			override toString(): string {
+				throw new TypeError("override");
+			}
+		}
+		expect(() => new Overridden("1.5").toBigInt()).toThrow(
+			new RangeError('"1.5" is not an integer'),
+		);
+	});
+
+	it("serializes and inspects a Decimal subclass using its stored value", () => {
+		class Overridden extends Decimal {
+			override toString(): string {
+				return "100";
+			}
+		}
+		const value = new Overridden(3);
+		expect(JSON.stringify(value)).toBe('"3"');
+		expect(inspect(value)).toBe("Decimal { 3 }");
+	});
+
+	it("formats cross-realm Intl.Locale values with their intrinsic tags", () => {
+		const locale = runInNewContext('new Intl.Locale("de-DE")') as Intl.Locale;
+		Object.defineProperty(locale, "toString", { value: () => "en-US" });
+		expect(d("1234.5").toLocaleString(locale)).toBe("1.234,5");
+		expect(d("1234.5").toLocaleString([locale, "en-US"])).toBe("1.234,5");
+	});
+
+	it("reads locale indices without calling the supplied map method", () => {
+		const locales = Object.assign(["de-DE"], { map: () => ["ar-EG"] });
+		expect(d("1234.5").toLocaleString(locales)).toBe("1.234,5");
+	});
+
+	it("bounds locale lists before and during indexed traversal", () => {
+		let hasCalls = 0;
+		const overlong = new Proxy(new Array<string>(100_000), {
+			has(target, key) {
+				hasCalls++;
+				return Reflect.has(target, key);
+			},
+		});
+		expect(() => d(1).toLocaleString(overlong)).toThrow(/255/);
+		expect(hasCalls).toBe(0);
+
+		const firstTooLong = ["a".repeat(255), "en-US"];
+		Object.defineProperty(firstTooLong, "1", {
+			get() {
+				throw new Error("read after locale length limit");
+			},
+		});
+		expect(() => d(1).toLocaleString(firstTooLong)).toThrow(RangeError);
+	});
+
+	it("uses the same locale length snapshot for the bound and traversal", () => {
+		let coercions = 0;
+		let hasCalls = 0;
+		const locales = new Proxy([] as string[], {
+			get(target, key, receiver) {
+				if (key === "length") {
+					return { valueOf: () => (coercions++ === 0 ? 0 : 1_000) };
+				}
+				return Reflect.get(target, key, receiver);
+			},
+			has(target, key) {
+				hasCalls++;
+				return Reflect.has(target, key);
+			},
+		});
+		d(1).toLocaleString(locales);
+		expect(hasCalls).toBe(0);
+		expect(coercions).toBe(1);
+	});
+
+	it("truncates the locale array length before reading entries", () => {
+		const locales = new Proxy(["not a tag"], {
+			get(target, key, receiver) {
+				return key === "length" ? 0.5 : Reflect.get(target, key, receiver);
+			},
+		});
+		expect(d(1).toLocaleString(locales)).toBe(d(1).toLocaleString());
+	});
+
+	it("delegates locale canonicalization to Intl.NumberFormat", () => {
+		const canonicalize = vi.spyOn(Intl, "getCanonicalLocales");
+		try {
+			expect(d("1234.5").toLocaleString(["DE-de", "de-DE"])).toBe("1.234,5");
+			expect(canonicalize).not.toHaveBeenCalled();
+		} finally {
+			canonicalize.mockRestore();
+		}
+	});
+
+	it("checks the exact magnitude against Number.MAX_VALUE for Intl", () => {
+		const max = BigInt(Number.MAX_VALUE);
+		const options = {
+			notation: "scientific",
+			maximumSignificantDigits: 21,
+		} as const;
+		expect(d(max).toLocaleString("en-US", options)).toBe(
+			"1.79769313486231570815E308",
+		);
+		expect(d(-max).toLocaleString("en-US", options)).toBe(
+			"-1.79769313486231570815E308",
+		);
+		for (const overflow of [max + 1n, -max - 1n, "1.7976931348623158e308"]) {
+			expect(() => d(overflow).toLocaleString("en-US", options)).toThrow(
+				RangeError,
+			);
+		}
+	});
+
 	it("prints plain while that pads at most 64 zeros, then scientific", () => {
 		expect(d("1e64").toString()).toBe(`1${"0".repeat(64)}`);
 		expect(d("1e65").toString()).toBe("1e+65");

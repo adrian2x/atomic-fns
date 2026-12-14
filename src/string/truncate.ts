@@ -1,6 +1,13 @@
 import { toText } from "../internal/text.ts";
 
-/** Options for {@link truncate}. */
+/**
+ * Options for {@link truncate}.
+ * @example
+ * ```ts
+ * const options: TruncateOptions = { length: 5, omission: "…" };
+ * truncate("abcdef", options); // "abcd…"
+ * ```
+ */
 export interface TruncateOptions {
 	/**
 	 * Maximum number of graphemes in the result, including `omission` (default 30). If `omission`

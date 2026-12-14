@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { Currency, Decimal } from "../../src/decimal/index.ts";
+import { curry } from "../../src/function/index.ts";
 
 const usd = (amount: string | number) => new Currency(amount, "USD");
 const formatEnUS = (
@@ -15,6 +16,87 @@ const formatEnUS = (
 	}).format(value);
 
 describe("Currency", () => {
+	it("compares stored currency codes despite a subclass override", () => {
+		class Overridden extends Currency {
+			override compare(): -1 | 0 | 1 {
+				return 0;
+			}
+		}
+		const euros = new Overridden(4, "EUR");
+		expect(() => Currency.compare(euros, usd(3))).toThrow(RangeError);
+		const dollars = new Overridden(4, "USD");
+		expect(Currency.compare(dollars, usd(3))).toBe(1);
+		expect(dollars.lessThan(usd(5))).toBe(true);
+		expect(dollars.lessThanOrEqual(usd(3))).toBe(false);
+		expect(dollars.greaterThan(usd(3))).toBe(true);
+		expect(dollars.greaterThanOrEqual(usd(5))).toBe(false);
+	});
+
+	it("uses the stored value of a Decimal subclass in currency operations", () => {
+		class Overridden extends Decimal {
+			override add(): Decimal {
+				return new Decimal(100);
+			}
+			override subtract(): Decimal {
+				return new Decimal(100);
+			}
+			override multiply(): Decimal {
+				return new Decimal(100);
+			}
+			override divide(): Decimal {
+				return new Decimal(100);
+			}
+			override round(): Decimal {
+				return new Decimal(100);
+			}
+			override negate(): Decimal {
+				return new Decimal(100);
+			}
+			override abs(): Decimal {
+				return new Decimal(100);
+			}
+			override compare(): -1 | 0 | 1 {
+				return 0;
+			}
+			override equals(): boolean {
+				return false;
+			}
+			override toString(): string {
+				return "overridden";
+			}
+			override toLocaleString(): string {
+				return "overridden";
+			}
+		}
+		const amount = new Currency(new Overridden(-4.125), "USD");
+		expect(amount.toString()).toBe("-4.125 USD");
+		expect(amount.add(usd(3)).toString()).toBe("-1.125 USD");
+		expect(amount.subtract(usd(3)).toString()).toBe("-7.125 USD");
+		expect(amount.multiply(2).toString()).toBe("-8.25 USD");
+		expect(amount.divide(2).toString()).toBe("-2.0625 USD");
+		expect(amount.round().toString()).toBe("-4.12 USD");
+		expect(amount.negate().toString()).toBe("4.125 USD");
+		expect(amount.abs().toString()).toBe("4.125 USD");
+		expect(amount.compare(usd(0))).toBe(-1);
+		expect(amount.equals(usd(-4.125))).toBe(true);
+		expect(amount.format("en-US")).toBe("-$4.125");
+	});
+
+	it("serializes, inspects and formats a Currency subclass using its stored value", () => {
+		class Overridden extends Currency {
+			override toString(): string {
+				return "overridden";
+			}
+			override format(): string {
+				return "overridden";
+			}
+		}
+		const amount = new Overridden(3, "USD");
+		expect(JSON.stringify(amount)).toBe('"3 USD"');
+		expect(inspect(amount)).toBe("Currency { 3 USD }");
+		expect(amount.toLocaleString("en-US")).toBe("$3.00");
+	});
+
 	it("holds an exact amount and an upper-case code", () => {
 		const price = new Currency("12.50", "usd");
 		expect(price.amount).toBeInstanceOf(Decimal);
@@ -176,6 +258,51 @@ describe("Currency", () => {
 });
 
 describe("Currency format", () => {
+	it("reads inherited and non-enumerable Intl options with the original receiver", () => {
+		const options = Object.create(
+			{
+				get maximumFractionDigits() {
+					expect(this).toBe(options);
+					return 2;
+				},
+			},
+			{
+				currencySign: { value: "accounting" },
+			},
+		) as Intl.NumberFormatOptions;
+		expect(usd("-0.125").format("en-US", options)).toBe("($0.13)");
+	});
+
+	it("reads Intl option getters in native order", () => {
+		let max = 3;
+		const options = {
+			get notation() {
+				max = 2;
+				return "standard" as const;
+			},
+			get maximumFractionDigits() {
+				return max;
+			},
+		};
+		expect(usd("0.125").format("en-US", options)).toBe("$0.13");
+	});
+
+	it("uses halfExpand at the implicit fraction cap despite roundingMode alone", () => {
+		const amount = usd("1.234567890123456789012");
+		expect(amount.format("en-US", { roundingMode: "ceil" })).toBe(
+			"$1.23456789012345678901",
+		);
+		expect(
+			amount.format("en-US", {
+				roundingMode: "ceil",
+				maximumFractionDigits: 20,
+			}),
+		).toBe("$1.23456789012345678902");
+		expect(() =>
+			amount.format("en-US", { roundingMode: "invalid" as never }),
+		).toThrow(RangeError);
+	});
+
 	it("keeps the amount exact, up to 20 fraction digits", () => {
 		expect(usd(0).format("en-US")).toBe("$0.00");
 		expect(usd("0.1234").format("en-US")).toBe("$0.1234");
@@ -185,6 +312,12 @@ describe("Currency format", () => {
 		expect(usd("123456789012345678901234567890.25").format("en-US")).toBe(
 			"$123,456,789,012,345,678,901,234,567,890.25",
 		);
+	});
+
+	it("formats with a single locale when bound and curried", () => {
+		const price = usd(2);
+		expect(curry(price.format.bind(price))("en-US")).toBe("$2.00");
+		expect(price.format.length).toBe(1);
 	});
 
 	it("follows the locale and Intl options", () => {
