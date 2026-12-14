@@ -70,7 +70,7 @@ even for a single row. An unsupported key or a mix of string and numeric keys in
 throws `TypeError`.
 
 Every callback is a function. Replace lodash's `'name'` shorthand with `(user) => user.name`, and
-`{ active: true }` with `matches({ active: true })` from `atomic-fns/object`.
+`{ active: true }` with `(user) => isMatch(user, { active: true })` from `atomic-fns/object`.
 
 #### Native replacements for removed collection helpers
 
@@ -140,7 +140,7 @@ data property, but refuses an existing own accessor or non-writable property.
 
 ### Pick, copy, merge and match
 
-`pick` and `omit` keep or remove paths. `pickBy` and `omitBy` select properties by a predicate.
+`pick` and `omit` keep or remove paths.
 
 ```ts
 import { omit, pick } from "atomic-fns/object";
@@ -162,9 +162,8 @@ non-null, non-array object with no string, numeric or symbol index signature, an
 tuple of individual top-level keys without `.`, `[` or `]`. Union keys and non-tuple lists of those
 keys give partial results; other calls return `Partial<T>`.
 
-`merge` changes its target, merging plain objects and arrays by key. `defaults` fills missing
-values, and `defaultsDeep` fills them recursively. Both read own enumerable string and symbol keys
-from each source.
+`merge` changes its target, merging plain objects and arrays by key. `defaultsDeep` fills missing
+values recursively. Both read own enumerable string and symbol keys from each source.
 
 ```ts
 import { merge } from "atomic-fns/object";
@@ -174,9 +173,9 @@ merge({ alerts: [{ channel: "email" }] }, { alerts: [{ enabled: true }] });
 ```
 
 `merge` copies `__proto__`, `constructor` and `prototype` as own data properties, and refuses to
-replace an own `constructor` function with an object. `defaults` and `defaultsDeep` fill
-`constructor` and `prototype` as own data properties, but skip `__proto__` unless the target has a
-null prototype. `defaultsDeep` never descends into inherited values.
+replace an own `constructor` function with an object. `defaultsDeep` fills `constructor` and
+`prototype` as own data properties, but skips `__proto__` unless the target has a null prototype,
+and never descends into inherited values.
 
 `cloneDeep` copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`,
 buffers and boxed primitives, preserving their prototypes and own enumerable symbol keys. Class
@@ -202,17 +201,16 @@ copy.tags.has("billing"); // true
 but when a source plain object or array is shared, each key gets its own copy. Walking deeper than
 1000 levels throws `RangeError`.
 
-`isMatch` checks a partial shape; `matches` builds a predicate from one. `flattenObject`, `invert`,
-`mapKeys` and `mapValues` reshape objects.
+`isMatch` checks a partial shape. `flattenObject` flattens nested objects into single-level objects.
 
 ```ts
-import { matches } from "atomic-fns/object";
+import { isMatch } from "atomic-fns/object";
 
 const users = [
 	{ name: "Alex", address: { city: "Oslo" } },
 	{ name: "Sam", address: { city: "Bergen" } },
 ];
-users.filter(matches({ address: { city: "Oslo" } }));
+users.filter((user) => isMatch(user, { address: { city: "Oslo" } }));
 // [{ name: "Alex", address: { city: "Oslo" } }]
 ```
 

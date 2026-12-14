@@ -2,6 +2,7 @@ import * as arrayExports from "../../dist/array/index.js";
 import * as collectionsExports from "../../dist/collections/index.js";
 import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
+import * as objectExports from "../../dist/object/index.js";
 import * as root from "../../dist/index.js";
 import { isPlainObject } from "../../dist/object/index.js";
 
@@ -49,6 +50,15 @@ const removedCollections = [
 	"insort",
 	"insortLeft",
 ];
+const removedObject = [
+	"pickBy",
+	"omitBy",
+	"invert",
+	"mapKeys",
+	"mapValues",
+	"defaults",
+	"matches",
+];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -71,10 +81,12 @@ for (const [entry, exports, removed] of [
 			...removedIds,
 			...removedArray,
 			...removedCollections,
+			...removedObject,
 		],
 	],
 	["atomic-fns/array", arrayExports, removedArray],
 	["atomic-fns/collections", collectionsExports, removedCollections],
+	["atomic-fns/object", objectExports, removedObject],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],
 ]) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMatch, matches } from "../src/object/index.ts";
+import { isMatch } from "../src/object/index.ts";
 
 describe("isMatch", () => {
 	it("matches nested plain objects with at least the source keys", () => {
@@ -98,7 +98,7 @@ describe("isMatch", () => {
 				return this;
 			},
 		};
-		expect(matches(source)(target)).toBe(true);
+		expect(isMatch(target, source)).toBe(true);
 		expect(reads).toBe(1);
 	});
 
@@ -110,7 +110,7 @@ describe("isMatch", () => {
 			at.next = root;
 			return root;
 		};
-		expect(matches(ring())(ring())).toBe(true);
+		expect(isMatch(ring(), ring())).toBe(true);
 	});
 
 	it("assumes a cycle matches and still checks the rest of it", () => {
@@ -213,19 +213,6 @@ describe("isMatch", () => {
 		expect(() => isMatch(rows, wanted)).toThrow(
 			"matching took more than 33554432 steps",
 		);
-	});
-});
-
-describe("matches", () => {
-	const users = [
-		{ name: "a", address: { city: "x" } },
-		{ name: "b", address: { city: "y" } },
-	];
-
-	it("keeps the values that match when passed to filter", () => {
-		expect(users.filter(matches({ address: { city: "y" } }))).toEqual([
-			users[1],
-		]);
 	});
 });
 

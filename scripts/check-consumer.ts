@@ -129,7 +129,6 @@ function typeProbes(
 // Exercise inference and extracted signatures against the declarations in the tarball.
 const compatibilityCalls = `
 import { compose, flow } from "atomic-fns/function";
-import { mapKeys, mapValues, omitBy, pickBy } from "atomic-fns/object";
 
 type Stage = (value: unknown) => unknown;
 type Stages = (Stage | readonly Stage[])[];
@@ -166,50 +165,6 @@ const forward: (value: number, suffix: string) => boolean =
 	flow([toText, length, (value) => value > 2]);
 const backward: (value: number, suffix: string) => boolean =
 	compose([(value) => value > 2, length, toText]);
-
-const pickSource: Parameters<typeof pickBy>[0] = { x: 1 };
-const omitSource: Parameters<typeof omitBy>[0] = [1];
-const pickPredicate: Parameters<typeof pickBy>[1] = (_value: never, _key: never, obj: object) => obj;
-const omitPredicate: Parameters<typeof omitBy>[1] = pickPredicate;
-pickBy(pickSource, pickPredicate);
-omitBy(omitSource, omitPredicate);
-const onlyName = (_value: string | number, key: "name" | "age") => key === "name";
-pickBy({ name: "Ada", age: 30 }, onlyName);
-omitBy({ name: "Ada", age: 30 }, onlyName);
-const numericKey = (_value: number, key: never) => key;
-const numericValue: number = mapValues({ 0: 1 }, (_value, key) => key)[0];
-mapKeys({ 0: 1 }, numericKey);
-pickBy({ 0: 1 }, numericKey);
-omitBy({ 0: 1 }, numericKey);
-const array = [1, 2] as const;
-const explicitArray = (value: 1 | 2, key: string, obj: typeof array) =>
-	key === "0" && value === obj[0];
-const picked: Record<string, 1 | 2> = pickBy(array, explicitArray);
-const omitted: Record<string, 1 | 2> = omitBy(array, explicitArray);
-pickBy<typeof array>(array, explicitArray);
-omitBy<typeof array>(array, explicitArray);
-const mutableArray = [1];
-pickBy(mutableArray, (_value, key) => {
-	const legacyKey: keyof number[] & string = key;
-	return legacyKey === "length";
-});
-omitBy(mutableArray, (_value, key) => {
-	const legacyKey: keyof number[] & string = key;
-	return legacyKey === "length";
-});
-const labeled = Object.assign([1], { label: "x" });
-const onlyNumber = (value: number) => value.toFixed();
-// @ts-expect-error The predicate also receives the string label.
-pickBy(labeled, onlyNumber);
-// @ts-expect-error The predicate also receives the string label.
-omitBy(labeled, onlyNumber);
-// @ts-expect-error An explicit array type also retains the label.
-pickBy<typeof labeled>(labeled, onlyNumber);
-// @ts-expect-error An explicit array type also retains the label.
-omitBy<typeof labeled>(labeled, onlyNumber);
-const ranked = Object.assign([1], { rank: 2 });
-pickBy(ranked, onlyNumber);
-omitBy(ranked, onlyNumber);
 `;
 
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
@@ -256,6 +211,17 @@ const removedCollections = [
 	"insortLeft",
 	"CollectionReducer",
 ];
+const removedObject = [
+	"pickBy",
+	"omitBy",
+	"invert",
+	"mapKeys",
+	"mapValues",
+	"defaults",
+	"matches",
+	"PickedBy",
+	"PlainKey",
+];
 const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
@@ -273,9 +239,14 @@ const removedExportProbes = [
 		...removedIds,
 		...removedArray,
 		...removedCollections,
+		...removedObject,
 	].map(
 		(name) =>
 			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
+	),
+	...removedObject.map(
+		(name) =>
+			`export type { ${name} as Object_${name} } from '${specifier("./object")}'`,
 	),
 	...["digest", "DigestAlgorithm"].map(
 		(name) =>

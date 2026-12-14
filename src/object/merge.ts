@@ -199,7 +199,7 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 }
 
 /**
- * Whether `defaults` fills `key` on `target`: it must not be a getter without a setter, and it must
+ * Whether a default fills `key` on `target`: it must not be a getter without a setter, and it must
  * either read as `undefined` or be a string key present only on `Object.prototype`.
  */
 function needsDefault(
@@ -255,44 +255,6 @@ function writeDefault(target: object, key: PropertyKey, value: unknown): void {
 	}
 }
 
-/**
- * Fills each key on `target` that reads as `undefined` with the value from the first source that
- * has it, and returns `target`, like lodash's `defaults`. A string key inherited only from
- * `Object.prototype` (such as `toString`) also counts as missing, whereas one inherited from a
- * class does not. Keys on `target` that have only a getter are left alone. Only the own enumerable
- * string and symbol keys of each source are considered. Existing own symbol data properties keep
- * their descriptors when filled.
- * @param target The object to fill.
- * @param sources Objects to read defaults from, left to right; sources that are not objects are
- * skipped.
- * @returns `target`.
- * @throws {TypeError} when `target` is not an object.
- * @throws {RangeError} for an array index past the end of an array `target`.
- * @example
- * ```ts
- * defaults({ a: 1 }, { a: 3, b: 2 }); // { a: 1, b: 2 }
- * ```
- */
-export function defaults<T extends object>(
-	target: T,
-	...sources: unknown[]
-): T {
-	assertTarget(target, "defaults");
-	for (const source of sources) {
-		if (source === null || typeof source !== "object") continue;
-		const record = source as Record<PropertyKey, unknown>;
-		for (const key of enumerableKeys(record)) {
-			if (skipsProto(target, key)) continue;
-			const current = (target as Record<PropertyKey, unknown>)[key];
-			if (!needsDefault(target, key, current)) continue;
-			const value = record[key];
-			assertArrayInRange(target, key, value);
-			writeDefault(target, key, value);
-		}
-	}
-	return target;
-}
-
 function fillKey(
 	t: object,
 	s: object,
@@ -330,15 +292,20 @@ function fillKey(
 }
 
 /**
- * {@link defaults}, recursively: when `target` and a source both have a plain object (or both have
- * an array) at a key, the source fills the missing keys inside it. A filled plain object or array
- * is copied with its prototype so `target` never shares it with a source. Cycles point back to
- * the corresponding target container. Filling `__proto__` requires a null-prototype target.
- * `constructor` and `prototype` are filled as own data properties, and inherited values are never
- * descended into. Only own enumerable string and symbol keys of each source are considered.
+ * Returns `target` after filling missing values from the first source with a defined value.
+ * A key that reads as `undefined` is missing, but a getter without a setter cannot be filled
+ * directly. A string key inherited only from
+ * `Object.prototype` (such as `toString`) also counts as missing. Defined values inherited
+ * from a class are kept. When an own property and its source both hold plain objects or both
+ * hold arrays, the source fills the missing keys inside the target container. This can change
+ * an object returned by a getter even when the property has no setter.
+ *
+ * Filled plain objects and arrays are copied with their prototypes. Cycles point back to the
+ * corresponding target container. Existing own symbol data properties keep their descriptors.
+ * Filling `__proto__` requires a null-prototype target. `constructor` and `prototype` are filled
+ * as own data properties. Only own enumerable string and symbol keys of each source are read.
  * @param target The object to fill.
- * @param sources Objects to read defaults from, left to right; sources that are not objects are
- * skipped.
+ * @param sources Objects to read from, left to right. Non-object sources are skipped.
  * @returns `target`.
  * @throws {TypeError} when `target` is not an object.
  * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array, a

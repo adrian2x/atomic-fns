@@ -23,15 +23,8 @@ import {
  */
 export type Paths = string | readonly (Path | PropertyKey)[];
 
-/**
- * Keys for the precise {@link pick}/{@link omit} overloads, excluding arrays, index
- * signatures, and string keys containing path syntax (`.`, `[` or `]`).
- * @example
- * ```ts
- * const key: PlainKey<{ id: number; "item.name": string }> = "id";
- * ```
- */
-export type PlainKey<T> = T extends readonly unknown[]
+/** @internal */
+type PlainKey<T> = T extends readonly unknown[]
 	? never
 	: string extends keyof T
 		? never
@@ -40,18 +33,6 @@ export type PlainKey<T> = T extends readonly unknown[]
 			: symbol extends keyof T
 				? never
 				: Exclude<keyof T, `${string}${"." | "[" | "]"}${string}`>;
-
-/**
- * The result of {@link pickBy} and {@link omitBy}: a plain object, so an array's elements appear
- * under their index keys.
- * @example
- * ```ts
- * const result: PickedBy<number[]> = { "0": 42 };
- * ```
- */
-export type PickedBy<T> = T extends readonly unknown[]
-	? Record<string, T[number]>
-	: Partial<T>;
 
 function toPathList(paths: Paths): PropertyKey[][] {
 	if (typeof paths === "string") return [parsePath(paths)];
@@ -309,121 +290,4 @@ export function omit<T extends object>(
 	for (const parts of list)
 		if (parts.length > 0) nodeAt(trie, parts).leaf = true;
 	return guardDepth(() => omitIn(obj, trie)) as Partial<T>;
-}
-
-/**
- * Returns a new plain object containing the own enumerable string keys of `obj` for which
- * `predicate` returns a truthy value.
- * @param obj The object to read.
- * @param predicate Called with `(value, key, obj)`.
- * @returns A new object.
- * @example
- * ```ts
- * pickBy({ a: 1, b: "2", c: 3 }, (value) => typeof value === "number"); // { a: 1, c: 3 }
- * ```
- */
-export function pickBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link pickBy} with an element-typed callback when additional string properties fit the element type. */
-export function pickBy<T extends readonly unknown[]>(
-	obj:
-		| (T &
-				([
-					T extends readonly unknown[]
-						? T[Exclude<
-								keyof T & string,
-								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
-							>]
-						: never,
-				] extends [T[number]]
-					? unknown
-					: never))
-		| null
-		| undefined,
-	predicate: (value: T[number], key: string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link pickBy} also accepts callbacks typed with the original string keys. */
-export function pickBy<
-	T extends object,
-	Predicate extends (
-		value: T[keyof T],
-		key: keyof T & string,
-		obj: T,
-	) => unknown = (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
->(obj: T | null | undefined, predicate: Predicate): PickedBy<T>;
-export function pickBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T> {
-	return selectBy(obj, predicate, true);
-}
-
-/**
- * Returns a new plain object containing the own enumerable string keys of `obj` for which
- * `predicate` returns a falsy value (the complement of {@link pickBy}).
- * @param obj The object to read.
- * @param predicate Called with `(value, key, obj)`.
- * @returns A new object.
- * @example
- * ```ts
- * omitBy({ a: 1, b: undefined }, (value) => value === undefined); // { a: 1 }
- * ```
- */
-export function omitBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link omitBy} with an element-typed callback when additional string properties fit the element type. */
-export function omitBy<T extends readonly unknown[]>(
-	obj:
-		| (T &
-				([
-					T extends readonly unknown[]
-						? T[Exclude<
-								keyof T & string,
-								keyof (T extends unknown[] ? unknown[] : readonly unknown[])
-							>]
-						: never,
-				] extends [T[number]]
-					? unknown
-					: never))
-		| null
-		| undefined,
-	predicate: (value: T[number], key: string, obj: T) => unknown,
-): PickedBy<T>;
-/** {@link omitBy} also accepts callbacks typed with the original string keys. */
-export function omitBy<
-	T extends object,
-	Predicate extends (
-		value: T[keyof T],
-		key: keyof T & string,
-		obj: T,
-	) => unknown = (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
->(obj: T | null | undefined, predicate: Predicate): PickedBy<T>;
-export function omitBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-): PickedBy<T> {
-	return selectBy(obj, predicate, false);
-}
-
-function selectBy<T extends object>(
-	obj: T | null | undefined,
-	predicate: (value: T[keyof T], key: keyof T & string, obj: T) => unknown,
-	keepTruthy: boolean,
-): PickedBy<T> {
-	const out = {} as PickedBy<T>;
-	if (obj === null || obj === undefined) return out;
-	const record = obj as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		const value = record[key];
-		if (
-			Boolean(predicate(value as T[keyof T], key as keyof T & string, obj)) ===
-			keepTruthy
-		)
-			writeKey(out, key, value);
-	}
-	return out;
 }

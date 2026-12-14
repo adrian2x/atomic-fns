@@ -1,21 +1,16 @@
 import vm from "node:vm";
-import { describe, expect, expectTypeOf, it, test, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, test } from "vitest";
 import {
 	cloneDeep,
 	defaultsDeep,
 	flattenObject,
 	get,
 	has,
-	invert,
 	isEqualWith,
-	mapKeys,
-	mapValues,
-	matches,
+	isMatch,
 	merge,
 	omit,
-	omitBy,
 	pick,
-	pickBy,
 	set,
 	unset,
 } from "../src/object/index.ts";
@@ -113,7 +108,7 @@ it("walks 950 nested singleton arrays within the depth limit", () => {
 		}
 		expect(copy).toBe(1);
 	}
-	expect(matches(value)(value)).toBe(true);
+	expect(isMatch(value, value)).toBe(true);
 });
 
 describe("path syntax", () => {
@@ -937,65 +932,6 @@ describe("omit", () => {
 	});
 });
 
-describe("pickBy and omitBy", () => {
-	it("keep the own enumerable string keys a predicate chooses", () => {
-		expect(
-			omitBy({ a: 1, b: undefined }, (value) => value === undefined),
-		).toStrictEqual({ a: 1 });
-		expect(pickBy(Object.create({ a: 1 }), () => true)).toEqual({});
-		expect(pickBy(null, () => true)).toEqual({});
-	});
-
-	it("pass the object as the third argument", () => {
-		const row = { a: 1, b: 2, fallback: 2 };
-		expect(
-			pickBy(
-				row,
-				(value, key, all) => key !== "fallback" && value !== all.fallback,
-			),
-		).toEqual({
-			a: 1,
-		});
-		expect(
-			omitBy(
-				row,
-				(value, key, all) => key !== "fallback" && value === all.fallback,
-			),
-		).toEqual({
-			a: 1,
-			fallback: 2,
-		});
-	});
-
-	it("return a plain object for an array, typed by index key", () => {
-		const picked: Record<string, number> = pickBy(
-			[1, 2, 3],
-			(value) => value !== 2,
-		);
-		expect(picked).toEqual({ 0: 1, 2: 3 });
-		expect(Array.isArray(picked)).toBe(false);
-		const omitted: Record<string, string> = omitBy(
-			["a", "b"],
-			(value) => value === "a",
-		);
-		expect(omitted).toEqual({ 1: "b" });
-	});
-
-	it("keep __proto__ as an own data key", () => {
-		const parsed = JSON.parse(
-			'{"__proto__": {"role": "admin"}, "role": "user"}',
-		) as object;
-		for (const out of [
-			pickBy(parsed, (_v, k) => k === "__proto__"),
-			omitBy(parsed, (_v, k) => k === "role"),
-		]) {
-			expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
-			expect(Object.keys(out)).toEqual(["__proto__"]);
-			expect((out as { role?: string }).role).toBeUndefined();
-		}
-	});
-});
-
 describe("flattenObject", () => {
 	it("joins nested keys and writes array indices as brackets, so get reads each key", () => {
 		const src = { a: { b: 1, c: [2, { d: 3 }] } };
@@ -1133,109 +1069,5 @@ describe("flattenObject", () => {
 			return undefined;
 		};
 		expect(isEqualWith(rows, structuredClone(rows), flattenRows)).toBe(true);
-	});
-});
-
-describe("invert, mapKeys and mapValues", () => {
-	it("invert swaps keys and values, a later key winning", () => {
-		expect(invert({ a: "x", b: "y", c: "x" })).toEqual({ x: "c", y: "b" });
-		expect(invert({ a: 1 })).toEqual({ 1: "a" });
-	});
-
-	it("invert keeps __proto__ as an own data key", () => {
-		const inverted = invert({ a: "__proto__" });
-		expect(Object.getPrototypeOf(inverted)).toBe(Object.prototype);
-		expect(Object.keys(inverted)).toEqual(["__proto__"]);
-	});
-
-	it("invert keeps a symbol value as a symbol key", () => {
-		const sym = Symbol("s");
-		const inverted = invert({ a: sym });
-		expect(Object.keys(inverted)).toEqual([]);
-		expect(Object.getOwnPropertySymbols(inverted)).toEqual([sym]);
-		expect(inverted[sym]).toBe("a");
-	});
-
-	it("invert refuses object and function values without calling their methods", () => {
-		const toString = vi.fn(() => "k");
-		expect(() => invert({ a: { toString } })).toThrow(TypeError);
-		expect(toString).not.toHaveBeenCalled();
-		expect(() => invert({ a: Object.create(null) })).toThrow(
-			/invert cannot make a key/,
-		);
-		expect(() => invert({ a: () => 1 })).toThrow(TypeError);
-	});
-
-	it("invert, mapKeys and mapValues give {} for null and undefined", () => {
-		expect(invert(null)).toEqual({});
-		expect(mapKeys(undefined, () => "k")).toEqual({});
-		expect(mapValues(null, () => 0)).toEqual({});
-	});
-
-	it("mapKeys passes (value, key, obj)", () => {
-		const obj = { a: 1, b: 2 };
-		expect(
-			mapKeys(obj, (value, key, o) => `${key}${value}${o === obj}`),
-		).toEqual({
-			a1true: 1,
-			b2true: 2,
-		});
-	});
-
-	it("mapKeys reads each value once", () => {
-		let reads = 0;
-		const obj = {
-			get a() {
-				reads++;
-				return reads;
-			},
-		};
-		expect(mapKeys(obj, (value) => `k${value}`)).toEqual({ k1: 1 });
-		expect(reads).toBe(1);
-	});
-
-	it("mapKeys keeps __proto__ as an own data key", () => {
-		const mapped = mapKeys({ a: { isAdmin: true } }, () => "__proto__");
-		expect(Object.getPrototypeOf(mapped)).toBe(Object.prototype);
-		expect(Object.keys(mapped)).toEqual(["__proto__"]);
-	});
-
-	it("mapValues passes (value, key, obj)", () => {
-		const obj = { a: 1, b: 2 };
-		expect(
-			mapValues(obj, (value, key, o) => `${key}${value}${o === obj}`),
-		).toEqual({
-			a: "a1true",
-			b: "b2true",
-		});
-	});
-
-	it("mapValues reads own keys only", () => {
-		expect(mapValues(Object.create({ inherited: 1 }), () => 0)).toEqual({});
-	});
-
-	it("mapValues keeps __proto__ as an own data key", () => {
-		const mapped = mapValues(
-			JSON.parse('{"__proto__":{"isAdmin":true}}') as object,
-			(v) => v,
-		);
-		expect(Object.getPrototypeOf(mapped)).toBe(Object.prototype);
-		expect(Object.keys(mapped)).toEqual(["__proto__"]);
-		expect((mapped as { isAdmin?: unknown }).isAdmin).toBeUndefined();
-	});
-
-	it("mapValues and mapKeys type an array argument as an index-keyed object", () => {
-		const mapped = mapValues([1, 2], (value, key) => `${key}${value}`);
-		expectTypeOf(mapped).toEqualTypeOf<Record<number, string>>();
-		expect(mapped).toEqual({ 0: "01", 1: "12" });
-		// @ts-expect-error the result is a plain object, not an array
-		expect(() => mapped.map(String)).toThrow(TypeError);
-		expectTypeOf(mapKeys(["x"], (value) => value)).toEqualTypeOf<
-			Record<string, string>
-		>();
-		const sym = Symbol("s");
-		expectTypeOf(mapValues({ a: 1, [sym]: 2 }, () => true)).toEqualTypeOf<{
-			a: boolean;
-		}>();
 	});
 });

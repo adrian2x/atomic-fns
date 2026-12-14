@@ -1,11 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, test, vi } from "vitest";
-import {
-	defaults,
-	defaultsDeep,
-	isPlainObject,
-	merge,
-} from "../src/object/index.ts";
+import { defaultsDeep, isPlainObject, merge } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
 describe.each([
@@ -75,19 +70,16 @@ describe.each([
 	});
 });
 
-test.for([
-	{ name: "defaults", fill: defaults },
-	{ name: "defaultsDeep", fill: defaultsDeep },
-])("$name skips an own __proto__ before reading it", ({ fill }) => {
+it("defaultsDeep skips an own __proto__ before reading it", () => {
 	const target = { ["__proto__"]: {} };
-	fill(target, { ["__proto__"]: { x: 1 } });
+	defaultsDeep(target, { ["__proto__"]: { x: 1 } });
 	expect(target.__proto__).toEqual({});
 	const accessor = Object.defineProperty({}, "__proto__", {
 		get() {
 			throw new Error("read skipped key");
 		},
 	});
-	expect(fill(accessor, { ["__proto__"]: { x: 1 } })).toBe(accessor);
+	expect(defaultsDeep(accessor, { ["__proto__"]: { x: 1 } })).toBe(accessor);
 });
 
 it("defaultsDeep fills a cyclic child without replacing its getter", () => {
@@ -197,27 +189,21 @@ it("defaultsDeep does not descend through a defined special accessor pair", () =
 	expect(nested).toEqual({});
 });
 
-test.for([
-	{ name: "defaults", fill: defaults },
-	{ name: "defaultsDeep", fill: defaultsDeep },
-])(
-	"$name fills configurable read-only special data that reads undefined",
-	({ fill }) => {
-		for (const key of ["constructor", "prototype", "__proto__"]) {
-			const target = Object.defineProperty(Object.create(null), key, {
-				value: undefined,
-				configurable: true,
-			});
-			expect(fill(target, { [key]: 4 })).toBe(target);
-			expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
-				value: 4,
-				writable: true,
-				enumerable: true,
-				configurable: true,
-			});
-		}
-	},
-);
+it("defaultsDeep fills configurable read-only special data that reads undefined", () => {
+	for (const key of ["constructor", "prototype", "__proto__"]) {
+		const target = Object.defineProperty(Object.create(null), key, {
+			value: undefined,
+			configurable: true,
+		});
+		expect(defaultsDeep(target, { [key]: 4 })).toBe(target);
+		expect(Object.getOwnPropertyDescriptor(target, key)).toEqual({
+			value: 4,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	}
+});
 
 it("merge refuses configurable read-only special properties", () => {
 	const target = Object.defineProperty({}, "prototype", {
@@ -228,26 +214,20 @@ it("merge refuses configurable read-only special properties", () => {
 	expect(Object.getOwnPropertyDescriptor(target, "prototype")?.value).toBe(1);
 });
 
-test.for([
-	{ name: "defaults", fill: defaults },
-	{ name: "defaultsDeep", fill: defaultsDeep },
-])("$name fills keys inherited from a foreign Object.prototype", ({ fill }) => {
+it("defaultsDeep fills keys inherited from a foreign Object.prototype", () => {
 	const target = runInNewContext("({})") as object;
-	fill(target, { constructor: 23, toString: 42 });
+	defaultsDeep(target, { constructor: 23, toString: 42 });
 	expect(Object.keys(target)).toEqual(["constructor", "toString"]);
 	expect(target).toMatchObject({ constructor: 23, toString: 42 });
 });
 
-test.for([
-	{ name: "defaults", fill: defaults },
-	{ name: "defaultsDeep", fill: defaultsDeep },
-])("$name keeps inherited keys on a custom prototype", ({ fill }) => {
+it("defaultsDeep keeps inherited keys on a custom prototype", () => {
 	const proto = Object.assign(Object.create(null) as object, {
 		constructor: Object,
 		x: 1,
 	});
 	const target = Object.create(proto) as { x: number };
-	fill(target, { x: 2 });
+	defaultsDeep(target, { x: 2 });
 	expect(target.x).toBe(1);
 	expect(Object.hasOwn(target, "x")).toBe(false);
 	expect(isPlainObject(target)).toBe(false);
@@ -327,17 +307,6 @@ it("merge updates writable special and symbol data without changing descriptors"
 			configurable: false,
 		});
 	}
-});
-
-it("defaults keeps inherited class keys even when they equal Object.prototype values", () => {
-	class Config {}
-	Object.defineProperty(Config.prototype, "toString", {
-		value: Object.prototype.toString,
-		writable: true,
-	});
-	expect(
-		Object.hasOwn(defaults(new Config(), { toString: "text" }), "toString"),
-	).toBe(false);
 });
 
 /** A source `levels` levels deep, where each object holds the one below it under two keys. */
@@ -578,68 +547,7 @@ describe("merge", () => {
 	});
 });
 
-describe("defaults", () => {
-	it("fills keys that read undefined, first source first", () => {
-		expect(defaults({ a: 1 }, { a: 3, b: 2 }, { b: 4, c: 5 })).toEqual({
-			a: 1,
-			b: 2,
-			c: 5,
-		});
-		expect(defaults({ a: undefined }, { a: 1 })).toEqual({ a: 1 });
-		expect(defaults({ a: null }, { a: 1 })).toEqual({ a: null });
-	});
-
-	it("treats keys only Object.prototype has as missing, but not class members", () => {
-		expect(defaults({}, { toString: 1 })).toEqual({ toString: 1 });
-		class Config {
-			get secure(): boolean {
-				return true;
-			}
-			check(): string {
-				return "ok";
-			}
-		}
-		const cfg = defaults(new Config(), { secure: false, check: "no" });
-		expect(cfg.secure).toBe(true);
-		expect(cfg.check()).toBe("ok");
-	});
-
-	it("leaves a key the target has only a getter for alone", () => {
-		class Entity {
-			get id(): undefined {
-				return undefined;
-			}
-		}
-		const rec = defaults(new Entity(), { id: 1 });
-		expect(rec.id).toBeUndefined();
-		expect(Object.hasOwn(rec, "id")).toBe(false);
-	});
-
-	it("never fills __proto__ on an ordinary target", () => {
-		const opts = defaults(
-			{},
-			JSON.parse('{"__proto__": {"isAdmin": true}}'),
-		) as Record<string, unknown>;
-		expect(Object.getPrototypeOf(opts)).toBe(Object.prototype);
-		expect(opts.isAdmin).toBeUndefined();
-		const bare = defaults(
-			Object.create(null) as object,
-			JSON.parse('{"__proto__": 1}'),
-		);
-		expect(Object.hasOwn(bare, "__proto__")).toBe(true);
-	});
-
-	it("skips nullish sources, refuses a non-object target and indices past the end", () => {
-		expect(defaults({ a: 1 }, null, undefined)).toEqual({ a: 1 });
-		expect(() => defaults(5 as never, {})).toThrow(TypeError);
-		expect(() => defaults([], { 2: 1 })).toThrow(RangeError);
-	});
-});
-
-describe.each([
-	{ name: "defaults", fill: defaults },
-	{ name: "defaultsDeep", fill: defaultsDeep },
-])("$name symbol keys", ({ fill }) => {
+describe("defaultsDeep symbol keys", () => {
 	it.each([
 		{ kind: "object", make: () => ({}) },
 		{ kind: "array", make: () => [] },
@@ -651,7 +559,7 @@ describe.each([
 		Object.defineProperty(source, hidden, { value: 4 });
 		const target = Object.assign(make(), { [kept]: 2 });
 
-		const out = fill(target, source);
+		const out = defaultsDeep(target, source);
 
 		expect(out).toBe(target);
 		expect(out).toStrictEqual(Object.assign(make(), { [kept]: 2, [added]: 3 }));
@@ -667,7 +575,7 @@ describe.each([
 				enumerable,
 			});
 
-			expect(fill(target, { [key]: 7 })).toBe(target);
+			expect(defaultsDeep(target, { [key]: 7 })).toBe(target);
 
 			expect(Object.getOwnPropertyDescriptor(target, key)).toStrictEqual({
 				value: 7,
@@ -686,26 +594,8 @@ describe.each([
 			},
 		};
 
-		expect(fill(target, { [key]: 1 })).toBe(target);
+		expect(defaultsDeep(target, { [key]: 1 })).toBe(target);
 		expect(target[key]).toBeUndefined();
-	});
-
-	it("keeps symbol values inherited from Object.prototype", () => {
-		const key = Symbol("inherited");
-		Object.defineProperty(Object.prototype, key, {
-			value: 2,
-			configurable: true,
-		});
-		try {
-			const target = {};
-
-			const out = fill(target, { [key]: 3 });
-
-			expect(Reflect.get(out, key)).toBe(2);
-			expect(Object.hasOwn(out, key)).toBe(false);
-		} finally {
-			Reflect.deleteProperty(Object.prototype, key);
-		}
 	});
 });
 

@@ -329,21 +329,3 @@ export function isMatch(obj: unknown, source: unknown): boolean {
 		return matchValue(obj, source, state, "top");
 	});
 }
-
-/**
- * Returns a predicate that checks whether a value matches `source` by the rules of {@link isMatch};
- * this is lodash's `matches` shorthand for passing to `filter`, `find`, and the like.
- * @param source The partial shape to look for.
- * @returns `(obj) => isMatch(obj, source)`.
- * @example
- * ```ts
- * const users = [
- * 	{ name: "a", active: true },
- * 	{ name: "b", active: false },
- * ];
- * users.filter(matches({ active: true })); // [{ name: "a", active: true }]
- * ```
- */
-export function matches(source: unknown): (obj: unknown) => boolean {
-	return (obj) => isMatch(obj, source);
-}

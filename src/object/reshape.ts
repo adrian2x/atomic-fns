@@ -3,7 +3,7 @@ import { isCanonicalArrayIndex } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 import { Ancestors, guardDepth, RevisitBudget } from "../internal/walk.ts";
 import { assertPathLength, writeKey } from "./parsePath.ts";
-import { isObjectOrFunction, reachesPrototype } from "./path.ts";
+import { reachesPrototype } from "./path.ts";
 
 const FLATTEN_BUDGET = 250_000;
 const MAX_KEY_CHARS = 2 ** 27;
@@ -130,112 +130,4 @@ export function flattenObject(
 			for (let i = stack.length - 1; i >= 0; i--) ancestors.leave(stack[i].obj);
 		}
 	});
-}
-
-/**
- * Returns a new object with the values of `obj` as keys and its keys as values, as lodash's
- * `invert` does; when two values are the same, the later key wins. Primitive values become keys
- * just like property keys, so `1` and `'1'` map to the same key, while symbols stay symbol keys.
- * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
- * `{}`.
- * @returns A new plain object.
- * @throws {TypeError} for a value that is an object or a function, since turning it into a key
- * would call its own `toString`.
- * @example
- * ```ts
- * invert({ a: "x", b: "y" }); // { x: "a", y: "b" }
- * ```
- */
-export function invert(
-	obj: object | null | undefined,
-): Record<PropertyKey, string> {
-	const out: Record<PropertyKey, string> = {};
-	if (obj === null || obj === undefined) return out;
-	for (const [key, value] of Object.entries(obj)) {
-		if (isObjectOrFunction(value)) {
-			throw new TypeError(
-				`invert cannot make a key of the value at ${truncateForError(key)}`,
-			);
-		}
-		writeKey(out, typeof value === "symbol" ? value : String(value), key);
-	}
-	return out;
-}
-
-/**
- * Returns a new object with the values of `obj` under the keys returned by `keyOf`.
- * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
- * `{}`.
- * @param keyOf Called with `(value, key, obj)`; returns the new key.
- * @returns A new plain object; when two keys are the same, the later entry wins.
- * @example
- * ```ts
- * mapKeys({ a: 1, b: 2 }, (_value, key) => key.toUpperCase()); // { A: 1, B: 2 }
- * ```
- */
-export function mapKeys<V, K extends PropertyKey>(
-	obj: readonly V[] | null | undefined,
-	keyOf: (value: V, key: string, obj: readonly V[]) => K,
-): Record<K, V>;
-/** {@link mapKeys} for an object: `keyOf` receives each own enumerable string key and its value. */
-export function mapKeys<T extends object, K extends PropertyKey>(
-	obj: T | null | undefined,
-	keyOf: (value: T[keyof T], key: keyof T & string, obj: T) => K,
-): Record<K, T[keyof T]>;
-export function mapKeys(
-	obj: object | null | undefined,
-	keyOf: (value: never, key: never, obj: never) => PropertyKey,
-): Record<PropertyKey, unknown> {
-	const out: Record<PropertyKey, unknown> = {};
-	if (obj === null || obj === undefined) return out;
-	const keyOfEntry = keyOf as (
-		value: unknown,
-		key: string,
-		obj: object,
-	) => PropertyKey;
-	const record = obj as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		const value = record[key];
-		writeKey(out, keyOfEntry(value, key, obj), value);
-	}
-	return out;
-}
-
-/**
- * Returns a new object with the keys of `obj` and the values returned by `valueOf`, as lodash's
- * `mapValues` does. For an array, the result is a plain object keyed by index, not an array.
- * @param obj The object to read (own enumerable string keys only). `null` and `undefined` return
- * `{}`.
- * @param valueOf Called with `(value, key, obj)`; returns the new value.
- * @returns A new plain object.
- * @example
- * ```ts
- * mapValues({ a: 1, b: 2 }, (value) => value * 10); // { a: 10, b: 20 }
- * ```
- */
-export function mapValues<V, R>(
-	obj: readonly V[] | null | undefined,
-	valueOf: (value: V, key: string, obj: readonly V[]) => R,
-): Record<number, R>;
-/** {@link mapValues} for an object: the result keeps its own enumerable string keys. */
-export function mapValues<T extends object, R>(
-	obj: T | null | undefined,
-	valueOf: (value: T[keyof T], key: keyof T & string, obj: T) => R,
-): { [K in keyof T as K extends symbol ? never : K]: R };
-export function mapValues(
-	obj: object | null | undefined,
-	valueOf: (value: never, key: never, obj: never) => unknown,
-): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	if (obj === null || obj === undefined) return out;
-	const valueOfEntry = valueOf as (
-		value: unknown,
-		key: string,
-		obj: object,
-	) => unknown;
-	const record = obj as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		writeKey(out, key, valueOfEntry(record[key], key, obj));
-	}
-	return out;
 }
