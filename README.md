@@ -218,37 +218,41 @@ users.filter(matches({ address: { city: "Oslo" } }));
 
 ### Arrays
 
-Use `atomic-fns/array` for `chunk`, `zip`, `range`, `remove`, `dropWhile` and `takeWhile`.
+`chunk` in `atomic-fns/array` splits an array into consecutive batches, including any shorter
+final batch.
 
 ```ts
-import { chunk, range, zip } from "atomic-fns/array";
+import { chunk } from "atomic-fns/array";
 
 chunk(["inv-1042", "inv-1043", "inv-1044"], 2); // [["inv-1042", "inv-1043"], ["inv-1044"]]
-zip(range(1, 10, 3), ["queued", "running", "done"]); // [[1, "queued"], [4, "running"], [7, "done"]]
 ```
 
-`uniqBy`, `uniqWith` and the `difference`, `intersection`, `union` and `xor` families keep the order
-of first appearance and drop duplicates. They compare with SameValueZero unless you pass a key or
-equality function.
+`differenceBy`, `intersectionBy` and `xorBy` compare projected keys with SameValueZero.
+`uniqWith` and `differenceWith` take an equality function. The results keep the first
+representative of each group that qualifies. `xorBy` keeps keys that appear in exactly one input.
 
 ```ts
-import { difference, uniqBy, xor } from "atomic-fns/array";
+import { differenceBy } from "atomic-fns/array";
 
-difference(["email", "sms", "email", "push"], ["email"]); // ["sms", "push"]
-xor(["email", "sms"], ["email", "push"]); // ["sms", "push"]
-uniqBy([{ id: 1042 }, { id: 1043 }, { id: 1042 }], (invoice) => invoice.id);
-// [{ id: 1042 }, { id: 1043 }]
+differenceBy([{ id: 1042 }, { id: 1043 }], [{ id: 1042 }], (row) => row.id);
+// [{ id: 1043 }]
 ```
 
-`remove` changes the array and returns the removed elements.
+For `zip` or `unzip`, use `Iterator.zip` in longest mode on Deno 2.9.9, or use `Array.from`
+to build rows by index up to the longest input. For `range`, use a loop with explicit bounds
+and step.
+For `takeWhile` and `dropWhile` with a pure predicate, find the first failing index and slice
+before or from it, using the array length when all elements pass. If the predicate changes the
+input, save each value as you visit it. On sparse arrays, test only own enumerable indices if
+you need the old boundary. Native `slice` also copies inherited and non-enumerable indices.
+For `remove`, use `filter` for a new array or split the values into kept and removed groups.
 
-```ts
-import { remove } from "atomic-fns/array";
-
-const quantities = [0, 3, 0, 2];
-remove(quantities, (quantity) => quantity === 0); // [0, 0]
-quantities; // [3, 2]
-```
+Use the corresponding `Set` methods for `difference`, `intersection` and `union`, and
+`symmetricDifference` for two-input `xor`. Spread the resulting set to get an array. Native
+`intersection` can follow the smaller set's order. For `xor` with more than two inputs,
+count each value once per input and keep values with count one.
+For `uniqBy` and `unionBy`, iterate the inputs in order and store the first value per key
+in a `Map` with a `has` check before `set`, then collect its values.
 
 For jobs one native call already handles:
 
@@ -260,7 +264,6 @@ For jobs one native call already handles:
 | `flatten`                  | `xs.flat()`                                       |
 | `insert`                   | `xs.toSpliced(i, 0, x)`                           |
 | `times`                    | `Array.from({ length: n }, (_, i) => fn(i))`      |
-| `unzip`                    | `zip(...rows)`                                    |
 | Numeric `sort` or `sorted` | `xs.toSorted((a, b) => a - b)`                    |
 
 Without a comparator, `toSorted` orders by string.

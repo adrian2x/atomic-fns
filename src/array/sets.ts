@@ -3,8 +3,6 @@ import { assertFunction } from "../function/shared.ts";
 type KeyOf<T> = (value: T) => unknown;
 type Equals<T> = (a: T, b: T) => unknown;
 
-const identity = <T>(value: T): T => value;
-
 function splitLast<T, F>(
 	rest: readonly unknown[],
 	what: string,
@@ -60,25 +58,6 @@ function keepFirstByEquals<T>(
 }
 
 /**
- * `array` without the later elements that produce the same key as an earlier one. Use
- * `[...new Set(array)]` for plain `uniq`.
- * @param array The array to read.
- * @param keyOf Returns the key for an element, compared with SameValueZero.
- * @returns A new array of the first element for each key.
- * @example
- * ```ts
- * uniqBy([2.1, 1.2, 2.3], Math.floor); // [2.1, 1.2]
- * ```
- */
-export function uniqBy<T>(
-	array: Iterable<T>,
-	keyOf: (value: T) => unknown,
-): T[] {
-	assertFunction(keyOf, "keyOf");
-	return keepFirstByKey([array], keyOf, () => true);
-}
-
-/**
  * `array` without the later elements that `equals` matches to an earlier one. The number of
  * comparisons is at most the input length times the number of kept elements, which is quadratic in
  * the input size.
@@ -100,25 +79,9 @@ export function uniqWith<T>(
 }
 
 /**
- * The distinct values from `array` that do not appear in any of `others`.
- * @param array The array to keep values from.
- * @param others The arrays whose values to exclude.
- * @returns A new array, in the order of `array`.
- * @example
- * ```ts
- * difference([2, 1, 2, 3], [2]); // [1, 3]
- * ```
- */
-export function difference<T>(
-	array: Iterable<T>,
-	...others: Iterable<T>[]
-): T[] {
-	return differenceBy(array, ...others, identity);
-}
-
-/**
- * Like {@link difference}, but compares values by the key that `keyOf` returns for each one; the
- * key function comes last.
+ * The distinct values from `array` that do not appear in any of `others`, compared by the key that
+ * `keyOf` returns for each one; the key function comes last. Keys are compared with SameValueZero,
+ * and the first value for each key represents it.
  * @param array The array to keep values from.
  * @param rest The arrays to exclude, followed by the key function.
  * @returns A new array, in the order of `array`.
@@ -140,8 +103,9 @@ export function differenceBy<T>(
 }
 
 /**
- * Like {@link difference}, but uses `equals` to decide which values match; the equality function
- * comes last.
+ * The distinct values from `array` that do not match any value in `others` according to `equals`;
+ * the equality function comes last. The first value in `array` for each equivalence class
+ * represents it.
  * @param array The array to keep values from.
  * @param rest The arrays to exclude, followed by the equality function, which receives the element
  *   under test first and the kept or excluded element second.
@@ -169,23 +133,12 @@ export function differenceWith<T>(
 }
 
 /**
- * The distinct values from the first array that appear in every other array.
- * @param arrays The arrays to intersect.
- * @returns A new array, in the order of the first array; `[]` when no arrays are given.
- * @example
- * ```ts
- * intersection([2, 1, 2], [2, 3], [4, 2]); // [2]
- * ```
- */
-export function intersection<T>(...arrays: Iterable<T>[]): T[] {
-	return intersectionBy(...arrays, identity);
-}
-
-/**
- * Like {@link intersection}, but compares values by the key that `keyOf` returns for each one; the
- * key function comes last.
+ * The distinct values from the first array that appear in every other array, compared by the key
+ * that `keyOf` returns for each one; the key function comes last. Keys are compared with
+ * SameValueZero, and the first value for each key represents it. Returns `[]` when no arrays are
+ * given.
  * @param rest The arrays to intersect, followed by the key function.
- * @returns A new array, in the order of the first array.
+ * @returns A new array, in the order of the first array; `[]` when no arrays are given.
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts
@@ -204,56 +157,12 @@ export function intersectionBy<T>(
 }
 
 /**
- * The distinct values across all `arrays`, in order of first appearance.
- * @param arrays The arrays to join.
- * @returns A new array.
- * @example
- * ```ts
- * union([2], [1, 2], [3]); // [2, 1, 3]
- * ```
- */
-export function union<T>(...arrays: Iterable<T>[]): T[] {
-	return keepFirstByKey(arrays, identity, () => true);
-}
-
-/**
- * Like {@link union}, but compares values by the key that `keyOf` returns for each one; the key
- * function comes last.
- * @param rest The arrays to join, followed by the key function.
- * @returns A new array of the first value for each key.
- * @throws {TypeError} when the last argument is not a function.
- * @example
- * ```ts
- * unionBy([2.1], [1.2, 2.3], Math.floor); // [2.1, 1.2]
- * ```
- */
-export function unionBy<T>(
-	...rest: [...arrays: Iterable<T>[], keyOf: (value: T) => unknown]
-): T[] {
-	const [arrays, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
-	return keepFirstByKey(arrays, keyOf, () => true);
-}
-
-/**
- * The distinct values that appear in exactly one of `arrays` (the symmetric difference for two
- * arrays), in order of first appearance.
- * @param arrays The arrays to compare.
- * @returns A new array.
- * @example
- * ```ts
- * xor([2, 1], [2, 3]); // [1, 3]
- * xor([1], [1], [1]); // []
- * ```
- */
-export function xor<T>(...arrays: Iterable<T>[]): T[] {
-	return xorBy(...arrays, identity);
-}
-
-/**
- * Like {@link xor}, but compares values by the key that `keyOf` returns for each one; the key
- * function comes last.
+ * The distinct values that appear in exactly one input, compared by the key that `keyOf` returns
+ * for each one; the key function comes last. Keys are compared with SameValueZero, and the first
+ * value for each key represents it (the symmetric difference for two arrays, in order of first
+ * appearance).
  * @param rest The arrays to compare, followed by the key function.
- * @returns A new array of the first value for each key that appears in only one array.
+ * @returns A new array of the first value for each key that appears in exactly one input array.
  * @throws {TypeError} when the last argument is not a function.
  * @example
  * ```ts

@@ -213,6 +213,19 @@ omitBy(ranked, onlyNumber);
 `;
 
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
+const removedArray = [
+	"zip",
+	"range",
+	"dropWhile",
+	"takeWhile",
+	"remove",
+	"difference",
+	"intersection",
+	"union",
+	"xor",
+	"uniqBy",
+	"unionBy",
+];
 const removedCollections = [
 	"keys",
 	"values",
@@ -258,6 +271,7 @@ const removedExportProbes = [
 		"isError",
 		"isNil",
 		...removedIds,
+		...removedArray,
 		...removedCollections,
 	].map(
 		(name) =>
@@ -270,6 +284,10 @@ const removedExportProbes = [
 	...removedIds.map(
 		(name) =>
 			`export type { ${name} as Id_${name} } from '${specifier("./id")}'`,
+	),
+	...removedArray.map(
+		(name) =>
+			`export type { ${name} as Array_${name} } from '${specifier("./array")}'`,
 	),
 	...removedCollections.map(
 		(name) =>

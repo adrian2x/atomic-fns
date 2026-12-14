@@ -1,3 +1,4 @@
+import * as arrayExports from "../../dist/array/index.js";
 import * as collectionsExports from "../../dist/collections/index.js";
 import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
@@ -6,6 +7,19 @@ import { isPlainObject } from "../../dist/object/index.js";
 
 const { cloneDeep, hash, SortedMap, truncate } = root;
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
+const removedArray = [
+	"zip",
+	"range",
+	"dropWhile",
+	"takeWhile",
+	"remove",
+	"difference",
+	"intersection",
+	"union",
+	"xor",
+	"uniqBy",
+	"unionBy",
+];
 const removedCollections = [
 	"keys",
 	"values",
@@ -55,9 +69,11 @@ for (const [entry, exports, removed] of [
 			"isError",
 			"isNil",
 			...removedIds,
+			...removedArray,
 			...removedCollections,
 		],
 	],
+	["atomic-fns/array", arrayExports, removedArray],
 	["atomic-fns/collections", collectionsExports, removedCollections],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],

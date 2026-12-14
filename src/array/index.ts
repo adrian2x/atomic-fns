@@ -1,21 +1,14 @@
 /**
- * Array building blocks (`chunk`, `zip`, `range`, `remove`, `dropWhile`, `takeWhile`) and set
- * operations (`uniqBy`, `uniqWith` and the `difference`, `intersection`, `union` and `xor`
- * families). The set operations preserve the order of first appearance and compare with
- * SameValueZero unless a key or equality function is given.
+ * Array building block `chunk` and set operations (`uniqWith`, `differenceBy`, `differenceWith`,
+ * `intersectionBy`, `xorBy`). The set operations preserve the order of first appearance and
+ * compare with SameValueZero keys unless an equality function is given.
  * @module array
  */
-export { chunk, dropWhile, range, remove, takeWhile, zip } from "./list.ts";
+export { chunk } from "./list.ts";
 export {
-	difference,
 	differenceBy,
 	differenceWith,
-	intersection,
 	intersectionBy,
-	union,
-	unionBy,
-	uniqBy,
 	uniqWith,
-	xor,
 	xorBy,
 } from "./sets.ts";
