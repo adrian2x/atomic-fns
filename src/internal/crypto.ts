@@ -7,7 +7,7 @@
  * Crypto.
  */
 export function randomBytes(length: number): Uint8Array<ArrayBuffer> {
-	const crypto = globalThis.crypto as Crypto | undefined;
+	const crypto = globalThis.crypto;
 	if (typeof crypto?.getRandomValues !== "function") {
 		throw new TypeError("crypto.getRandomValues is not available");
 	}

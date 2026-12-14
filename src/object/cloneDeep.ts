@@ -1,3 +1,14 @@
+import {
+	arrayBufferMaxByteLength,
+	arrayBufferResizable,
+	isSharedArrayBuffer,
+	SharedBuffer,
+	sharedArrayBufferGrowable,
+	sharedArrayBufferMaxByteLength,
+	viewBuffer,
+	viewByteLength,
+	viewByteOffset,
+} from "../internal/intrinsics.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import {
 	bytesOf,
@@ -24,27 +35,22 @@ type ViewConstructor = new (
 ) => ArrayBufferView;
 
 /** This realm's typed array constructors by `[[TypedArrayName]]`. */
-const VIEW_CONSTRUCTORS = new Map<string, ViewConstructor>(
-	[
-		"Int8Array",
-		"Uint8Array",
-		"Uint8ClampedArray",
-		"Int16Array",
-		"Uint16Array",
-		"Int32Array",
-		"Uint32Array",
-		"Float16Array",
-		"Float32Array",
-		"Float64Array",
-		"BigInt64Array",
-		"BigUint64Array",
-	].flatMap((name) => {
-		const ctor = (globalThis as Record<string, unknown>)[name];
-		return typeof ctor === "function"
-			? [[name, ctor as ViewConstructor] as const]
-			: [];
-	}),
-);
+const VIEW_CONSTRUCTORS = new Map<string, ViewConstructor>([
+	["Int8Array", Int8Array],
+	["Uint8Array", Uint8Array],
+	["Uint8ClampedArray", Uint8ClampedArray],
+	["Int16Array", Int16Array],
+	["Uint16Array", Uint16Array],
+	["Int32Array", Int32Array],
+	["Uint32Array", Uint32Array],
+	["Float32Array", Float32Array],
+	["Float64Array", Float64Array],
+	["BigInt64Array", BigInt64Array],
+	["BigUint64Array", BigUint64Array],
+]);
+if (typeof Float16Array === "function") {
+	VIEW_CONSTRUCTORS.set("Float16Array", Float16Array);
+}
 
 /** Which own enumerable keys {@link copyKeys} copies besides symbols. */
 type StringKeys = "all" | "non-index" | "none";
@@ -101,36 +107,40 @@ function cloneBuffer(
 	const known = copies.get(src);
 	if (known !== undefined) return known as ArrayBufferLike;
 	const bytes = bytesOf(src);
+	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
-	if (Object.prototype.toString.call(src) === "[object SharedArrayBuffer]") {
-		const shared = src as SharedArrayBuffer;
-		out = new SharedArrayBuffer(
-			bytes.length,
-			shared.growable ? { maxByteLength: shared.maxByteLength } : undefined,
+	if (SharedBuffer !== undefined && isSharedArrayBuffer(src)) {
+		out = new SharedBuffer(
+			length,
+			sharedArrayBufferGrowable?.(src)
+				? { maxByteLength: sharedArrayBufferMaxByteLength?.(src) }
+				: undefined,
 		);
 	} else {
-		const buffer = src as ArrayBuffer;
 		out = new ArrayBuffer(
-			bytes.length,
-			buffer.resizable ? { maxByteLength: buffer.maxByteLength } : undefined,
+			length,
+			arrayBufferResizable(src)
+				? { maxByteLength: arrayBufferMaxByteLength(src) }
+				: undefined,
 		);
 	}
-	new Uint8Array(out).set(bytes);
+	new Uint8Array(out).set(bytes.subarray(0, length));
 	return finish(src, withPrototype(out, src), copies, "all");
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 	const name = typedArrayName(src);
 	const isDataView = name === undefined;
-	const buffer = cloneBuffer(src.buffer, copies);
+	const buffer = cloneBuffer(viewBuffer(src), copies);
 	// The buffer's own keys can lead back to this view, in which case it has already been copied.
 	const known = copies.get(src);
 	if (known !== undefined) return known;
 	let offset = 0;
 	let length = 0;
 	try {
-		offset = src.byteOffset;
-		length = isDataView ? src.byteLength : (typedArrayLength(src) ?? 0);
+		const byteOffset = viewByteOffset(src);
+		length = isDataView ? viewByteLength(src) : (typedArrayLength(src) ?? 0);
+		offset = byteOffset;
 	} catch {
 		// Detached or out-of-bounds DataViews have no readable offset or length.
 	}

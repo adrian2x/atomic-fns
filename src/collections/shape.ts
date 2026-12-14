@@ -1,5 +1,6 @@
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import { walkArray } from "../internal/sparse.ts";
+import { isPlainObject } from "../is/isPlainObject.ts";
 
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
@@ -56,6 +57,21 @@ function isIterable(x: object): x is Iterable<unknown> {
 	);
 }
 
+/** Ordinary records can skip the Map and Set slot probes, which throw on a non-match. */
+export function mayBeMapOrSet(value: unknown): boolean {
+	if (value === null || typeof value !== "object") return false;
+	try {
+		return (
+			Symbol.toStringTag in value ||
+			Object.getPrototypeOf(value) === null ||
+			!isPlainObject(value)
+		);
+	} catch {
+		// If a proxy prevents classification, the slot probes can still run.
+		return true;
+	}
+}
+
 /** A visitor taking `(value, key)`; returning `true` stops the walk. */
 export type Visit = (
 	value: unknown,
@@ -99,7 +115,8 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 			if (visit(view[i], i) === true) return true;
 		return false;
 	}
-	if (isMap(collection)) {
+	const probeSlots = mayBeMapOrSet(collection);
+	if (probeSlots && isMap(collection)) {
 		for (const [key, value] of mapEntries.call(collection) as MapIterator<
 			[unknown, unknown]
 		>) {
@@ -107,7 +124,7 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 		}
 		return false;
 	}
-	if (isSet(collection)) {
+	if (probeSlots && isSet(collection)) {
 		for (const value of setValues.call(collection) as SetIterator<unknown>) {
 			if (visit(value, value) === true) return true;
 		}

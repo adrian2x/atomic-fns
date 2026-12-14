@@ -1,10 +1,12 @@
 import { sameValueZero } from "../internal/compare.ts";
+import { mapSize, setSize } from "../internal/intrinsics.ts";
 import { isMap, isSet, typedArrayLength } from "../internal/kind.ts";
 import {
 	type Collection,
 	type CollectionKey,
 	type CollectionValue,
 	eachEntry,
+	mayBeMapOrSet,
 } from "./shape.ts";
 
 /**
@@ -86,11 +88,13 @@ export function entries<C extends Collection>(
  * ```
  */
 export function size(collection: Collection): number {
-	if (isMap(collection)) return collection.size;
-	if (isSet(collection)) return collection.size;
 	if (typeof collection === "object" && collection !== null) {
 		const length = typedArrayLength(collection);
 		if (length !== undefined) return length;
+		if (mayBeMapOrSet(collection)) {
+			if (isMap(collection)) return mapSize(collection);
+			if (isSet(collection)) return setSize(collection);
+		}
 	}
 	let n = 0;
 	eachEntry(collection, () => {
@@ -138,6 +142,7 @@ export function includes<C extends Collection>(
 ): boolean {
 	if (typeof collection === "string")
 		return collection.includes(value as string);
-	if (isSet(collection)) return Set.prototype.has.call(collection, value);
+	if (mayBeMapOrSet(collection) && isSet(collection))
+		return Set.prototype.has.call(collection, value);
 	return eachEntry(collection, (v) => sameValueZero(v, value));
 }

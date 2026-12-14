@@ -1,15 +1,7 @@
 import { bytesToHex, toBytes } from "../internal/bytes.ts";
 import { decodeHex } from "../internal/codec.ts";
 
-interface NativeHex {
-	toHex?: (this: Uint8Array) => string;
-}
-interface NativeFromHex {
-	fromHex?: (text: string) => Uint8Array;
-}
-
-const nativeToHex = (Uint8Array.prototype as NativeHex).toHex;
-const nativeFromHex = (Uint8Array as NativeFromHex).fromHex;
+const nativeFromHex = Uint8Array.fromHex;
 
 /**
  * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Uses the native
@@ -23,10 +15,7 @@ const nativeFromHex = (Uint8Array as NativeFromHex).fromHex;
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
-	const bytes = toBytes(data);
-	return nativeToHex !== undefined
-		? nativeToHex.call(bytes)
-		: bytesToHex(bytes);
+	return bytesToHex(toBytes(data));
 }
 
 /**

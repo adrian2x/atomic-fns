@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import * as loaded from "../src/encoding/index.ts";
 import { decodeBase64, encodeBase64 } from "../src/internal/codec.ts";
@@ -242,3 +243,68 @@ describe.runIf(hasNativeMethods)(
 		});
 	},
 );
+
+it("uses intrinsic byte metadata and rejects fake buffers before reading length", () => {
+	const view = Object.defineProperty(new Uint8Array([5]), "byteLength", {
+		value: 0,
+	});
+	const buffer = Object.defineProperty(view.buffer, Symbol.toStringTag, {
+		value: "custom",
+	});
+	expect(loaded.toHex(view)).toBe("05");
+	expect(loaded.toHex(buffer)).toBe("05");
+	const fake = {
+		[Symbol.toStringTag]: "ArrayBuffer",
+		get length() {
+			throw new Error("read fake length");
+		},
+	};
+	expect(() => loaded.toHex(fake as never)).toThrow(TypeError);
+});
+
+it("digests shared WebAssembly storage when the constructor is hidden", () => {
+	const script = `
+		import assert from "node:assert/strict";
+		Reflect.deleteProperty(globalThis, "SharedArrayBuffer");
+		const { digest } = await import(process.argv[1]);
+		const buffer = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer;
+		const view = new Uint8Array(buffer);
+		view[0] = 5;
+		assert.equal(await digest("SHA-256", buffer), await digest("SHA-256", view));
+	`;
+	execFileSync(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			script,
+			new URL("../src/hash/digest.ts", import.meta.url).href,
+		],
+		{ stdio: "pipe" },
+	);
+});
+
+it("rejects a fake SharedArrayBuffer before reading its length", () => {
+	const fake = {
+		[Symbol.toStringTag]: "SharedArrayBuffer",
+		get length(): never {
+			throw new Error("read fake length");
+		},
+	};
+	expect(() => loaded.toHex(fake as never)).toThrow(TypeError);
+});
+
+it("reads the intrinsic buffer and byte range of typed arrays and DataViews", () => {
+	const buffer = new Uint8Array([0, 5, 6]).buffer;
+	const typed = Object.defineProperties(new Uint8Array(buffer, 1, 1), {
+		buffer: { value: new Uint8Array([8, 8, 8]).buffer },
+		byteOffset: { value: 0 },
+	});
+	const data = Object.defineProperties(new DataView(buffer, 1, 1), {
+		buffer: { value: new Uint8Array([9, 9, 9]).buffer },
+		byteOffset: { value: 0 },
+		byteLength: { value: 2 },
+	});
+	expect(loaded.toHex(typed)).toBe("05");
+	expect(loaded.toHex(data)).toBe("05");
+});

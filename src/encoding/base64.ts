@@ -19,15 +19,8 @@ export interface FromBase64Options {
 	alphabet?: "base64" | "base64url";
 }
 
-interface NativeBase64 {
-	toBase64?: (this: Uint8Array, options?: ToBase64Options) => string;
-}
-interface NativeFromBase64 {
-	fromBase64?: (text: string, options?: FromBase64Options) => Uint8Array;
-}
-
-const nativeToBase64 = (Uint8Array.prototype as NativeBase64).toBase64;
-const nativeFromBase64 = (Uint8Array as NativeFromBase64).fromBase64;
+const nativeToBase64 = Uint8Array.prototype.toBase64;
+const nativeFromBase64 = Uint8Array.fromBase64;
 
 function alphabetOf(
 	options: ToBase64Options | FromBase64Options | undefined,

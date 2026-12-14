@@ -1,4 +1,5 @@
 import { sameValueZero } from "../internal/compare.ts";
+import { mapSize, setSize, typedArrayLength } from "../internal/intrinsics.ts";
 import {
 	ERROR_LOCATION_KEYS,
 	enumerableKeys,
@@ -132,8 +133,8 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
 	if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b));
 	const other = b as Float64Array;
-	const length = a.length;
-	if (length !== other.length) return false;
+	const length = typedArrayLength(a) ?? 0;
+	if (length !== typedArrayLength(other)) return false;
 	for (let i = 0; i < length; i++)
 		if (!sameValueZero(a[i], other[i])) return false;
 	return true;
@@ -203,7 +204,7 @@ function mapsEqual(
 	b: Map<unknown, unknown>,
 	session: Session,
 ): boolean {
-	if (a.size !== b.size) return false;
+	if (mapSize(a) !== mapSize(b)) return false;
 	for (const [key, value] of Map.prototype.entries.call(a)) {
 		if (!Map.prototype.has.call(b, key)) return false;
 		if (!equalValues(value, Map.prototype.get.call(b, key), key, session))
@@ -213,7 +214,7 @@ function mapsEqual(
 }
 
 function setsEqual(a: Set<unknown>, b: Set<unknown>): boolean {
-	if (a.size !== b.size) return false;
+	if (setSize(a) !== setSize(b)) return false;
 	for (const value of Set.prototype.values.call(a)) {
 		if (!Set.prototype.has.call(b, value)) return false;
 	}

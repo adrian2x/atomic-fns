@@ -1,3 +1,4 @@
+import { mapSize, setSize, typedArrayLength } from "../internal/intrinsics.ts";
 import { enumerableKeys, ERROR_LOCATION_KEYS } from "../internal/keys.ts";
 import {
 	bytesOf,
@@ -155,7 +156,7 @@ class Unfolding {
 				let sum = 0;
 				for (const v of Set.prototype.values.call(value))
 					sum = addUnordered(sum, finish(memberHash(v)));
-				return mix(mix(Tag.Set, (value as Set<unknown>).size), sum);
+				return mix(mix(Tag.Set, setSize(value)), sum);
 			}
 			case "date":
 				return mix(Tag.Date, numberHash(Date.prototype.getTime.call(value)));
@@ -198,7 +199,7 @@ class Unfolding {
 						finish(mix(memberHash(k), this.of(v, below))),
 					);
 				}
-				return mix(mix(Tag.Map, (value as Map<unknown, unknown>).size), sum);
+				return mix(mix(Tag.Map, mapSize(value)), sum);
 			}
 			case "error":
 				return this.#error(value as Error, below);
@@ -259,7 +260,7 @@ class Unfolding {
 	#view(value: ArrayBufferView): number {
 		const tag = mix(Tag.View, hashString(typedArrayName(value) ?? "DataView"));
 		if (!isFloatView(value)) return mix(tag, bytesHash(bytesOf(value)));
-		const length = value.length;
+		const length = typedArrayLength(value) ?? 0;
 		let state = mix(tag, length);
 		for (let i = 0; i < length; i++) state = mix(state, numberHash(value[i]));
 		return state;
