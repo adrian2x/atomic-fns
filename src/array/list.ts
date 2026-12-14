@@ -37,15 +37,15 @@ export function chunk<T>(array: readonly T[], size: number): T[][] {
 		);
 	}
 	assertNotHugeSparse(array);
+	const slice =
+		typeof array === "string"
+			? String.prototype.slice
+			: ArrayBuffer.isView(array)
+				? Uint8Array.prototype.slice
+				: Array.prototype.slice;
 	const out: T[][] = [];
 	for (let i = 0; i < array.length; i += size) {
-		const end = Math.min(i + size, array.length);
-		const part = new Array<T>(end - i);
-		// Copy like slice without consulting the input's species constructor.
-		for (let index = i; index < end; index++) {
-			if (index in array) defineArrayElement(part, index - i, array[index]);
-		}
-		out.push(part);
+		out.push(Reflect.apply(slice, array, [i, i + size]) as T[]);
 	}
 	return out;
 }

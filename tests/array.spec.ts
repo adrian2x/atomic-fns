@@ -21,23 +21,33 @@ import {
 import { sparse } from "./sparse.ts";
 
 describe("chunk", () => {
-	it("creates independent plain arrays and preserves holes", () => {
+	it("creates independent arrays and preserves holes", () => {
 		const xs = sparse(3, { 0: 1, 2: 2 });
-		let speciesReads = 0;
-		Object.defineProperty(xs, "constructor", {
-			value: {
-				get [Symbol.species]() {
-					speciesReads++;
-					return () => xs;
-				},
-			},
-		});
 		const chunks = chunk(xs, 2);
 		expect(chunks).toStrictEqual([sparse(2, { 0: 1 }), [2]]);
-		expect(speciesReads).toBe(0);
 		expect([...xs]).toEqual([1, undefined, 2]);
 		expect(Object.keys(xs)).toEqual(["0", "2"]);
 		expect(chunks[0]).not.toBe(xs);
+	});
+
+	it("preserves array species", () => {
+		class Chunks extends Array<number> {}
+		class Input extends Array<number> {}
+		Object.defineProperty(Input, Symbol.species, { value: Chunks });
+
+		const chunks = chunk(new Input(1, 2, 3), 2);
+		expect(chunks).toStrictEqual([new Chunks(1, 2), Chunks.of(3)]);
+	});
+
+	it("returns string chunks for string inputs", () => {
+		expect(chunk("abc" as never, 2)).toStrictEqual(["ab", "c"]);
+	});
+
+	it("returns typed array chunks for typed array inputs", () => {
+		expect(chunk(new Uint16Array([1, 2, 3]) as never, 2)).toStrictEqual([
+			new Uint16Array([1, 2]),
+			new Uint16Array([3]),
+		]);
 	});
 
 	it("splits into pieces of size, the last holding the rest", () => {
