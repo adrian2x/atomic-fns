@@ -213,6 +213,36 @@ omitBy(ranked, onlyNumber);
 `;
 
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
+const removedCollections = [
+	"keys",
+	"values",
+	"entries",
+	"size",
+	"isEmpty",
+	"includes",
+	"every",
+	"filter",
+	"find",
+	"findLast",
+	"flatMap",
+	"forEach",
+	"map",
+	"reduce",
+	"reduceRight",
+	"some",
+	"reject",
+	"forEachRight",
+	"groupBy",
+	"partition",
+	"keyBy",
+	"sortBy",
+	"sumBy",
+	"meanBy",
+	"bisect",
+	"insort",
+	"insortLeft",
+	"CollectionReducer",
+];
 const removedSubpaths = ["./encoding", "./is"];
 const removedExportProbes = [
 	...[
@@ -228,6 +258,7 @@ const removedExportProbes = [
 		"isError",
 		"isNil",
 		...removedIds,
+		...removedCollections,
 	].map(
 		(name) =>
 			`export type { ${name} as Root_${name} } from '${specifier(".")}'`,
@@ -239,6 +270,10 @@ const removedExportProbes = [
 	...removedIds.map(
 		(name) =>
 			`export type { ${name} as Id_${name} } from '${specifier("./id")}'`,
+	),
+	...removedCollections.map(
+		(name) =>
+			`export type { ${name} as Collections_${name} } from '${specifier("./collections")}'`,
 	),
 	...removedSubpaths.map(
 		(subpath) => `export type * from '${specifier(subpath)}'`,

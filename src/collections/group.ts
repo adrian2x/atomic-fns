@@ -1,10 +1,8 @@
 import { assertFunction } from "../function/shared.ts";
-import { Mean } from "../internal/mean.ts";
 import { compareKeys, type KeyKind, keyKind } from "./order.ts";
 import {
 	type Collection,
 	type CollectionCallback,
-	type CollectionKey,
 	type CollectionValue,
 	eachEntry,
 } from "./shape.ts";
@@ -15,36 +13,11 @@ type Callback = (value: unknown, key: unknown, collection: unknown) => unknown;
  * A key that a key helper can order: a number, a bigint, a string, or `null` / `undefined` (last).
  * @example
  * ```ts
- * const sortKey = (name: string): SortKey => name.toLowerCase();
- * sortBy(["Bob", "alice"], sortKey); // ["alice", "Bob"]
+ * const key = (name: string): SortKey => name.toLowerCase();
+ * orderBy(["Bob", "alice"], [key]); // ["alice", "Bob"]
  * ```
  */
 export type SortKey = number | bigint | string | null | undefined;
-
-/**
- * The values of `collection` grouped by the key returned by `keyOf` for each entry, in a
- * `null`-prototype object, like `Object.groupBy`.
- * @param collection The collection to group.
- * @param keyOf Returns the group key of one entry.
- * @returns An object mapping each key to its values, in order of first appearance.
- * @example
- * ```ts
- * groupBy([6.1, 4.2, 6.3], (n) => Math.floor(n)); // { 4: [4.2], 6: [6.1, 6.3] }
- * ```
- */
-export function groupBy<C extends Collection, K extends PropertyKey>(
-	collection: C,
-	keyOf: CollectionCallback<C, K>,
-): Partial<Record<K, CollectionValue<C>[]>> {
-	assertFunction(keyOf, "keyOf");
-	const fn = keyOf as Callback;
-	const out = Object.create(null) as Record<PropertyKey, unknown[]>;
-	eachEntry(collection, (value, key) => {
-		const group = fn(value, key, collection) as PropertyKey;
-		(out[group] ??= []).push(value);
-	});
-	return out as Partial<Record<K, CollectionValue<C>[]>>;
-}
 
 /**
  * The number of values in `collection` under each key returned by `keyOf`, in a `null`-prototype
@@ -69,67 +42,6 @@ export function countBy<C extends Collection, K extends PropertyKey>(
 		out[group] = (out[group] ?? 0) + 1;
 	});
 	return out as Partial<Record<K, number>>;
-}
-
-/**
- * The values of `collection` indexed by the key returned by `keyOf` for each entry, in a
- * `null`-prototype object; later values replace earlier ones with the same key.
- * @param collection The collection to index.
- * @param keyOf Returns the key of one entry.
- * @returns An object mapping each key to the last value with that key.
- * @example
- * ```ts
- * keyBy([{ id: "a", n: 1 }], (row) => row.id); // { a: { id: "a", n: 1 } }
- * ```
- */
-export function keyBy<C extends Collection, K extends PropertyKey>(
-	collection: C,
-	keyOf: CollectionCallback<C, K>,
-): Partial<Record<K, CollectionValue<C>>> {
-	assertFunction(keyOf, "keyOf");
-	const fn = keyOf as Callback;
-	const out = Object.create(null) as Record<PropertyKey, unknown>;
-	eachEntry(collection, (value, key) => {
-		out[fn(value, key, collection) as PropertyKey] = value;
-	});
-	return out as Partial<Record<K, CollectionValue<C>>>;
-}
-
-/**
- * The values of `collection` split into those that pass `predicate` and those that fail it.
- * @param collection The collection to split.
- * @param predicate Tests one entry.
- * @returns `[pass, fail]`, each in order.
- * @example
- * ```ts
- * partition([1, 2, 3, 4], (n) => n % 2 === 0); // [[2, 4], [1, 3]]
- * ```
- */
-export function partition<C extends Collection, S extends CollectionValue<C>>(
-	collection: C,
-	predicate: (
-		value: CollectionValue<C>,
-		key: CollectionKey<C>,
-		collection: C,
-	) => value is S,
-): [pass: S[], fail: Exclude<CollectionValue<C>, S>[]];
-/** {@link partition} with a predicate that is not a type guard. */
-export function partition<C extends Collection>(
-	collection: C,
-	predicate: CollectionCallback<C, unknown>,
-): [pass: CollectionValue<C>[], fail: CollectionValue<C>[]];
-export function partition<C extends Collection>(
-	collection: C,
-	predicate: CollectionCallback<C, unknown>,
-): [pass: CollectionValue<C>[], fail: CollectionValue<C>[]] {
-	assertFunction(predicate, "predicate");
-	const fn = predicate as Callback;
-	const pass: unknown[] = [];
-	const fail: unknown[] = [];
-	eachEntry(collection, (value, key) => {
-		(fn(value, key, collection) ? pass : fail).push(value);
-	});
-	return [pass, fail] as [CollectionValue<C>[], CollectionValue<C>[]];
 }
 
 /**
@@ -210,40 +122,18 @@ function sortEntries(
 }
 
 /**
- * The values of `collection` sorted in ascending order by the keys returned by `keyOf`, using the
- * default key order: numbers and bigints by value, strings by UTF-16 code units, `null` and
- * `undefined` last. The sort is stable, and multiple key functions break ties in turn.
- * @param collection The collection to sort.
- * @param keyOf One key function, or a list of them.
- * @returns A new sorted array.
- * @throws {RangeError} when a key is `NaN`.
- * @throws {TypeError} when a callback is missing or not a function, or when a key is a string
- *   compared against a number or has an unsupported type.
- * @example
- * ```ts
- * sortBy([{ n: 2 }, { n: 1 }], (row) => row.n); // [{ n: 1 }, { n: 2 }]
- * ```
- */
-export function sortBy<C extends Collection>(
-	collection: C,
-	keyOf:
-		| CollectionCallback<C, SortKey>
-		| readonly CollectionCallback<C, SortKey>[],
-): CollectionValue<C>[] {
-	const fns: readonly unknown[] = Array.isArray(keyOf) ? keyOf : [keyOf];
-	return sortEntries(collection, fns, []) as CollectionValue<C>[];
-}
-
-/**
- * {@link sortBy} with a direction per key: `orders[i]` is `'asc'` (the default) or `'desc'` for
- * `keyOf[i]`. `null` and `undefined` keys stay last in either direction.
+ * The values of `collection` sorted by the keys returned by `keyOf`, using the default key order:
+ * numbers and bigints by value, strings by UTF-16 code units, `null` and `undefined` last. The sort
+ * is stable, and multiple key functions break ties in turn. `orders[i]` is `'asc'` (the default)
+ * or `'desc'` for `keyOf[i]`; `null` and `undefined` keys stay last in either direction.
  * @param collection The collection to sort.
  * @param keyOf The key functions, in priority order.
  * @param orders The direction of each key.
  * @returns A new sorted array.
- * @throws {TypeError} when `keyOf` or `orders` is not an array, an order is unknown, there are
- *   more orders than key functions, or a callback or key is invalid under {@link sortBy}.
  * @throws {RangeError} when a key is `NaN`.
+ * @throws {TypeError} when `keyOf` or `orders` is not an array, an order is unknown, there are
+ *   more orders than key functions, or a callback is not a function or a key is invalid under the
+ *   default key order.
  * @example
  * ```ts
  * const users = [
@@ -291,7 +181,9 @@ function extremum(
  * @param collection The collection to search.
  * @param keyOf Returns the key of one entry.
  * @returns The value found, or `undefined` when no entry has a key.
- * @throws {RangeError} for a `NaN` key; {@link sortBy} lists the `TypeError` cases.
+ * @throws {RangeError} for a `NaN` key.
+ * @throws {TypeError} when `keyOf` is not a function, or a key has an unsupported type or mixes
+ *   strings and numbers.
  * @example
  * ```ts
  * minBy([{ n: 2 }, { n: 1 }], (row) => row.n); // { n: 1 }
@@ -312,7 +204,9 @@ export function minBy<C extends Collection>(
  * @param collection The collection to search.
  * @param keyOf Returns the key of one entry.
  * @returns The value found, or `undefined` when no entry has a key.
- * @throws {RangeError} for a `NaN` key; {@link sortBy} lists the `TypeError` cases.
+ * @throws {RangeError} for a `NaN` key.
+ * @throws {TypeError} when `keyOf` is not a function, or a key has an unsupported type or mixes
+ *   strings and numbers.
  * @example
  * ```ts
  * maxBy({ a: 3, b: 7 }, (n) => n); // 7
@@ -325,63 +219,4 @@ export function maxBy<C extends Collection>(
 	return extremum(collection, keyOf as Callback, -1) as
 		| CollectionValue<C>
 		| undefined;
-}
-
-function eachNumber<C extends Collection>(
-	collection: C,
-	valueOf: CollectionCallback<C, number>,
-	visit: (value: number) => void,
-): void {
-	assertFunction(valueOf, "valueOf");
-	const fn = valueOf as Callback;
-	eachEntry(collection, (value, key) => {
-		const n = fn(value, key, collection);
-		if (typeof n !== "number")
-			throw new TypeError(`expected a number, got ${typeof n}`);
-		visit(n);
-	});
-}
-
-/**
- * The left-to-right sum of the numbers returned by `valueOf` for the entries of `collection`,
- * or `0` when empty.
- * @param collection The collection to add up.
- * @param valueOf Returns the number of one entry.
- * @returns The sum.
- * @throws {TypeError} when `valueOf` is not a function or returns anything but a number.
- * @example
- * ```ts
- * sumBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 6
- * ```
- */
-export function sumBy<C extends Collection>(
-	collection: C,
-	valueOf: CollectionCallback<C, number>,
-): number {
-	let sum = 0;
-	eachNumber(collection, valueOf, (n) => {
-		sum += n;
-	});
-	return sum;
-}
-
-/**
- * The mean of the numbers returned by `valueOf` for the entries of `collection`, or `NaN` when
- * empty.
- * @param collection The collection to average.
- * @param valueOf Returns the number of one entry.
- * @returns The mean.
- * @throws {TypeError} when `valueOf` is not a function or returns anything but a number.
- * @example
- * ```ts
- * meanBy([{ n: 4 }, { n: 2 }], (row) => row.n); // 3
- * ```
- */
-export function meanBy<C extends Collection>(
-	collection: C,
-	valueOf: CollectionCallback<C, number>,
-): number {
-	const average = new Mean();
-	eachNumber(collection, valueOf, (n) => average.add(n));
-	return average.value();
 }

@@ -14,7 +14,7 @@ npm install atomic-fns
 For JSR, use `deno add --unscoped jsr:@atomic-stack/atomic-fns` to install the same import name.
 
 ```ts
-import { groupBy } from "atomic-fns";
+import { countBy } from "atomic-fns";
 import { SortedMap } from "atomic-fns/collections";
 import { Decimal } from "atomic-fns/decimal";
 ```
@@ -30,24 +30,10 @@ Published types require TypeScript 7 or later. The `1.x` line lives on the
 
 ## Collections and objects
 
-### Iterate, group and sort
+### Collection helpers
 
-The helpers in `atomic-fns/collections` work on arrays, typed arrays, strings, maps, sets, other
-iterables and objects. Callbacks receive `(value, key, collection)`.
-
-```ts
-import { countBy, groupBy } from "atomic-fns/collections";
-
-const tickets = [
-	{ id: 1042, status: "open" },
-	{ id: 1043, status: "closed" },
-	{ id: 1044, status: "open" },
-];
-countBy(tickets, (ticket) => ticket.status); // { open: 2, closed: 1 }
-groupBy(tickets, (ticket) => ticket.status).closed; // [{ id: 1043, status: "closed" }]
-```
-
-`groupBy`, `countBy` and `keyBy` return objects with a null prototype.
+`countBy`, `orderBy`, `minBy` and `maxBy` in `atomic-fns/collections` work on arrays, typed arrays,
+strings, maps, sets, other iterables and objects. Callbacks receive `(value, key, collection)`.
 
 The keys depend on the collection: indices for arrays and typed arrays, positions for strings and
 other iterables, map keys for a `Map`, members for a `Set`, and own enumerable string keys for other
@@ -55,43 +41,78 @@ objects. The helpers skip array holes, read strings by code point, and treat `nu
 other primitives as empty.
 
 ```ts
-import { entries, filter, includes, map, size } from "atomic-fns/collections";
+import { countBy, orderBy } from "atomic-fns/collections";
 
-entries({ pending: 3 }); // [["pending", 3]]
-map(new Map([["pending", 3]]), (value, key) => `${key}=${value}`); // ["pending=3"]
-filter({ pending: 3, failed: 0 }, (count) => count > 0); // [3]
-size("e\u0301"); // 2 code points
-includes(new Set([NaN]), NaN); // true
-```
-
-`keys`, `values`, `entries`, `size`, `isEmpty` and `includes` inspect a collection. `map`, `filter`,
-`reject`, `flatMap`, `reduce` and `reduceRight` build results from it. `forEach` visits every entry,
-as the native method does. Both `forEachRight` and `findLast` read every entry first: `forEachRight`
-then visits in reverse, and `findLast` searches from the end. `some`, `every` and `find` stop once
-they have an answer.
-
-`partition` splits values by a predicate. `sortBy` and `orderBy` sort stably by one or more keys,
-while `minBy`, `maxBy`, `sumBy` and `meanBy` pick or aggregate values using a callback.
-
-```ts
-import { sortBy } from "atomic-fns/collections";
+const tickets = [
+	{ id: 1042, status: "open" },
+	{ id: 1043, status: "closed" },
+	{ id: 1044, status: "open" },
+];
+countBy(tickets, (ticket) => ticket.status); // { open: 2, closed: 1 }
 
 const users = [
 	{ name: "Sam", age: 32 },
 	{ name: "Alex", age: 40 },
 	{ name: "Alex", age: 28 },
 ];
-sortBy(users, [(user) => user.name, (user) => user.age]);
+orderBy(users, [(user) => user.name, (user) => user.age]);
 // [{ name: "Alex", age: 28 }, { name: "Alex", age: 40 }, { name: "Sam", age: 32 }]
 ```
 
-Ordering helpers compare numbers and bigints by value (exactly across the two types) and strings by
-UTF-16 code units. `null` and `undefined` sort last; `minBy` and `maxBy` skip them. Comparing a
-`NaN` key throws `RangeError`. Comparing any other type, or a string against a number or bigint,
+`countBy` counts each key in one pass and returns an object with a null prototype. `orderBy`
+sorts stably by one or more projections, each ascending or descending. `minBy` and `maxBy`
+return the first value with the smallest or largest key. They skip nullish keys and return
+`undefined` if no key remains.
+
+Ordering helpers compare numbers and bigints exactly across the two types and strings by UTF-16
+code units. `orderBy` puts nullish keys last in either direction. A `NaN` key throws `RangeError`
+even for a single row. An unsupported key or a mix of string and numeric keys in one projection
 throws `TypeError`.
 
 Every callback is a function. Replace lodash's `'name'` shorthand with `(user) => user.name`, and
 `{ active: true }` with `matches({ active: true })` from `atomic-fns/object`.
+
+#### Native replacements for removed collection helpers
+
+For optional inputs, handle `xs == null` as empty before reading properties or iterating.
+That gives `0` for `size` and `true` for `isEmpty`. The grouping and indexing examples below
+assume an iterable of values. For records use `Object.values(record)` and for maps use
+`map.values()`. If the callback needs keys, unpack entries before calling it, as in
+`Object.entries(record).map(([k, v]) => fn(v, k, record))` or
+`Array.from(map.entries(), ([k, v]) => fn(v, k, map))`.
+
+- For `keys`, `values` and `entries`, use `Object.keys`, `Object.values` and `Object.entries` on
+  records. Arrays, typed arrays, maps and sets have corresponding methods. Use `Array.from` to
+  collect their iterators. Array iterators include holes, and `Set` entries are `[value, value]`.
+  For strings and other iterables, `Array.from(xs)` collects values and
+  `Array.from(xs, (value, index) => [index, value])` attaches numeric positions.
+- For `size` and `isEmpty`, use `length` on arrays and typed arrays, `size` on maps and sets, and
+  `Object.keys(obj).length` on records. Use `Array.from(xs).length` to count string code points
+  or consume another iterable and count its items. Compare the count to zero for `isEmpty`.
+  Replace `includes` with the receiver method for arrays, typed arrays and strings, or
+  `set.has(value)` for sets. Search records with `Object.values(obj).includes(value)` and
+  iterables with `Iterator.from(xs).some(...)` and your chosen equality. Use `map.values()`
+  for a map value search and `map.has(key)` for a map key search.
+- For `every`, `filter`, `find`, `findLast`, `flatMap`, `forEach`, `map`, `reduce`, `reduceRight`
+  and `some`, call the corresponding Array or Iterator method. Use `Object.values(obj)` for
+  record values or `Object.entries(obj)` to pass both the key and value to your callback.
+  For a map, choose `map.values()` or `map.entries()`. Materialize iterables with `Array.from`
+  before calling `findLast` or `reduceRight`, or to use `flatMap` on a typed array.
+  Replace `CollectionReducer` with the native `reduce` callback signature.
+- Replace `reject` with `filter((value) => !predicate(value))`. For `forEachRight`, use a
+  descending loop or `Array.from(xs).toReversed().forEach(...)` on the chosen iterable.
+- Replace `groupBy` with `Object.groupBy` for property keys or `Map.groupBy` for arbitrary keys.
+  For `partition`, call `Map.groupBy(xs, (x) => Boolean(predicate(x)))`, then read the `true` and
+  `false` buckets with `?? []` defaults. For `keyBy`, build `Array.from(xs, (x) => [key(x), x])`
+  and pass it to `Object.fromEntries` or `new Map`. Both keep the last value per key.
+- Replace `sortBy` with `toSorted` and a comparator, or use `orderBy` for multiple projected keys.
+  For `sumBy` and `meanBy`, collect values into an array `values` and compute `values.map(project)`.
+  Sum the projected numbers with `Math.sumPrecise` where available, including Deno 2.9.9, or
+  use a left-to-right addition loop on Node 26.15. Average them with `mean` from `atomic-fns/number`.
+- Replace `bisect` with `bisectRight`. For `insort`, use `array.splice(bisectRight(array, x), 0, x)`
+  to insert after ties. For `insortLeft`, use `array.splice(bisectLeft(array, x), 0, x)` to insert
+  before ties. `splice` mutates `array` and returns the removed elements. Pass your comparator
+  as the third argument to `bisectRight` or `bisectLeft` for a custom order.
 
 ### Read and write object paths
 
@@ -336,7 +357,7 @@ The data structures in `atomic-fns/collections` use `Map` and `Set` names where 
 `forEach(callback(value, key, collection))` and `[Symbol.iterator]`. `Deque` uses array names:
 `push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)` and `includes`.
 
-Sorted structures and bisect functions take an optional comparator `(a, b) => number`. By default,
+Sorted structures and binary search functions take an optional comparator `(a, b) => number`. By default,
 numbers and bigints compare exactly by value, and strings by UTF-16 code units, as `<` does. `NaN`
 throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other values throw
 `TypeError` asking for a comparator. Values the comparator treats as equal count as the same key.
@@ -454,23 +475,15 @@ const roles = new FrozenSet(["admin", "editor"]);
 roles.has("editor"); // true
 ```
 
-### Binary search and sorted insertion
+### Binary search
 
-`bisectLeft` and `bisectRight` find insertion positions before or after equal values. `bisect` is an
-alias for `bisectRight`. `insort` inserts after equal values, and `insortLeft` inserts before them;
-both change the array and return it.
+`bisectLeft` and `bisectRight` find insertion positions before or after equal values.
 
 ```ts
-import {
-	binarySearch,
-	bisectLeft,
-	bisectRight,
-	insort,
-} from "atomic-fns/collections";
+import { binarySearch, bisectLeft, bisectRight } from "atomic-fns/collections";
 
 bisectLeft([1, 2, 2, 3], 2); // 1
 bisectRight([1, 2, 2, 3], 2); // 3
-insort([1, 3], 2); // [1, 2, 3]
 binarySearch([1, 3, 5], 4); // -3
 
 const invoices = [{ id: 1042 }, { id: 1044 }];

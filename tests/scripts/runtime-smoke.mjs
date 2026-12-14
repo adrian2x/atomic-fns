@@ -1,3 +1,4 @@
+import * as collectionsExports from "../../dist/collections/index.js";
 import * as hashExports from "../../dist/hash/index.js";
 import * as idExports from "../../dist/id/index.js";
 import * as root from "../../dist/index.js";
@@ -5,6 +6,35 @@ import { isPlainObject } from "../../dist/object/index.js";
 
 const { cloneDeep, hash, SortedMap, truncate } = root;
 const removedIds = ["uniqueId", "uuid", "uuidv7"];
+const removedCollections = [
+	"keys",
+	"values",
+	"entries",
+	"size",
+	"isEmpty",
+	"includes",
+	"every",
+	"filter",
+	"find",
+	"findLast",
+	"flatMap",
+	"forEach",
+	"map",
+	"reduce",
+	"reduceRight",
+	"some",
+	"reject",
+	"forEachRight",
+	"groupBy",
+	"partition",
+	"keyBy",
+	"sortBy",
+	"sumBy",
+	"meanBy",
+	"bisect",
+	"insort",
+	"insortLeft",
+];
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))
@@ -25,8 +55,10 @@ for (const [entry, exports, removed] of [
 			"isError",
 			"isNil",
 			...removedIds,
+			...removedCollections,
 		],
 	],
+	["atomic-fns/collections", collectionsExports, removedCollections],
 	["atomic-fns/hash", hashExports, ["digest"]],
 	["atomic-fns/id", idExports, removedIds],
 ]) {

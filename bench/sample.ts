@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { values } from "../src/collections/entries.ts";
 import { isEnumerable } from "../src/internal/keys.ts";
+import { collectValues } from "../src/collections/shape.ts";
 import { sampleSize } from "../src/random/index.ts";
 
 const TWO_32 = 2 ** 32;
@@ -37,7 +37,7 @@ function draw(min: number, max: number, source: () => number) {
 
 function copySample(input: number[], n: number, random: () => number) {
 	const source = sourceOf(random);
-	const items = values(input);
+	const items = collectValues(input);
 	const size = Math.min(n, items.length);
 	for (let i = 0; i < size && i < items.length - 1; i++) {
 		const j = draw(i, items.length - 1, source);

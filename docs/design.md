@@ -2,11 +2,11 @@
 
 atomic-fns is a single package that fills the gaps left by the platform, so apps can drop lodash and similar grab-bags. It has no runtime dependencies and is published as `atomic-fns` on npm and `@atomic-stack/atomic-fns` on JSR.
 
-Every export is available from both the root (`import { Decimal, keys, Heap } from 'atomic-fns'`) and its area subpath, with tree-shaking preserving the per-function cost.
+Every export is available from both the root (`import { Decimal, countBy, Heap } from 'atomic-fns'`) and its area subpath, with tree-shaking preserving the per-function cost.
 
 | Subpath | What it includes |
 |---|---|
-| `atomic-fns/collections` | iteration over every collection shape, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect |
+| `atomic-fns/collections` | collection key helpers, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and binary search |
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
 | `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash` | object paths, plain object recognition, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs and hashing |
 
@@ -17,7 +17,7 @@ Supported runtimes are Node 26.15.0 or later, Deno 2.9.9 or later, Bun 1.4.5 or 
 1. **The platform first.** An equivalent API on any supported target can replace a wrapper. Availability can vary by runtime, version or browser context, so migration guidance identifies where an API is available and gives portable alternatives where deployment differs. Package code uses portable primitives and avoids runtime-specific imports.
 2. **Lodash names and intent, platform semantics.** A helper that replaces a lodash function keeps its name and purpose. Its parameters and edge cases follow the platform and the objects it operates on, rather than lodash's quirks: callbacks receive `(value, key, collection)` as in `Map.prototype.forEach`, equality uses SameValueZero as in `Map`, `Set` and `includes`, ordering follows `toSorted`, and errors are native. 100% lodash compatibility is not a goal. Lodash's iteratee shorthands (`'name'`, `{ active: true }`, `['a', 1]`) are not supported; every callback is a function.
 3. **No protocol.** There are no symbols, no `Comparable`, `Equatable` or `Rank` interfaces, no operator functions (`compare`, `eq`, `add`, ...), and no duck-typed method dispatch. Code never calls a method it did not define on a value it receives. Two helpers call methods by contract because that is what the caller asks for: `stableStringify` calls a value's own or inherited `toJSON` with its key, as `JSON.stringify` does, and `memoize` calls its `resolver` and the `has`, `get` and `set` methods of its replaceable `cache`.
-4. **Ordering is a parameter.** Sorted structures and `bisect` take a comparator `(a, b) => number`, and key helpers (`sortBy`, `orderBy`, `minBy`, `maxBy`) take key functions. The default comparator orders primitives only: numbers (NaN throws), bigints (compared exactly with numbers) and strings (by UTF-16 code units, as `<` does). In key helpers, `null` and `undefined` keys sort last. Anything else throws a `TypeError` asking for a comparator. Sorted structures treat `compare(a, b) === 0` as the same key.
+4. **Ordering is a parameter.** Sorted structures and `bisectLeft` / `bisectRight` take a comparator `(a, b) => number`, and key helpers (`orderBy`, `minBy`, `maxBy`) take key functions. The default comparator orders primitives only: numbers (NaN throws), bigints (compared exactly with numbers) and strings (by UTF-16 code units, as `<` does). In key helpers, `null` and `undefined` keys sort last. Anything else throws a `TypeError` asking for a comparator. Sorted structures treat `compare(a, b) === 0` as the same key.
 5. **Equality.** Membership checks, `uniq*`, `difference*` and the collections use SameValueZero. `isEqual` from `atomic-fns/object` compares structure, while `isEqualWith` and `uniqWith` take an equality function.
 6. **Value types are modeled on Temporal.** `Decimal` and `Currency` have `static compare(a, b)` for use with sorts and collections, along with the instance methods `compare`, `equals`, `lessThan`, `lessThanOrEqual`, `greaterThan`, `greaterThanOrEqual`, `toString`, `toJSON` and `toLocaleString`. Their `valueOf` throws `TypeError` so `<` and `+` cannot silently coerce them. They have no `clone`, `hash` or `Symbol.toPrimitive`.
 7. **Native errors.** `TypeError` is thrown for a value of the wrong type, and `RangeError` for a value out of range or in conflict (a bad index, a currency mismatch, division by zero, a depth limit). There are no custom error classes.
@@ -26,9 +26,9 @@ Supported runtimes are Node 26.15.0 or later, Deno 2.9.9 or later, Bun 1.4.5 or 
 
 ## Helpers
 
-### `atomic-fns/collections` - iteration over every shape
+### `atomic-fns/collections` - collection key helpers
 
-These helpers work on plain objects, arrays, strings, `Map`, `Set`, any other iterable, and `null`/`undefined` (treated as empty). Results are arrays unless noted otherwise. Each shape follows one rule:
+`countBy`, `orderBy`, `minBy` and `maxBy` work on plain objects, arrays, strings, `Map`, `Set` and other iterables. They treat `null` and `undefined` as empty collections.
 
 | Shape | Key | Value | Order |
 |---|---|---|---|
@@ -39,13 +39,13 @@ These helpers work on plain objects, arrays, strings, `Map`, `Set`, any other it
 | `Set` | the value (as in `Set.prototype.keys`) | the value | insertion order |
 | other iterable | position (number) | element | iteration order |
 
-Callbacks receive `(value, key, collection)`.
+Callbacks receive `(value, key, collection)`. The collection contracts `Collection`, `CollectionKey`, `CollectionValue` and `CollectionCallback`, and the sort types `SortKey` and `SortOrder`, are exported.
 
-- `keys`, `values`, `entries`, `size`, `isEmpty` and `includes(collection, value)` (uses SameValueZero against values; for strings, checks substrings as `String.prototype.includes` does).
-- `forEach`, `forEachRight`, `map`, `flatMap`, `filter`, `reject`, `find`, `findLast`, `some`, `every`, `reduce`, `reduceRight`.
-- `groupBy`, `countBy`, `keyBy`, `partition` (`[pass, fail]`), `sortBy`, `orderBy` (`'asc' | 'desc'` per key), `minBy`, `maxBy`, `sumBy`, `meanBy`.
+- `countBy(collection, keyOf)` counts values under each key in one pass in a null-prototype object.
+- `orderBy(collection, keyOf, orders?)` returns a stably sorted array. It evaluates every projection once per row, with `'asc'` or `'desc'` per key (`'asc'` by default).
+- `minBy` and `maxBy` skip nullish keys. They return the first value with the smallest or largest key, or `undefined` if no eligible value exists.
+- Ordering compares numbers and bigints by value (exactly across the types), strings by UTF-16 code units, and puts `null` and `undefined` last. A `NaN` key throws `RangeError`; any other type, or a string against a number or bigint, throws `TypeError`.
 - `sample`, `sampleSize` and `shuffle` (live in `atomic-fns/random` and accept any shape the same way).
-- `forEach` and `forEachRight` visit every entry, as native `forEach` does; use `some`, `every` or `for...of` to stop early.
 
 ### `atomic-fns/object`
 
@@ -151,7 +151,7 @@ const hex = new Uint8Array(
 
 ## `atomic-fns/collections` - data structures
 
-This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with range queries, `at`, `rank` and O(1) `clone`), `SortedSet`, `SplayTree`, `Heap`, `Deque`, `LRUCache`, `Trie` and `FrozenSet`, along with `bisect`, `bisectLeft`, `bisectRight`, `insort`, `insortLeft` and `binarySearch`. Each sorted structure takes an optional comparator (defaulting to rule 4). `Heap`, `Deque` and `FrozenSet` use SameValueZero for membership. These structures follow native `Map`/`Set` method names where the concept matches (`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach`, `[Symbol.iterator]`). `Deque` is indexed like an array, so it follows Array's method names instead (`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)`, `includes`), with `keys` returning indices and no `has` or `delete`. The shared base classes are internal.
+This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with range queries, `at`, `rank` and O(1) `clone`), `SortedSet`, `SplayTree`, `Heap`, `Deque`, `LRUCache`, `Trie` and `FrozenSet`, along with `bisectLeft`, `bisectRight` and `binarySearch`. Each sorted structure takes an optional comparator (defaulting to rule 4). `Heap`, `Deque` and `FrozenSet` use SameValueZero for membership. These structures follow native `Map`/`Set` method names where the concept matches (`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach`, `[Symbol.iterator]`). `Deque` is indexed like an array, so it follows Array's method names instead (`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)`, `includes`), with `keys` returning indices and no `has` or `delete`. The shared base classes are internal.
 
 `SortedMap` read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for `k` entries in a nonempty range. `FrozenSet` uses indexed presence before switching to own enumerable keys across long stretches of holes, adding `undefined` at the first hole. It honors custom iterators.
 

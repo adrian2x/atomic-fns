@@ -1,11 +1,5 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, test } from "vitest";
-import {
-	entries,
-	forEachRight,
-	map,
-	values,
-} from "../src/collections/index.ts";
 import { enumerableKeys } from "../src/internal/keys.ts";
 import {
 	bytesOf,
@@ -256,24 +250,6 @@ describe("sparse arrays", () => {
 				return Reflect.ownKeys(target).reverse();
 			},
 		});
-		expect(entries(proxy)).toEqual(
-			expected.map((value) => [value * 300, value]),
-		);
-		expect(scans).toBe(1);
-		scans = 0;
-		expect(values(proxy)).toEqual(expected);
-		expect(scans).toBe(1);
-		scans = 0;
-		expect(map(proxy, (value) => value)).toEqual(expected);
-		expect(scans).toBe(1);
-		scans = 0;
-		const reversed: number[] = [];
-		forEachRight(proxy, (value) => {
-			reversed.push(value);
-		});
-		expect(reversed).toEqual(expected.toReversed());
-		expect(scans).toBe(1);
-		scans = 0;
 		expect(cloneDeep(proxy)[300_000]).toBe(1000);
 		// cloneDeep also enumerates string and symbol properties to copy non-index keys.
 		expect(scans).toBe(3);

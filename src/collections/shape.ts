@@ -7,8 +7,8 @@ import { walkArrayIndices } from "../internal/sparse.ts";
  * (treated as empty).
  * @example
  * ```ts
- * const source: Collection = new Set(["open", "closed"]);
- * values(source); // ["open", "closed"]
+ * const source = new Set(["open", "closed"]) satisfies Collection;
+ * orderBy(source, [(status) => status]); // ["closed", "open"]
  * ```
  */
 export type Collection = object | string | null | undefined;
@@ -59,7 +59,11 @@ export type CollectionValue<C> = C extends string
  * ```ts
  * const label: CollectionCallback<Map<string, number>, string> = (value, key) =>
  * 	`${key}: ${value}`;
- * map(new Map([["pending", 3]]), label); // ["pending: 3"]
+ * const counts = new Map([
+ * 	["pending", 3],
+ * 	["done", 4],
+ * ]);
+ * orderBy(counts, [label]); // [4, 3]
  * ```
  */
 export type CollectionCallback<C, R> = (
@@ -71,99 +75,78 @@ export type CollectionCallback<C, R> = (
 const mapEntries = Map.prototype.entries;
 const setValues = Set.prototype.values;
 
-/** A visitor taking `(value, key)`; returning `true` stops the walk. */
-export type Visit = (
-	value: unknown,
-	key: unknown,
-) => boolean | undefined | void;
+/** A visitor taking `(value, key)`. */
+type Visit = (value: unknown, key: unknown) => void;
 
 /**
- * Visit own enumerable indices in numeric order until the visitor returns true.
+ * Visit own enumerable indices in numeric order.
  * After enough holes, snapshot the remaining keys. Recheck presence and read each value
  * at visit time, skipping deleted indices and ignoring additions after the snapshot.
  */
-export function eachIndex(arr: readonly unknown[], visit: Visit): boolean {
-	let stopped = false;
+function eachIndex(arr: readonly unknown[], visit: Visit): void {
 	walkArrayIndices(arr, (event) => {
-		if (
-			event.kind === "index" &&
-			visit(arr[event.index], event.index) === true
-		) {
-			stopped = true;
-			return false;
-		}
+		if (event.kind === "index") visit(arr[event.index], event.index);
 	});
-	return stopped;
 }
 
 /**
  * Visit the entries of `collection` as `(value, key)` following the shape rules of
- * `atomic-fns/collections`, until `visit` returns `true`. Returns whether it stopped early.
+ * `atomic-fns/collections`.
  * Numbers, booleans, bigints and symbols have no entries, just as `Object.keys(5)` has none.
  * Sparse arrays use the key snapshot described in eachIndex.
  */
-export function eachEntry(collection: unknown, visit: Visit): boolean {
-	if (collection === null || collection === undefined) return false;
+export function eachEntry(collection: unknown, visit: Visit): void {
+	if (collection === null || collection === undefined) return;
 	if (typeof collection === "string") {
 		let i = 0;
-		for (const ch of collection) if (visit(ch, i++) === true) return true;
-		return false;
+		for (const ch of collection) visit(ch, i++);
+		return;
 	}
 	if (typeof collection !== "object" && typeof collection !== "function")
-		return false;
-	if (Array.isArray(collection)) return eachIndex(collection, visit);
+		return;
+	if (Array.isArray(collection)) {
+		eachIndex(collection, visit);
+		return;
+	}
 	const length = typedArrayLength(collection);
 	if (length !== undefined) {
 		const view = collection as ArrayLike<unknown>;
-		for (let i = 0; i < length; i++)
-			if (visit(view[i], i) === true) return true;
-		return false;
+		for (let i = 0; i < length; i++) visit(view[i], i);
+		return;
 	}
 	const tag = nativeTag(collection);
 	if (tag === "[object Map]") {
 		for (const [key, value] of mapEntries.call(collection) as MapIterator<
 			[unknown, unknown]
-		>) {
-			if (visit(value, key) === true) return true;
-		}
-		return false;
+		>)
+			visit(value, key);
+		return;
 	}
 	if (tag === "[object Set]") {
-		for (const value of setValues.call(collection) as SetIterator<unknown>) {
-			if (visit(value, value) === true) return true;
-		}
-		return false;
+		for (const value of setValues.call(collection) as SetIterator<unknown>)
+			visit(value, value);
+		return;
 	}
-	return eachIterableOrRecord(collection, visit);
+	eachIterableOrRecord(collection, visit);
 }
 
-export function eachIterableOrRecord(
-	collection: object,
-	visit: Visit,
-): boolean {
+export function collectValues<C extends Collection>(
+	collection: C,
+): CollectionValue<C>[] {
+	const out: unknown[] = [];
+	eachEntry(collection, (value) => {
+		out.push(value);
+	});
+	return out as CollectionValue<C>[];
+}
+
+function eachIterableOrRecord(collection: object, visit: Visit): void {
 	const iterator = (collection as Partial<Iterable<unknown>>)[Symbol.iterator];
 	if (typeof iterator === "function") {
 		let i = 0;
-		for (const value of withIterator(collection, iterator))
-			if (visit(value, i++) === true) return true;
-		return false;
+		for (const value of withIterator(collection, iterator)) visit(value, i++);
+		return;
 	}
 	const record = collection as Record<string, unknown>;
-	for (const key of Object.keys(record))
-		if (visit(record[key], key) === true) return true;
-	return false;
-}
-
-/**
- * Every `[key, value]` pair of `collection` in order (as listed by `entries`), for helpers that
- * walk from the end.
- */
-export function entryList(
-	collection: unknown,
-): [key: unknown, value: unknown][] {
-	const out: [unknown, unknown][] = [];
-	eachEntry(collection, (value, key) => {
-		out.push([key, value]);
-	});
-	return out;
+	for (const key of Object.keys(record)) visit(record[key], key);
 }

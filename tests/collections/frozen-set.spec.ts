@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { entries, FrozenSet, hash, isEqual } from "../../src/index.ts";
+import { FrozenSet, hash, isEqual } from "../../src/index.ts";
 
 describe("FrozenSet", () => {
 	it("retains the indexed values visited by the published 2.0 constructor", () => {
@@ -117,10 +117,9 @@ describe("FrozenSet", () => {
 		expect(set.has(9)).toBe(false);
 	});
 
-	it("uses intrinsic Set contents in traversal, equality and hashing", () => {
+	it("uses intrinsic Set contents in equality and hashing", () => {
 		const a = new FrozenSet(["admin"]);
 		const b = new FrozenSet(["admin"]);
-		expect(entries(a)).toEqual([["admin", "admin"]]);
 		expect(isEqual(a, b)).toBe(true);
 		expect(hash(a)).toBe(hash(b));
 	});

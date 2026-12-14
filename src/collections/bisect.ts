@@ -1,5 +1,4 @@
 import { type Comparator, defaultCompare } from "../internal/compare.ts";
-import { assertNotHugeSparse, hasArrayIndex } from "../internal/sparse.ts";
 
 /**
  * Check the search bounds and return the exclusive end: `hi` clamped to the length of `array`, or
@@ -86,8 +85,7 @@ export function bisectLeft<T>(
 
 /**
  * The rightmost index where `value` can be inserted into the sorted `array` while keeping it
- * sorted: after any equal elements, like Python's `bisect_right`. Also exported as `bisect`,
- * Python's short name.
+ * sorted: after any equal elements, like Python's `bisect_right`.
  *
  * @param array A sorted array or array-like.
  * @param value The value to locate.
@@ -120,85 +118,6 @@ export function bisectRight<T>(
 		searchBounds(array, lo, hi),
 		"right",
 	);
-}
-
-/**
- * The insertion index after any equal elements. Alias of {@link bisectRight}.
- * @example
- * ```ts
- * bisect(["a", "c"], "b"); // 1
- * ```
- */
-export const bisect: typeof bisectRight = bisectRight;
-
-/**
- * Insert `value` into the sorted `array` after any equal elements, keeping it sorted, and return
- * the array.
- *
- * @param array A sorted array; changed in place.
- * @param value The value to insert.
- * @param compareFn Comparator the array is sorted by. Defaults to the primitive order.
- * @param lo First index to search, a non-negative integer. Defaults to 0.
- * @param hi End of the search (exclusive): an integer or ±Infinity, clamped to the length.
- * Defaults to the length.
- * @throws {TypeError} when `lo` or `hi` is not an integer (`hi` may also be ±Infinity).
- * @throws {RangeError} when `lo` is negative or `array` is a huge sparse array.
- * @example
- * ```ts
- * insort([1, 3], 2); // [1, 2, 3]
- * ```
- */
-export function insort<T>(
-	array: T[],
-	value: T,
-	compareFn: (a: T, b: T) => number = defaultCompare,
-	lo = 0,
-	hi?: number,
-): T[] {
-	const end = searchBounds(array, lo, hi);
-	assertNotHugeSparse(array, hasArrayIndex);
-	Array.prototype.splice.call(
-		array,
-		search(array, value, compareFn, lo, end, "right"),
-		0,
-		value,
-	);
-	return array;
-}
-
-/**
- * Insert `value` into the sorted `array` before any equal elements, keeping it sorted, and return
- * the array.
- *
- * @param array A sorted array; changed in place.
- * @param value The value to insert.
- * @param compareFn Comparator the array is sorted by. Defaults to the primitive order.
- * @param lo First index to search, a non-negative integer. Defaults to 0.
- * @param hi End of the search (exclusive): an integer or ±Infinity, clamped to the length.
- * Defaults to the length.
- * @throws {TypeError} when `lo` or `hi` is not an integer (`hi` may also be ±Infinity).
- * @throws {RangeError} when `lo` is negative or `array` is a huge sparse array.
- * @example
- * ```ts
- * insortLeft([1, 3], 2); // [1, 2, 3]
- * ```
- */
-export function insortLeft<T>(
-	array: T[],
-	value: T,
-	compareFn: (a: T, b: T) => number = defaultCompare,
-	lo = 0,
-	hi?: number,
-): T[] {
-	const end = searchBounds(array, lo, hi);
-	assertNotHugeSparse(array, hasArrayIndex);
-	Array.prototype.splice.call(
-		array,
-		search(array, value, compareFn, lo, end, "left"),
-		0,
-		value,
-	);
-	return array;
 }
 
 /**

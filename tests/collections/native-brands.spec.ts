@@ -2,43 +2,14 @@ import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import {
 	cloneDeep,
-	entries,
 	FrozenSet,
 	hash,
-	includes,
-	isEmpty,
 	isEqual,
-	size,
 	stableStringify,
-	values,
 } from "../../src/index.ts";
 
-it.each(["has", "getPrototypeOf"] as const)(
-	"traverses a record proxy with a throwing %s trap",
-	(trap) => {
-		const proxy = new Proxy(
-			{ x: 1 },
-			{
-				[trap]() {
-					throw new Error(`unexpected ${trap} trap`);
-				},
-			},
-		);
-		expect(entries(proxy)).toEqual([["x", 1]]);
-	},
-);
-
-it("treats a null-prototype Set as an empty record", () => {
-	const set = Object.setPrototypeOf(new Set(["x"]), null);
-	expect(includes(set, "x")).toBe(false);
-	expect(entries(set)).toEqual([]);
-	expect(isEmpty(set)).toBe(true);
-	expect(size(set)).toBe(0);
-});
-
-it("traverses and clones a null-prototype Map as an empty record", () => {
+it("clones a null-prototype Map as an empty record", () => {
 	const map = Object.setPrototypeOf(new Map([["k", 1]]), null);
-	expect(entries(map)).toEqual([]);
 	const copy = cloneDeep(map);
 	expect(Object.getPrototypeOf(copy)).toBeNull();
 	expect(copy).not.toBe(map);
@@ -70,15 +41,8 @@ it.each([
 	},
 );
 
-it("recognizes native maps and sets by their slots across realms and tags", () => {
-	const map = runInNewContext('new Map([["key", 1]])') as Map<string, number>;
-	Object.defineProperty(map, Symbol.toStringTag, { value: "different" });
-	expect(entries(map)).toEqual([["key", 1]]);
-	expect(entries({ [Symbol.toStringTag]: "Map", key: 1 })).toEqual([
-		["key", 1],
-	]);
+it("clones a FrozenSet and compares it structurally", () => {
 	const frozen = new FrozenSet(["a"]);
-	expect(entries(frozen)).toEqual([["a", "a"]]);
 	const cloned = cloneDeep(frozen);
 	expect(cloned).not.toBe(frozen);
 	expect(cloned).toBeInstanceOf(FrozenSet);
@@ -91,7 +55,6 @@ it("classifies a native Map without reading its throwing tag", () => {
 			throw new Error("tag read");
 		},
 	});
-	expect(entries(map)).toEqual([["k", 1]]);
 	expect(cloneDeep(map).get("k")).toBe(1);
 });
 
@@ -158,7 +121,6 @@ it("uses native Map size for equality and hashing despite a custom tag", () => {
 	});
 	const empty = new Map<string, number>();
 	const same = new Map([["x", 1]]);
-	expect.soft(size(full)).toBe(1);
 	expect.soft(isEqual(empty, full)).toBe(false);
 	expect.soft(isEqual(full, empty)).toBe(false);
 	expect.soft(isEqual(full, same)).toBe(true);
@@ -166,7 +128,7 @@ it("uses native Map size for equality and hashing despite a custom tag", () => {
 	expect(hash(full)).toBe(hash(same));
 });
 
-it("uses native float view length for equality, hashing and traversal", () => {
+it("uses native float view length for equality and hashing", () => {
 	const view = Object.defineProperty(new Float32Array([5]), "length", {
 		value: 0,
 	});
@@ -177,7 +139,6 @@ it("uses native float view length for equality, hashing and traversal", () => {
 	expect(isEqual(view, same)).toBe(true);
 	expect(isEqual(same, view)).toBe(true);
 	expect(hash(view)).toBe(hash(same));
-	expect(values(view)).toEqual([5]);
 });
 
 it("uses native Map, Set and Date contents when a different native tag shadows the original", () => {
@@ -190,8 +151,6 @@ it("uses native Map, Set and Date contents when a different native tag shadows t
 	const date = Object.defineProperty(new Date(42), Symbol.toStringTag, {
 		value: "Map",
 	});
-	expect(entries(map)).toEqual([["k", 1]]);
-	expect(entries(set)).toEqual([["x", "x"]]);
 	expect(cloneDeep(map).get("k")).toBe(1);
 	expect(cloneDeep(set).has("x")).toBe(true);
 	expect(cloneDeep(date).getTime()).toBe(42);
@@ -203,21 +162,6 @@ it("uses native Map, Set and Date contents when a different native tag shadows t
 		expect(isEqual(value, expected)).toBe(true);
 		expect(hash(value)).toBe(hash(expected));
 	}
-});
-
-it("rejects a Map tag supplied only by a proxy get trap", () => {
-	const proxy = new Proxy(
-		{ key: 1 },
-		{
-			get(target, key, receiver) {
-				return key === Symbol.toStringTag
-					? "Map"
-					: Reflect.get(target, key, receiver);
-			},
-		},
-	);
-	expect(entries(proxy)).toEqual([["key", 1]]);
-	expect(size(proxy)).toBe(1);
 });
 
 it("copies a tagless buffer met before its view as a record and keeps the view bytes", () => {
@@ -243,12 +187,6 @@ it("copies a tagless buffer met before its view as a record and keeps the view b
 	expect(() =>
 		SharedArrayBuffer.prototype.slice.call(copy.view.buffer, 0),
 	).not.toThrow();
-});
-
-it("stops walking a proxy chain that returns a fresh prototype on every lookup", () => {
-	const make = (): object =>
-		new Proxy({ x: 1 }, { has: () => true, getPrototypeOf: () => make() });
-	expect(entries(make())).toEqual([["x", 1]]);
 });
 
 it("propagates an error thrown while reading an untagged object's tag", () => {
@@ -278,27 +216,24 @@ it("defines cloned array elements past a proxy prototype without its traps", () 
 	});
 });
 
-it("recognizes a Map subclass whose class defines its own tag", () => {
+it("compares and clones a Map subclass whose class defines its own tag", () => {
 	class Registry extends Map<string, number> {
 		override get [Symbol.toStringTag](): string {
 			return "Registry";
 		}
 	}
 	const registry = new Registry([["k", 1]]);
-	expect(entries(registry)).toEqual([["k", 1]]);
-	expect(size(registry)).toBe(1);
 	expect(isEqual(registry, new Registry([["k", 2]]))).toBe(false);
 	expect(cloneDeep(registry).get("k")).toBe(1);
 });
 
-it("reads a Map moved onto an unrelated tagged class as that class, as in 2.0", () => {
+it("clones a Map moved onto an unrelated tagged class as that class, as in 2.0", () => {
 	class Tagged {
 		get [Symbol.toStringTag](): string {
 			return "Tagged";
 		}
 	}
 	const moved = Object.setPrototypeOf(new Map([["k", 1]]), Tagged.prototype);
-	expect(size(moved)).toBe(0);
 	expect(cloneDeep(moved)).toBe(moved);
 });
 
@@ -336,16 +271,7 @@ it("finds a native slot behind a long same-realm prototype chain", () => {
 	expect(Map.prototype.get.call(copy, 1)).toBe(2);
 });
 
-it("treats records and module namespaces with their own tag as records", () => {
+it("treats records with their own tag as records", () => {
 	const record = { a: 1, [Symbol.toStringTag]: "Record" };
-	expect(entries(record)).toEqual([["a", 1]]);
 	expect(cloneDeep(record)).toBe(record);
-	const namespace = Object.freeze(
-		Object.create(null, {
-			x: { value: 1, enumerable: true },
-			[Symbol.toStringTag]: { value: "Module" },
-		}),
-	) as object;
-	expect(entries(namespace)).toEqual([["x", 1]]);
-	expect(size(namespace)).toBe(1);
 });

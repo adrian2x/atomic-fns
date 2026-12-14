@@ -5,8 +5,11 @@
  * anything secret; use `atomic-fns/id` or `crypto.getRandomValues` instead.
  * @module random
  */
-import { values } from "../collections/entries.ts";
-import type { Collection, CollectionValue } from "../collections/shape.ts";
+import {
+	type Collection,
+	type CollectionValue,
+	collectValues,
+} from "../collections/shape.ts";
 import { isEnumerable } from "../internal/keys.ts";
 import { typedArrayLength } from "../internal/kind.ts";
 
@@ -258,7 +261,7 @@ export function sample<C extends Collection>(
 			return (collection as ArrayLike<CollectionValue<C>>)[index];
 		}
 	}
-	const items = values(collection);
+	const items = collectValues(collection);
 	if (items.length === 0) return undefined;
 	return items[uniformInt(0, items.length - 1, source)];
 }
@@ -306,7 +309,7 @@ export function sampleSize<C extends Collection>(
 			return indices.map((index) => items[index]);
 		}
 	}
-	const items = values(collection);
+	const items = collectValues(collection);
 	return drawInPlace(items, Math.min(n, items.length), source);
 }
 
@@ -328,6 +331,6 @@ export function shuffle<C extends Collection>(
 	options?: RandomOptions,
 ): CollectionValue<C>[] {
 	const source = sourceOf(options);
-	const items = values(collection);
+	const items = collectValues(collection);
 	return drawInPlace(items, items.length, source);
 }

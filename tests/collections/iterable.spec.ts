@@ -8,7 +8,6 @@ import {
 	SortedSet,
 	SplayTree,
 	Trie,
-	values,
 } from "../../src/collections/index.ts";
 import {
 	arrayFromIterable,
@@ -203,7 +202,6 @@ it("constructs Deque, Trie and SplayTree with one iterator lookup", () => {
 	expect([...new Deque(once(7))]).toEqual([7]);
 	expect(new Trie(once("word")).has("word")).toBe(true);
 	expect(new SplayTree(once([1, "one"] as const)).get(1)).toBe("one");
-	expect(values(once(7))).toEqual([7]);
 });
 
 it("preserves constructor behavior for huge foreign arrays", () => {
