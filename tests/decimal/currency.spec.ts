@@ -157,6 +157,25 @@ describe("Currency", () => {
 		expect(() => usd(1).divide(0)).toThrow(RangeError);
 	});
 
+	it("validates divide settings before reading the mode or dividing", () => {
+		const amount = usd(2);
+		expect(() => amount.divide(3, null as never)).toThrow(TypeError);
+		expect(() => amount.divide(3, { roundingMode: null as never })).toThrow(
+			TypeError,
+		);
+		expect(() => amount.divide(3, { roundingMode: "halfUp" as never })).toThrow(
+			RangeError,
+		);
+		expect(() =>
+			amount.divide(0, {
+				precision: null as never,
+				get roundingMode(): never {
+					throw new Error("roundingMode was read");
+				},
+			}),
+		).toThrow(TypeError);
+	});
+
 	it("rounds to the ISO 4217 minor unit by default, half to even", () => {
 		expect(usd("2.675").round().toString()).toBe("2.68 USD");
 		expect(usd("2.665").round().toString()).toBe("2.66 USD");
@@ -169,6 +188,14 @@ describe("Currency", () => {
 		expect(usd("2.665").round(undefined, "halfExpand").toString()).toBe(
 			"2.67 USD",
 		);
+	});
+
+	it("validates fractional digits and rounding modes when rounding", () => {
+		const amount = usd("2.665");
+		expect(() => amount.round(null as never)).toThrow(TypeError);
+		expect(() => amount.round(undefined, null as never)).toThrow(TypeError);
+		expect(() => amount.round(Infinity)).toThrow(RangeError);
+		expect(() => amount.round(2, "halfUp" as never)).toThrow(RangeError);
 	});
 
 	it("rounds by ISO 4217, not by the digits Intl displays", () => {

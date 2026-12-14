@@ -1,5 +1,10 @@
+import { throws } from "node:assert/strict";
 import { describe, expect, it } from "vitest";
-import { Decimal, type RoundingMode } from "../../src/decimal/index.ts";
+import {
+	Decimal,
+	type DivideOptions,
+	type RoundingMode,
+} from "../../src/decimal/index.ts";
 import { d, seededRandom } from "./helpers.ts";
 
 const MODES: RoundingMode[] = [
@@ -38,26 +43,49 @@ describe("rounding modes", () => {
 		}
 	});
 
-	it("preserves RangeError for invalid digits, precision and modes", () => {
+	it("requires primitive numbers and strings without coercing settings", () => {
 		const value = d(2);
-		expect(() => value.round("2" as never)).toThrow(RangeError);
-		expect(() => value.toFixed("2" as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { precision: "2" as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ precision: "2" as never })).toThrow(RangeError);
-		expect(() => value.round(0, 2 as never)).toThrow(RangeError);
-		expect(() => value.toFixed(0, 2 as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { roundingMode: 2 as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ roundingMode: 2 as never })).toThrow(RangeError);
+		const coercible = {
+			[Symbol.toPrimitive]() {
+				throw new Error("settings must not be coerced");
+			},
+		};
+		const wrongTypes = [null, true, 2n, Symbol(), coercible];
+		for (const digits of [...wrongTypes, "2", Object(2)] as never[]) {
+			expect(() => value.round(digits)).toThrow(TypeError);
+			expect(() => value.toFixed(digits)).toThrow(TypeError);
+			expect(() => value.divide(3, { precision: digits })).toThrow(TypeError);
+			expect(() => value.sqrt({ precision: digits })).toThrow(TypeError);
+		}
+		for (const roundingMode of [...wrongTypes, 2, Object("ceil")] as never[]) {
+			expect(() => value.round(0, roundingMode)).toThrow(TypeError);
+			expect(() => value.toFixed(0, roundingMode)).toThrow(TypeError);
+			expect(() => value.divide(3, { roundingMode })).toThrow(TypeError);
+			expect(() => value.sqrt({ roundingMode })).toThrow(TypeError);
+		}
 	});
 
-	it("preserves the default precision and mode for nullish option fields", () => {
-		const options = { precision: null, roundingMode: null } as never;
+	it("defaults explicitly undefined settings", () => {
+		const options = { precision: undefined, roundingMode: undefined };
 		expect(d(1).divide(3, options).toString()).toBe(d(1).divide(3).toString());
 		expect(d(2).sqrt(options).toString()).toBe(d(2).sqrt().toString());
+		expect(d("2.5").round(undefined, undefined).toString()).toBe("2");
+		expect(d("2.5").toFixed(undefined, undefined)).toBe("3");
+	});
+
+	it("rejects fractional and non-finite numeric settings with RangeError", () => {
+		const value = d(2);
+		for (const digits of [1.5, NaN, Infinity, -Infinity]) {
+			expect(() => value.round(digits)).toThrow(RangeError);
+			expect(() => value.toFixed(digits)).toThrow(RangeError);
+			expect(() => value.divide(3, { precision: digits })).toThrow(RangeError);
+			expect(() => value.sqrt({ precision: digits })).toThrow(RangeError);
+		}
+	});
+
+	it("validates digits before the rounding mode", () => {
+		expect(() => d(2).round(NaN, null as never)).toThrow(RangeError);
+		expect(() => d(2).toFixed(-1, null as never)).toThrow(RangeError);
 	});
 
 	it("round ties and remainders as Intl.NumberFormat names them", () => {
@@ -148,6 +176,87 @@ describe("rounding modes", () => {
 		expect(() => d(5).divide(2, { roundingMode: bad })).toThrow(RangeError);
 		expect(() => d(2).sqrt({ roundingMode: bad })).toThrow(RangeError);
 		expect(() => d(2).toFixed(1, bad)).toThrow(RangeError);
+	});
+});
+
+describe.each([
+	{
+		name: "divide",
+		run: (options: DivideOptions) => d(2).divide(3, options),
+		expected: "0.66",
+	},
+	{
+		name: "sqrt",
+		run: (options: DivideOptions) => d(2).sqrt(options),
+		expected: "1.4",
+	},
+])("$name options", ({ run, expected }) => {
+	it("rejects a null options bag", () => {
+		expect(() => run(null as never)).toThrow(TypeError);
+	});
+
+	it("reads precision and roundingMode in order, once each", () => {
+		const reads: string[] = [];
+		expect(
+			run({
+				get precision() {
+					reads.push("precision");
+					return 2;
+				},
+				get roundingMode() {
+					reads.push("roundingMode");
+					return "trunc" as const;
+				},
+			}).toString(),
+		).toBe(expected);
+		expect(reads).toEqual(["precision", "roundingMode"]);
+	});
+
+	it("rejects invalid precision before reading roundingMode", () => {
+		for (const [precision, error] of [
+			[null, TypeError],
+			[1.5, RangeError],
+			[NaN, RangeError],
+			[Infinity, RangeError],
+			[0, RangeError],
+			[10_001, RangeError],
+		] as const) {
+			expect(() =>
+				run({
+					precision: precision as number,
+					get roundingMode(): never {
+						throw new Error("roundingMode was read");
+					},
+				}),
+			).toThrow(error);
+		}
+	});
+
+	it("propagates getter exceptions by identity", () => {
+		const precisionError = new Error("precision getter");
+		const modeError = new Error("roundingMode getter");
+		throws(
+			() =>
+				run({
+					get precision(): never {
+						throw precisionError;
+					},
+					get roundingMode(): never {
+						throw modeError;
+					},
+				}),
+			(error) => error === precisionError,
+		);
+		throws(
+			() =>
+				run({
+					precision: 2,
+					get roundingMode(): never {
+						throw modeError;
+					},
+				}),
+			(error) => error === modeError,
+		);
 	});
 });
 

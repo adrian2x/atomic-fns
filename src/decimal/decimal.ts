@@ -47,7 +47,8 @@ const ROUNDING_MODES: Readonly<Record<RoundingMode, true>> = {
 };
 
 /**
- * Options for {@link Decimal.divide} and {@link Decimal.sqrt}.
+ * Options for {@link Decimal.divide} and {@link Decimal.sqrt}. A field uses its default when
+ * omitted or `undefined`.
  * @example
  * ```ts
  * const options: DivideOptions = { precision: 3, roundingMode: "trunc" };
@@ -232,7 +233,10 @@ function roundQuotient(n: bigint, d: bigint, mode: RoundingMode): bigint {
 }
 
 function assertRoundingMode(mode: unknown): asserts mode is RoundingMode {
-	if (typeof mode !== "string" || !Object.hasOwn(ROUNDING_MODES, mode)) {
+	if (typeof mode !== "string") {
+		throw new TypeError("roundingMode must be a string");
+	}
+	if (!Object.hasOwn(ROUNDING_MODES, mode)) {
 		throw new RangeError(
 			`roundingMode must be one of ${Object.keys(ROUNDING_MODES).join(", ")}`,
 		);
@@ -247,9 +251,12 @@ function assertOptions(options: unknown): void {
 
 function readDivideOptions(options: DivideOptions | undefined) {
 	assertOptions(options);
-	const precision = options?.precision ?? DEFAULT_PRECISION;
-	const mode = options?.roundingMode ?? "halfEven";
+	const suppliedPrecision = options?.precision;
+	const precision =
+		suppliedPrecision === undefined ? DEFAULT_PRECISION : suppliedPrecision;
 	assertIntegerIn("precision", precision, 1, MAX_DIGITS);
+	const suppliedMode = options?.roundingMode;
+	const mode = suppliedMode === undefined ? "halfEven" : suppliedMode;
 	assertRoundingMode(mode);
 	return { precision, mode };
 }
@@ -260,6 +267,9 @@ function assertIntegerIn(
 	least: number,
 	most: number,
 ): void {
+	if (typeof value !== "number") {
+		throw new TypeError(`${name} must be a number`);
+	}
 	if (!Number.isInteger(value) || value < least || value > most) {
 		throw new RangeError(
 			`${name} must be an integer from ${String(least)} to ${String(most)}`,
@@ -508,7 +518,8 @@ export class Decimal {
 	 * The quotient rounded to `precision` significant digits (default 34), as in the TC39 draft, so
 	 * `new Decimal('1e-30').divide(3)` keeps its scale. An exact quotient with fewer digits is
 	 * returned in full.
-	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {TypeError} when `options` is not an object or a supplied `precision` or
+	 * `roundingMode` has the wrong type.
 	 * @throws {RangeError} for a zero divisor, an out-of-range `precision`, an unknown mode, or a
 	 * rounded quotient past the exponent bound (too large, or whose last digit falls below
 	 * `10^-Decimal.MAX_EXPONENT`, as with `new Decimal('1e-9990').divide(3)` at 34 digits).
@@ -602,6 +613,7 @@ export class Decimal {
 	 * @param digits Fractional digits, from `-Decimal.MAX_EXPONENT` to `Decimal.MAX_PRECISION`
 	 * (default 0).
 	 * @param roundingMode How ties and remainders round (default `'halfEven'`).
+	 * @throws {TypeError} when supplied `digits` is not a number or `roundingMode` is not a string.
 	 * @throws {RangeError} for `digits` out of range, an unknown mode, or a result past the
 	 * exponent bound.
 	 * @example
@@ -625,7 +637,8 @@ export class Decimal {
 	/**
 	 * The square root rounded to `precision` significant digits (default 34). An exact root with fewer
 	 * digits is returned in full.
-	 * @throws {TypeError} when `options` is not an object.
+	 * @throws {TypeError} when `options` is not an object or a supplied `precision` or
+	 * `roundingMode` has the wrong type.
 	 * @throws {RangeError} for a negative value, an out-of-range `precision`, an unknown mode, or a
 	 * rounded root whose last digit falls below `10^-Decimal.MAX_EXPONENT`.
 	 * @example
@@ -787,6 +800,7 @@ export class Decimal {
 	 * default of half to even; pass `roundingMode` to choose another.
 	 * @param digits Fractional digits, from 0 to `Decimal.MAX_PRECISION` (default 0).
 	 * @param roundingMode How the last digit rounds (default `'halfExpand'`).
+	 * @throws {TypeError} when supplied `digits` is not a number or `roundingMode` is not a string.
 	 * @throws {RangeError} for `digits` out of range or an unknown mode.
 	 * @example
 	 * ```ts
