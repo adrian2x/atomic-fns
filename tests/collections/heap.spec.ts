@@ -59,7 +59,7 @@ function heapWithHighIndex(compare: (a: number, b: number) => number) {
 }
 
 describe("Heap", () => {
-	it("preserves the comparator receiver for the parent check in delete", () => {
+	it("calls the comparator without a receiver during construction and delete", () => {
 		const receivers: (Heap<number> | undefined)[] = [];
 		const heap = new Heap(
 			[1, 2, 3],
@@ -74,7 +74,7 @@ describe("Heap", () => {
 		receivers.length = 0;
 		expect(heap.delete(2)).toBe(true);
 		expect(receivers).toHaveLength(1);
-		expect(receivers[0]).toBe(heap);
+		expect(receivers[0]).toBeUndefined();
 		expect([...heap]).toEqual([1, 3]);
 	});
 
@@ -386,5 +386,98 @@ describe("Heap", () => {
 		expect(() => new Heap([], 1 as never)).toThrow(
 			new TypeError("comparator must be a function"),
 		);
+	});
+});
+
+const compareByTens = (a: number, b: number) =>
+	Math.floor(a / 10) - Math.floor(b / 10);
+const compareWithNaNTies = (a: number, b: number) => compareByTens(a, b) || NaN;
+
+describe("Heap comparator results", () => {
+	it("heapifies with numeric NaN ties like zero ties", () => {
+		const items = [11, 12, 21, 1, 13];
+		const compare = vi.fn(compareWithNaNTies);
+		const reference = vi.fn(compareByTens);
+		expect([...new Heap(items, compare)]).toEqual([
+			...new Heap(items, reference),
+		]);
+		expect(compare.mock.calls).toEqual(reference.mock.calls);
+	});
+
+	it.each([
+		{
+			name: "push",
+			items: [11],
+			mutate: (heap: Heap<number>) => heap.push(12),
+		},
+		{
+			name: "push several items",
+			items: [11, 21],
+			mutate: (heap: Heap<number>) => heap.push(12, 2, 22),
+		},
+		{
+			name: "pop",
+			items: [1, 11, 13, 21, 31, 12],
+			mutate: (heap: Heap<number>) => heap.pop(),
+		},
+		{
+			name: "delete",
+			items: [11, 12, 21, 13, 14],
+			mutate: (heap: Heap<number>) => heap.delete(12),
+		},
+	])("treats numeric NaN like zero during $name", ({ items, mutate }) => {
+		const run = (compare: (a: number, b: number) => number) => {
+			const callback = vi.fn((a: number, b: number) => a - b);
+			const heap = new Heap(items, callback);
+			callback.mockReset().mockImplementation(compare);
+			const result = mutate(heap);
+			return { result, items: [...heap], calls: callback.mock.calls };
+		};
+		expect(run(compareWithNaNTies)).toEqual(run(compareByTens));
+	});
+
+	it("preserves coercion of non-number results", () => {
+		const result = { valueOf: vi.fn(() => NaN) };
+		const heap = new Heap([1], () => result as unknown as number);
+		heap.push(2);
+		expect(heap.peek()).toBe(2);
+		expect(result.valueOf).toHaveBeenCalledTimes(1);
+	});
+
+	it("still rejects default NaN items before they enter the heap", () => {
+		expect(() => new Heap([NaN])).toThrow(RangeError);
+		const heap = new Heap([1]);
+		expect(() => heap.push(0, NaN)).toThrow(RangeError);
+		expect([...heap]).toEqual([1]);
+	});
+
+	it("rolls back a batch that compared tied items before throwing", () => {
+		const failure = new Error("comparison failed");
+		const compare = vi.fn((a: number, b: number) => {
+			if (b === 99) throw failure;
+			return compareWithNaNTies(a, b);
+		});
+		const heap = new Heap([11, 21], compare);
+		compare.mockClear();
+		expect(() => heap.push(12, 1, 99)).toThrow(failure);
+		expect(compare).toHaveBeenNthCalledWith(1, 11, 12);
+		expect([...heap]).toEqual([11, 21]);
+	});
+
+	it("leaves the heap unchanged if delete throws after a tie", () => {
+		const failure = new Error("comparison failed");
+		const compare = vi.fn((a: number, b: number) => a - b);
+		const heap = new Heap([11, 12, 13, 21, 31, 41, 14], compare);
+		const before = [...heap];
+		compare.mockReset().mockImplementationOnce(compareWithNaNTies);
+		compare.mockImplementation(() => {
+			throw failure;
+		});
+		expect(() => heap.delete(12)).toThrow(failure);
+		expect(compare.mock.calls).toEqual([
+			[11, 14],
+			[21, 31],
+		]);
+		expect([...heap]).toEqual(before);
 	});
 });
