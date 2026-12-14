@@ -1,5 +1,11 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, test } from "vitest";
+import {
+	entries,
+	forEachRight,
+	map,
+	values,
+} from "../src/collections/index.ts";
 import { enumerableKeys } from "../src/internal/keys.ts";
 import {
 	bytesOf,
@@ -30,6 +36,7 @@ import {
 	MAX_DEPTH,
 	RevisitBudget,
 } from "../src/internal/walk.ts";
+import { cloneDeep, isMatch } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
 function descend(levels: number): number {
@@ -238,25 +245,40 @@ describe("sparse arrays", () => {
 		]);
 	});
 
-	it("enumerates widely spaced indices once in snapshot callers", () => {
+	it("enumerates widely spaced indices once in public snapshot callers", () => {
 		const array: number[] = [];
-		for (let i = 1; i <= 1000; i++) array[i * 300] = i;
+		const expected = Array.from({ length: 1000 }, (_, i) => i + 1);
+		for (const value of expected) array[value * 300] = value;
 		let scans = 0;
 		const proxy = new Proxy(array, {
 			ownKeys(target) {
 				scans++;
-				return Reflect.ownKeys(target);
+				return Reflect.ownKeys(target).reverse();
 			},
 		});
-		let seen = 0;
-		walkArrayIndices(
-			proxy,
-			(event) => {
-				if (event.kind === "index") seen++;
-			},
-			hasArrayIndex,
+		expect(entries(proxy)).toEqual(
+			expected.map((value) => [value * 300, value]),
 		);
-		expect(seen).toBe(1000);
+		expect(scans).toBe(1);
+		scans = 0;
+		expect(values(proxy)).toEqual(expected);
+		expect(scans).toBe(1);
+		scans = 0;
+		expect(map(proxy, (value) => value)).toEqual(expected);
+		expect(scans).toBe(1);
+		scans = 0;
+		const reversed: number[] = [];
+		forEachRight(proxy, (value) => {
+			reversed.push(value);
+		});
+		expect(reversed).toEqual(expected.toReversed());
+		expect(scans).toBe(1);
+		scans = 0;
+		expect(cloneDeep(proxy)[300_000]).toBe(1000);
+		// cloneDeep also enumerates string and symbol properties to copy non-index keys.
+		expect(scans).toBe(3);
+		scans = 0;
+		expect(isMatch(proxy, [1000])).toBe(true);
 		expect(scans).toBe(1);
 	});
 

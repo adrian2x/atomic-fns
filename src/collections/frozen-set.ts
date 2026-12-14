@@ -23,8 +23,9 @@ import {
 export class FrozenSet<T> extends Set<T> {
 	/**
 	 * Create a frozen set holding `iterable`'s values. With the built-in array iterator, holes
-	 * contribute `undefined`. With this realm's built-in array iterator, inherited and
-	 * non-enumerable indices count until the walk switches to own enumerable keys to skip long gaps.
+	 * contribute `undefined`. When the iterator is this realm's built-in array iterator,
+	 * inherited and non-enumerable indices count until the walk switches to own enumerable keys
+	 * to skip long gaps.
 	 * @param iterable Initial values. `null` means none.
 	 * @throws {TypeError} when `iterable` is not iterable.
 	 */

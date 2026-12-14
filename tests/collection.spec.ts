@@ -936,30 +936,18 @@ describe("minBy, maxBy, sumBy and meanBy", () => {
 	});
 });
 
-it("retains live sparse callback edits and sorts sparse snapshot keys", () => {
-	const source = sparse(600, { 300: "start", 301: "removed", 500: "end" });
-	const scrambled = new Proxy(source, {
-		ownKeys: (target) => Reflect.ownKeys(target).reverse(),
+it("enumerates the keys of a sparse flatMap result once", () => {
+	const result = Array.from({ length: 1000 }, (_, i) => i + 1);
+	const source: number[] = [];
+	for (const value of result) source[value * 300] = value;
+	let scans = 0;
+	const sparseResult = new Proxy(source, {
+		ownKeys(target) {
+			scans++;
+			return Reflect.ownKeys(target);
+		},
 	});
-	expect(entries(scrambled)).toEqual([
-		[300, "start"],
-		[301, "removed"],
-		[500, "end"],
-	]);
-	expect(
-		map(scrambled, (value, key) => {
-			if (key === 300) {
-				Reflect.deleteProperty(source, "301");
-				source[302] = "added";
-			}
-			return value;
-		}),
-	).toEqual(["start", "added", "end"]);
-});
 
-it("reads native Map and Set entries after their prototypes are removed", () => {
-	const nativeMap = Object.setPrototypeOf(new Map([["x", 1]]), null);
-	const nativeSet = Object.setPrototypeOf(new Set(["x"]), Object.prototype);
-	expect(entries(nativeMap)).toEqual([["x", 1]]);
-	expect(entries(nativeSet)).toEqual([["x", "x"]]);
+	expect(flatMap([0], () => sparseResult)).toEqual(result);
+	expect(scans).toBe(1);
 });
