@@ -133,6 +133,143 @@ describe("path syntax", () => {
 		expect(get({ [sym]: 2 }, [sym])).toBe(2);
 	});
 
+	const symbolKey = Symbol("constructor");
+	it.each([
+		{ path: -0, key: "0" },
+		{ path: NaN, key: "NaN" },
+		{ path: 1.5, key: "1.5" },
+		{ path: symbolKey, key: symbolKey },
+	])("uses a bare $path as a literal key", ({ path, key }) => {
+		const obj = { [key]: 1, keep: 2 };
+		expect(get(obj, path)).toBe(1);
+		expect(has(obj, path)).toBe(true);
+		expect(set({}, path, 1)).toStrictEqual({ [key]: 1 });
+		expect(pick(obj, path)).toStrictEqual({ [key]: 1 });
+		expect(omit(obj, path)).toStrictEqual({ keep: 2 });
+		expect(unset(obj, path)).toBe(true);
+		expect(obj).toStrictEqual({ keep: 2 });
+	});
+
+	it("ignores iterators on path arrays and both levels of a list", () => {
+		const withoutIterator = <T>(path: T[]) =>
+			Object.defineProperty(path, Symbol.iterator, {
+				get() {
+					throw new Error("read Symbol.iterator");
+				},
+			});
+		const path = withoutIterator(["a", "b"]);
+		const list = withoutIterator([path, 1.5]);
+		const obj = { a: { b: 1, c: 2 }, "1.5": 3 };
+		expect(get(obj, path)).toBe(1);
+		expect(has(obj, path)).toBe(true);
+		expect(set({}, path, 1)).toStrictEqual({ a: { b: 1 } });
+		expect(pick(obj, list)).toStrictEqual({ a: { b: 1 }, "1.5": 3 });
+		expect(omit(obj, list)).toStrictEqual({ a: { c: 2 } });
+		expect(unset(obj, path)).toBe(true);
+		expect(obj).toStrictEqual({ a: { c: 2 }, "1.5": 3 });
+	});
+
+	it("reads the initial number of indices in order even when a read appends a key", () => {
+		const reads: PropertyKey[] = [];
+		const growing = (keys: string[]) =>
+			new Proxy(keys, {
+				get(target, key, receiver) {
+					reads.push(key);
+					if (key === "0") target.push("added");
+					return Reflect.get(target, key, receiver);
+				},
+			});
+		const obj = { a: { b: 1 }, b: 2, added: 3 };
+		expect(get(obj, growing(["a", "b"]))).toBe(1);
+		expect(pick(obj, growing(["a", "b"]))).toStrictEqual({ a: { b: 1 }, b: 2 });
+		expect(omit(obj, growing(["a", "b"]))).toStrictEqual({ added: 3 });
+		expect(reads).toEqual([
+			"length",
+			"0",
+			"1",
+			"length",
+			"0",
+			"1",
+			"length",
+			"0",
+			"1",
+		]);
+	});
+
+	it("validates paths and whole lists before the target is accessed", () => {
+		const access = vi.fn(() => {
+			throw new Error("accessed the target");
+		});
+		const target = new Proxy(
+			{},
+			{
+				get: access,
+				getOwnPropertyDescriptor: access,
+				getPrototypeOf: access,
+				ownKeys: access,
+				set: access,
+			},
+		);
+		const shrinking = () =>
+			Object.defineProperty(["a", "b"], 0, {
+				get(this: string[]) {
+					this.length = 1;
+					return "a";
+				},
+			});
+		expect(() => get(target, shrinking())).toThrow(TypeError);
+		expect(() => has(target, shrinking())).toThrow(TypeError);
+		expect(() => set(target, shrinking(), 1)).toThrow(TypeError);
+		expect(() => unset(target, shrinking())).toThrow(TypeError);
+		expect(() => pick(target, shrinking())).toThrow(TypeError);
+		expect(() => omit(target, shrinking())).toThrow(TypeError);
+		expect(() => pick(target, ["a", shrinking()])).toThrow(TypeError);
+		expect(() => omit(target, ["a", shrinking()])).toThrow(TypeError);
+		expect(access).not.toHaveBeenCalled();
+	});
+
+	it.each(["outer", "nested"])(
+		"rejects a malformed %s path array length before any other access",
+		(position) => {
+			const access = vi.fn(() => {
+				throw new Error("unexpected access");
+			});
+			const target = new Proxy(
+				{},
+				{
+					get: access,
+					getOwnPropertyDescriptor: access,
+					getPrototypeOf: access,
+					ownKeys: access,
+				},
+			);
+			const valueOf = vi.fn(() => 2);
+			for (const [length, error] of [
+				[{ valueOf }, TypeError],
+				["2", TypeError],
+				[1.5, RangeError],
+				[-1, RangeError],
+				[NaN, RangeError],
+				[Infinity, RangeError],
+				[2 ** 32, RangeError],
+			] as const) {
+				const readLength = vi.fn(() => length);
+				const path = new Proxy(["a", "b"], {
+					get(_target, key) {
+						return key === "length" ? readLength() : access();
+					},
+					getOwnPropertyDescriptor: access,
+					ownKeys: access,
+				});
+				const paths = position === "outer" ? path : ["a", path];
+				expect(() => omit(target, paths)).toThrow(error);
+				expect(readLength).toHaveBeenCalledTimes(1);
+				expect(valueOf).not.toHaveBeenCalled();
+				expect(access).not.toHaveBeenCalled();
+			}
+		},
+	);
+
 	it("reads a number segment as its string, so it indexes an array", () => {
 		expect(set({}, ["list", 0], "x")).toEqual({ list: ["x"] });
 		expect(() => set({}, ["a", 3], 1)).toThrow(RangeError);
@@ -154,13 +291,43 @@ describe("path syntax", () => {
 			expect(() => get({}, path)).toThrow(TypeError);
 		}
 		expect(() => get({}, [true] as never)).toThrow(TypeError);
-		expect(() => get({}, 5 as never)).toThrow(TypeError);
+		for (const path of [false, {}, Object(1), null, undefined] as never[]) {
+			expect(() => get({}, path)).toThrow(TypeError);
+			expect(() => has({}, path)).toThrow(TypeError);
+			expect(() => set({}, path, 1)).toThrow(TypeError);
+			expect(() => unset({}, path)).toThrow(TypeError);
+			expect(() => pick({}, path)).toThrow(TypeError);
+			expect(() => omit({}, path)).toThrow(TypeError);
+		}
 	});
 
 	it("bounds the path it reads", () => {
 		expect(() => get({}, "a".repeat(2 ** 20 + 1))).toThrow(RangeError);
 		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
 		expect(() => get({}, holes)).toThrow(RangeError);
+		expect(() => has({}, holes)).toThrow(RangeError);
+		expect(() => set({}, holes, 1)).toThrow(RangeError);
+		expect(() => unset({}, holes)).toThrow(RangeError);
+		expect(() => pick({}, [holes])).toThrow(RangeError);
+		expect(() => omit({}, [holes])).toThrow(RangeError);
+		expect(() => omit({}, holes)).toThrow(RangeError);
+
+		let lengthReads = 0;
+		const unstable = new Proxy(holes, {
+			get(target, key, receiver) {
+				if (key === "length" && ++lengthReads > 1) return 1;
+				return Reflect.get(target, key, receiver);
+			},
+		});
+		for (const read of [
+			() => get({}, unstable),
+			() => omit({}, unstable),
+			() => omit({}, [unstable]),
+		]) {
+			lengthReads = 0;
+			expect(read).toThrow("sparse array too large");
+			expect(lengthReads).toBe(1);
+		}
 	});
 });
 

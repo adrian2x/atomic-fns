@@ -3,19 +3,22 @@
  */
 
 import {
+	assertArrayLength,
 	assertNotHugeSparse,
 	isCanonicalArrayIndex,
 } from "../internal/sparse.ts";
 import { truncateForError } from "../internal/truncate.ts";
 
 /**
- * A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * A dot-notation string with `[0]` and `['key']` segments, a literal number or symbol key,
+ * or an array of literal keys. Numbers become strings via `String`. Arrays are read by
+ * index up to their initial length, ignoring their iterators.
  * @example
  * ```ts
  * const path: Path = ["items", 0, "name"];
  * ```
  */
-export type Path = string | readonly PropertyKey[];
+export type Path = PropertyKey | readonly PropertyKey[];
 
 const MAX_PATH_LENGTH = 2 ** 20;
 
@@ -143,31 +146,37 @@ function splitString(path: string): string[] {
 	}
 }
 
-/**
- * Returns the segments of `path`. A string splits on `.`, `[0]` index segments, and `['key']` or
- * `["key"]` segments (with `\\` escaping a quote). An array is taken as its keys, with number
- * segments converted to strings.
- * @throws {TypeError} for a malformed string path or a segment that is not a string, number, or
- * symbol.
- * @throws {RangeError} for a string path over 2^20 characters or a huge sparse array.
- */
-export function parsePath(path: Path): PropertyKey[] {
+export function pathArrayLength(path: readonly unknown[]): number {
+	const length = path.length;
+	assertArrayLength(length);
+	assertNotHugeSparse(path, length);
+	return length;
+}
+
+/** Validates and snapshots a path before the target is accessed. */
+export function parsePath(path: unknown): PropertyKey[] {
 	if (typeof path === "string") {
 		assertPathLength(path);
 		return path.includes("[") || path.includes("]")
 			? splitString(path)
 			: path.split(".");
 	}
+	if (typeof path === "number") return [String(path)];
+	if (typeof path === "symbol") return [path];
 	if (!Array.isArray(path)) {
 		throw new TypeError(
-			`a path is a string or an array of keys, got ${typeof path}`,
+			`expected a string, number, symbol or array of keys, got ${typeof path}`,
 		);
 	}
-	assertNotHugeSparse(path);
-	return Array.from(path as readonly unknown[], (segment) => {
+	const length = pathArrayLength(path);
+	const keys: PropertyKey[] = [];
+	for (let i = 0; i < length; i++) {
+		const segment: unknown = path[i];
 		if (typeof segment === "string" || typeof segment === "symbol")
-			return segment;
-		if (typeof segment === "number") return String(segment);
-		throw new TypeError("path segments must be strings, numbers or symbols");
-	});
+			keys.push(segment);
+		else if (typeof segment === "number") keys.push(String(segment));
+		else
+			throw new TypeError("path segments must be strings, numbers or symbols");
+	}
+	return keys;
 }

@@ -128,7 +128,8 @@ function typeProbes(
 // Exercise inference and extracted signatures against the declarations in the tarball.
 const compatibilityCalls = `
 import { compose, flow } from "atomic-fns/function";
-import { mapKeys, mapValues, omitBy, pickBy } from "atomic-fns/object";
+import { get, type Path } from "atomic-fns";
+import { has, mapKeys, mapValues, omit, omitBy, type Paths, pick, pickBy, set, unset } from "atomic-fns/object";
 
 // @ts-expect-error fromBase64 was removed from the root.
 import { fromBase64 as rootFromBase64 } from "atomic-fns";
@@ -226,6 +227,46 @@ omitBy<typeof labeled>(labeled, onlyNumber);
 const ranked = Object.assign([1], { rank: 2 });
 pickBy(ranked, onlyNumber);
 omitBy(ranked, onlyNumber);
+
+const symbolKey = Symbol("key");
+const fraction = 1.5 as const;
+const pathSource = { [symbolKey]: "value", [fraction]: true, keep: 3 } as const;
+const numberPath: Path = fraction;
+const symbolPath: Path = symbolKey;
+const numberPaths: Paths = fraction;
+const symbolPaths: Paths = symbolKey;
+get(pathSource, numberPath);
+get(pathSource, symbolPath);
+has(pathSource, fraction);
+has(pathSource, symbolKey);
+set({}, fraction, true);
+set({}, symbolKey, "value");
+unset(pathSource, fraction);
+unset(pathSource, symbolKey);
+pick(pathSource, numberPaths);
+pick(pathSource, symbolPaths);
+omit(pathSource, numberPaths);
+omit(pathSource, symbolPaths);
+const mixedPaths = [fraction, [symbolKey]] as const satisfies Paths;
+pick(pathSource, mixedPaths);
+omit(pathSource, mixedPaths);
+const pickedPaths = pick(pathSource, [fraction, symbolKey] as const);
+const pickedFraction: true = pickedPaths[fraction];
+const pickedSymbol: "value" = pickedPaths[symbolKey];
+// @ts-expect-error A literal tuple keeps only its selected keys.
+pickedPaths.keep;
+const omittedPaths = omit(pathSource, [fraction, symbolKey] as const);
+const keptPath: 3 = omittedPaths.keep;
+// @ts-expect-error A literal tuple removes its selected symbol key.
+omittedPaths[symbolKey];
+// @ts-expect-error A literal tuple removes its selected numeric key.
+omittedPaths[fraction];
+// @ts-expect-error A boolean is not a path.
+get(pathSource, true);
+// @ts-expect-error A boxed number is not a literal key.
+pick(pathSource, Object(1) as Number);
+// @ts-expect-error A null path entry is invalid.
+omit(pathSource, [null]);
 `;
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));

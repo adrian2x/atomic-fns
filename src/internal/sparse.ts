@@ -66,7 +66,15 @@ export function walkArrayIndices(
 	visit: IndexVisitor,
 	{ start = 0 }: WalkOptions = {},
 ): void {
-	const len = arr.length;
+	walkArrayIndexRange(arr, start, arr.length, visit);
+}
+
+function walkArrayIndexRange(
+	arr: ArrayLike<unknown>,
+	start: number,
+	len: number,
+	visit: IndexVisitor,
+): void {
 	let i = start;
 	let elements = start;
 	let holes = 0;
@@ -246,13 +254,17 @@ const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 const HUGE_SPARSE_SLACK = 1024;
 const HUGE_SPARSE_ERROR = "sparse array too large";
 
+export function assertArrayLength(length: unknown): asserts length is number {
+	if (typeof length !== "number")
+		throw new TypeError("array length must be a number");
+	if (length >>> 0 !== length) throw new RangeError("invalid array length");
+}
+
 export function assertSourceArraySize(
 	length: unknown,
 	keys: readonly (string | symbol)[],
 ): asserts length is number {
-	if (typeof length !== "number")
-		throw new TypeError("array length must be a number");
-	if (length >>> 0 !== length) throw new RangeError("invalid array length");
+	assertArrayLength(length);
 	if (length <= HUGE_SPARSE_ABOVE_LENGTH) return;
 	const denseCount = (length - HUGE_SPARSE_SLACK) / 2;
 	let indices = 0;
@@ -273,12 +285,12 @@ export function assertSourceArraySize(
  * own enumerable index count plus {@link HUGE_SPARSE_SLACK}. Stop counting as soon as the
  * array is too dense to qualify.
  */
-function isHugeSparse(arr: readonly unknown[]): boolean {
-	const len = arr.length;
+function isHugeSparse(arr: readonly unknown[], length?: number): boolean {
+	const len = length ?? arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
 	const denseCount = (len - HUGE_SPARSE_SLACK) / 2;
 	let count = 0;
-	walkArrayIndices(arr, (ev) => {
+	walkArrayIndexRange(arr, 0, length ?? arr.length, (ev) => {
 		if (ev.kind !== "index") return;
 		count++;
 		if (count > denseCount) return false;
@@ -286,9 +298,12 @@ function isHugeSparse(arr: readonly unknown[]): boolean {
 	return len > 2 * count + HUGE_SPARSE_SLACK;
 }
 
-/** Throws when `arr` is a huge sparse array that must not be expanded per-index. */
-export function assertNotHugeSparse(arr: readonly unknown[]): void {
-	if (isHugeSparse(arr)) {
+/** Throws when `arr` is a huge sparse array. Uses the caller's length snapshot if supplied. */
+export function assertNotHugeSparse(
+	arr: readonly unknown[],
+	length?: number,
+): void {
+	if (isHugeSparse(arr, length)) {
 		throw new RangeError(HUGE_SPARSE_ERROR);
 	}
 }
