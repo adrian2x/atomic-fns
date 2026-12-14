@@ -240,7 +240,8 @@ export class SortedMap<K = unknown, V = unknown> {
 
 	#set(key: K, value: V, onExisting: "replace" | "keep"): boolean {
 		key = positiveZero(key);
-		const { path, leaf, pos, found } = this.#locate(key);
+		const path: PathFrame<K, V>[] = [];
+		const { leaf, pos, found } = this.#locate(key, path);
 		if (found && onExisting === "keep") return false;
 		this.#assertReflexive(key);
 		const ownedLeaf = this.#ownPath(path, leaf);
@@ -272,7 +273,8 @@ export class SortedMap<K = unknown, V = unknown> {
 	 */
 	delete(key: K): boolean {
 		this.#validateEmptyProbe(key);
-		const { path, leaf, pos, found } = this.#locate(key);
+		const path: PathFrame<K, V>[] = [];
+		const { leaf, pos, found } = this.#locate(key, path);
 		if (!found) return false;
 		const ownedLeaf = this.#ownPath(path, leaf);
 		ownedLeaf.keys.splice(pos, 1);
@@ -601,14 +603,15 @@ export class SortedMap<K = unknown, V = unknown> {
 		return lo;
 	}
 
-	/** The leaf where `key` is or would go, the position in it, and the branch frames above it. */
-	#locate(key: K): {
-		path: PathFrame<K, V>[];
+	/** Find the leaf and position for a key. Writes also collect the path to the leaf. */
+	#locate(
+		key: K,
+		path?: PathFrame<K, V>[],
+	): {
 		leaf: LeafNode<K, V>;
 		pos: number;
 		found: boolean;
 	} {
-		const path: PathFrame<K, V>[] = [];
 		let node = this.#root;
 		while (node.kind === "branch") {
 			// A key above every separator goes at the end of the last child.
@@ -616,13 +619,13 @@ export class SortedMap<K = unknown, V = unknown> {
 				this.#lowerBound(node.maxKeys, key),
 				node.children.length - 1,
 			);
-			path.push({ node, index });
+			path?.push({ node, index });
 			node = node.children[index];
 		}
 		const pos = this.#lowerBound(node.keys, key);
 		const found =
 			pos < node.keys.length && this.#cmp(node.keys[pos], key) === 0;
-		return { path, leaf: node, pos, found };
+		return { leaf: node, pos, found };
 	}
 
 	/** `node` itself when this map owns it, or a copy owned by this map otherwise. */
