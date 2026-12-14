@@ -526,9 +526,56 @@ describe("truncate", () => {
 		}
 	});
 
-	it("preserves RangeError for nonnumeric lengths and defaults nullish lengths", () => {
-		expect(() => truncate("abc", { length: "2" as never })).toThrow(RangeError);
-		expect(truncate("abc", { length: null as never })).toBe("abc");
+	it("rejects nonnumeric lengths with TypeError", () => {
+		for (const length of ["5", 5n, Symbol("length"), true, Object(5)]) {
+			expect(() => truncate("abcdefgh", { length: length as never })).toThrow(
+				TypeError,
+			);
+		}
+	});
+
+	it("uses the default for nullish lengths and primitive options", () => {
+		const text = "a".repeat(31);
+		const expected = `${"a".repeat(27)}...`;
+		expect(truncate(text, { length: null as never })).toBe(expected);
+		expect(truncate(text, { length: undefined })).toBe(expected);
+		for (const options of ["xy", false, 2, 2n, Symbol("options"), null]) {
+			expect(truncate(text, options as never)).toBe(expected);
+		}
+		expect(truncate("abcdef", "xy" as never)).toBe("abcdef");
+		expect(truncate("abcdef", { length: 2 })).toBe("...");
+	});
+
+	it("reads object and function options in order before validating the length", () => {
+		for (const options of [{}, () => {}]) {
+			const reads: string[] = [];
+			Object.defineProperties(options, {
+				length: {
+					get() {
+						reads.push("length");
+						return {
+							[Symbol.toPrimitive]() {
+								throw new Error("coerced length");
+							},
+						};
+					},
+				},
+				omission: {
+					get() {
+						reads.push("omission");
+						return "...";
+					},
+				},
+			});
+			const text = {
+				toString() {
+					reads.push("text");
+					return "abcdef";
+				},
+			};
+			expect(() => truncate(text, options as never)).toThrow(TypeError);
+			expect(reads).toEqual(["text", "length", "omission"]);
+		}
 	});
 
 	it("keeps a string that fits", () => {

@@ -415,9 +415,19 @@ it("chunk ignores an overridden slice", () => {
 	expect(chunk(xs, 1)).toEqual([[1], [2]]);
 });
 
-it("chunk rejects non-numeric sizes with RangeError", () => {
-	expect(() => chunk([1], "2" as never)).toThrow(RangeError);
-	expect(() => chunk([1], null as never)).toThrow(RangeError);
+it("chunk rejects non-numeric sizes with TypeError", () => {
+	for (const size of ["2", null, undefined, true, 2n, Symbol("size")]) {
+		expect(() => chunk([1], size as never)).toThrow(TypeError);
+	}
+});
+
+it("chunk rejects a size object without coercion", () => {
+	const size = {
+		[Symbol.toPrimitive]() {
+			throw new Error("coerced size");
+		},
+	};
+	expect(() => chunk([1], size as never)).toThrow(TypeError);
 });
 
 it("range rejects a null step", () => {

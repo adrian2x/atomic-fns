@@ -38,29 +38,28 @@ it("pick uses an array when any selected child is an index", () => {
 });
 
 it("flattenObject rejects prototype-reaching accessors without reading them", () => {
-	const src = Object.defineProperty({}, "constructor", {
-		enumerable: true,
-		get() {
-			throw new Error("read inaccessible accessor");
-		},
-	});
-	expect(() => flattenObject({ nested: src })).toThrow(TypeError);
-	const data = { constructor: { ["__proto__"]: 1 } };
-	expect(flattenObject(data)).toEqual({
-		"constructor.__proto__": get(data, "constructor.__proto__"),
-	});
+	for (const key of ["constructor", "__proto__", "prototype"]) {
+		const getter = vi.fn(() => 2);
+		const src = Object.defineProperty({}, key, {
+			enumerable: true,
+			get: getter,
+		});
+		expect(() => flattenObject({ nested: src })).toThrow(TypeError);
+		expect(() => flattenObject({ nested: src }, { delimiter: "/" })).toThrow(
+			TypeError,
+		);
+		expect(getter).not.toHaveBeenCalled();
+	}
 });
 
-it("flattenObject reads a special getter with a custom delimiter", () => {
-	const source = {
-		nested: {
-			get constructor() {
-				return 2;
-			},
-		},
-	};
-	expect(flattenObject(source, { delimiter: "/" })).toEqual({
-		"nested/constructor": 2,
+it("flattenObject accepts dangerous names as own data properties", () => {
+	const data = { constructor: { prototype: { ["__proto__"]: 1 } } };
+	expect(flattenObject(data)).toEqual({
+		"constructor.prototype.__proto__": 1,
+	});
+	expect(get(data, "constructor.prototype.__proto__")).toBe(1);
+	expect(flattenObject(data, { delimiter: "/" })).toEqual({
+		"constructor/prototype/__proto__": 1,
 	});
 });
 

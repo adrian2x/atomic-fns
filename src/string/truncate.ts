@@ -10,8 +10,8 @@ import { toText } from "../internal/text.ts";
  */
 export interface TruncateOptions {
 	/**
-	 * Maximum number of graphemes in the result, including `omission` (default 30). If `omission`
-	 * alone is at least as long, the result is `omission`.
+	 * Maximum number of graphemes in the result, including `omission` (default 30 when `length` is
+	 * `null` or `undefined`). If `omission` alone is at least as long, the result is `omission`.
 	 */
 	length?: number;
 	/** String that marks the cut (default `'...'`). */
@@ -41,9 +41,10 @@ function simplePrefix(text: string, end: number): boolean {
  * count user-perceived characters, so an emoji family or a letter with its marks is never split.
  * When `omission` alone is at least as long as `length`, the result is `omission`, as in lodash.
  * @param s The string to shorten.
- * @param options `length` and `omission`.
+ * @param options `length` and `omission`. Primitive `options` values are treated as omitted.
  * @returns The shortened string.
- * @throws {RangeError} when `length` is not a non-negative safe integer.
+ * @throws {TypeError} when a supplied non-nullish `length` is not a number.
+ * @throws {RangeError} when a numeric `length` is not a non-negative safe integer.
  * @example
  * ```ts
  * truncate("hi-diddly-ho there, neighborino", { length: 24 }); // "hi-diddly-ho there, n..."
@@ -52,8 +53,15 @@ function simplePrefix(text: string, end: number): boolean {
  */
 export function truncate(s: unknown, options?: TruncateOptions): string {
 	const text = toText(s);
-	const length = options?.length ?? 30;
-	const omission = toText(options?.omission ?? "...");
+	const bag =
+		typeof options === "object" || typeof options === "function"
+			? options
+			: undefined;
+	const length = bag?.length ?? 30;
+	const omission = toText(bag?.omission ?? "...");
+	if (typeof length !== "number") {
+		throw new TypeError("length must be a number");
+	}
 	if (!Number.isSafeInteger(length) || length < 0) {
 		throw new RangeError("length must be a non-negative safe integer");
 	}

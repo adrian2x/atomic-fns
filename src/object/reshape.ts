@@ -42,7 +42,8 @@ interface Frame {
  * @returns A new plain object.
  * @throws {TypeError} when `delimiter` is not a non-empty string or `obj` is not a plain object or
  * array; on a cycle; when a key is empty or contains the delimiter, `[`, or `]` (since its path
- * would read as another); when a default-delimited segment is inaccessible to {@link get};
+ * would read as another); when a segment is inaccessible to {@link get}, including with a custom
+ * delimiter;
  * or when two paths flatten to the same key (a multi-character delimiter
  * can join different keys identically), which is the same unrepresentable-key case.
  * @throws {RangeError} when nesting exceeds 1000 levels, when repeated shared objects exceed 250000
@@ -110,7 +111,7 @@ export function flattenObject(
 						key.includes(delimiter) ||
 						key.includes("[") ||
 						key.includes("]") ||
-						(delimiter === "." && reachesPrototype(frame.obj, key)))
+						reachesPrototype(frame.obj, key))
 				) {
 					throw new TypeError(
 						`flattenObject cannot represent the key ${truncateForError(key)}`,
