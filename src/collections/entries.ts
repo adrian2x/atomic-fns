@@ -23,12 +23,17 @@ import {
  * keys("héllo"); // [0, 1, 2, 3, 4]
  * ```
  */
-export function keys<C extends Collection>(collection: C): CollectionKey<C>[] {
+export function keys<C extends Collection | number | boolean | bigint | symbol>(
+	collection: C,
+): CollectionKey<C>[];
+/** {@link keys} for a collection. */
+export function keys<C extends Collection>(collection: C): CollectionKey<C>[];
+export function keys(collection: unknown): unknown[] {
 	const out: unknown[] = [];
 	eachEntry(collection, (_value, key) => {
 		out.push(key);
 	});
-	return out as CollectionKey<C>[];
+	return out;
 }
 
 /**
@@ -121,11 +126,14 @@ export function isEmpty(collection: Collection): boolean {
 	return !eachEntry(collection, () => true);
 }
 
+/** A nullish collection is empty and accepts any search value. */
+export function includes(collection: null | undefined, value: unknown): boolean;
 /**
  * True when `collection` contains `value`, compared with SameValueZero against its values (`NaN`
  * matches `NaN`, `0` matches `-0`). For a string, `value` is treated as a substring, as in
  * `String.prototype.includes`. An iterable is read until the first match (and then closed) or to
- * its end, so a one-shot iterator such as a generator is exhausted either way.
+ * its end, so a one-shot iterator such as a generator is exhausted either way. A nullish
+ * collection always returns `false`.
  * @param collection The collection to search.
  * @param value The value to look for.
  * @returns Whether the value is present.
@@ -134,12 +142,14 @@ export function isEmpty(collection: Collection): boolean {
  * includes({ a: 1 }, 1); // true
  * includes(new Map([["k", NaN]]), NaN); // true
  * includes("hello", "ell"); // true
+ * includes(null, "x"); // false
  * ```
  */
 export function includes<C extends Collection>(
 	collection: C,
 	value: C extends string ? string : CollectionValue<C>,
-): boolean {
+): boolean;
+export function includes(collection: Collection, value: unknown): boolean {
 	if (typeof collection === "string")
 		return collection.includes(value as string);
 	if (mayBeMapOrSet(collection) && isSet(collection))

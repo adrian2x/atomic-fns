@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 import { requireIterable } from "./internal/iterable.ts";
 
 interface TrieNode {
@@ -204,11 +205,15 @@ export class Trie {
 		return this.values().map((w): [string, string] => [w, w]);
 	}
 
-	/** Call `callback(word, word, trie)` for each word. */
+	/**
+	 * Call `callback(word, word, trie)` for each word.
+	 * @throws {TypeError} when `callback` is not a function.
+	 */
 	forEach(
 		callback: (value: string, key: string, trie: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (const w of this.values())
 			Reflect.apply(callback, thisArg, [w, w, this]);
 	}

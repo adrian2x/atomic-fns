@@ -1,3 +1,4 @@
+import { assertFunction } from "../function/shared.ts";
 interface Entry<K, V> {
 	readonly key: K;
 	value: V;
@@ -187,11 +188,15 @@ export class LRUCache<K = unknown, V = unknown> {
 			.values();
 	}
 
-	/** Call `callback(value, key, cache)` for each entry, least to most recently used. */
+	/**
+	 * Call `callback(value, key, cache)` for each entry, least to most recently used.
+	 * @throws {TypeError} when `callback` is not a function.
+	 */
 	forEach(
 		callback: (value: V, key: K, cache: this) => void,
 		thisArg?: unknown,
 	): void {
+		assertFunction(callback, "callback");
 		for (const [k, v] of this.entries())
 			Reflect.apply(callback, thisArg, [v, k, this]);
 	}

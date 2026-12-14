@@ -180,6 +180,38 @@ describe("inRange", () => {
 });
 
 describe("sum and mean", () => {
+	it("cancels the rounding remainder after finite overflow", () => {
+		const max = Number.MAX_VALUE;
+		expect(mean([max, max, max, -max, -max, -max])).toBe(0);
+	});
+
+	it("preserves subnormal terms after large terms cancel", () => {
+		const large = 2 ** 1023;
+		const tiny = Number.MIN_VALUE;
+		expect(
+			mean([large, large, -large, -large, tiny, tiny, tiny, tiny, tiny]),
+		).toBe(tiny);
+	});
+
+	it("averages large finite numbers without overflowing", () => {
+		const max = Number.MAX_VALUE;
+		expect(mean([max, max])).toBe(max);
+		expect(mean([-max, -max])).toBe(-max);
+		const large = 2 ** 1023;
+		expect(mean([large, large, large, -large])).toBe(large / 2);
+		expect(mean([max, max, -max, -max])).toBe(0);
+		expect(mean([Number.MIN_VALUE, Number.MIN_VALUE])).toBe(Number.MIN_VALUE);
+		expect(sum([max, max])).toBe(Infinity);
+	});
+
+	it("preserves infinity and NaN in the mean", () => {
+		const max = Number.MAX_VALUE;
+		expect(mean([max, max, -Infinity])).toBe(-Infinity);
+		expect(mean([max, max, Infinity])).toBe(Infinity);
+		expect(mean([Infinity, -Infinity])).toBeNaN();
+		expect(mean([1, NaN])).toBeNaN();
+	});
+
 	it("add and average any iterable of numbers", () => {
 		expect(sum([4, 2, 8, 6])).toBe(20);
 		expect(sum(new Set([1, 2]))).toBe(3);
@@ -215,6 +247,9 @@ describe("sum and mean", () => {
 		);
 		expect(() => sum(null as never)).toThrow(TypeError);
 		expect(() => sum(undefined as never)).toThrow(TypeError);
+		expect(() => mean(["2"] as never)).toThrow(
+			new TypeError("mean expects numbers, got string"),
+		);
 		expect(() => mean({ length: 2 } as never)).toThrow(TypeError);
 	});
 });

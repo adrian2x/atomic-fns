@@ -1,19 +1,9 @@
+import { Mean } from "../internal/mean.ts";
 import { round } from "./round.ts";
 
-/** Adds the numbers in `values` from left to right and counts them. */
-function total(
-	values: Iterable<number>,
-	name: string,
-): { sum: number; count: number } {
-	let sum = 0;
-	let count = 0;
-	for (const value of values) {
-		if (typeof value !== "number")
-			throw new TypeError(`${name} expects numbers, got ${typeof value}`);
-		sum += value;
-		count++;
-	}
-	return { sum, count };
+function assertNumber(value: unknown, name: string): void {
+	if (typeof value !== "number")
+		throw new TypeError(`${name} expects numbers, got ${typeof value}`);
 }
 
 /**
@@ -30,7 +20,12 @@ function total(
  * ```
  */
 export function sum(values: Iterable<number>): number {
-	return total(values, "sum").sum;
+	let sum = 0;
+	for (const value of values) {
+		assertNumber(value, "sum");
+		sum += value;
+	}
+	return sum;
 }
 
 /**
@@ -46,11 +41,22 @@ export function sum(values: Iterable<number>): number {
  * ```
  */
 export function mean(values: Iterable<number>): number {
-	const { sum, count } = total(values, "mean");
-	return sum / count;
+	const average = new Mean();
+	for (const value of values) {
+		assertNumber(value, "mean");
+		average.add(value);
+	}
+	return average.value();
 }
 
-/** Options for {@link formatBytes}. */
+/**
+ * Options for {@link formatBytes}.
+ * @example
+ * ```ts
+ * const options: FormatBytesOptions = { binary: true, locale: "de" };
+ * formatBytes(1536, options); // "1,5 KiB"
+ * ```
+ */
 export interface FormatBytesOptions {
 	/**
 	 * A BCP 47 tag or list of tags for formatting the number, as `Intl.NumberFormat` accepts them.

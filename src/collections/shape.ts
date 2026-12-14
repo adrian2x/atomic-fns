@@ -6,12 +6,21 @@ import { isPlainObject } from "../is/isPlainObject.ts";
 /**
  * Any value accepted by the collection helpers: an object, a string, or `null` / `undefined`
  * (treated as empty).
+ * @example
+ * ```ts
+ * const source: Collection = new Set(["open", "closed"]);
+ * values(source); // ["open", "closed"]
+ * ```
  */
 export type Collection = object | string | null | undefined;
 
 /**
  * The key a collection helper passes for `C`: an index for arrays, typed arrays, strings and other
  * iterables; the map key for a `Map`; the value for a `Set`; and an own string key otherwise.
+ * @example
+ * ```ts
+ * const key: CollectionKey<Map<number, string>> = 1042;
+ * ```
  */
 export type CollectionKey<C> = C extends string
 	? number
@@ -28,6 +37,10 @@ export type CollectionKey<C> = C extends string
 /**
  * The value a collection helper passes for `C`: an element, a code point, a map value, a set
  * member, or an own property value.
+ * @example
+ * ```ts
+ * const count: CollectionValue<Map<string, number>> = 3;
+ * ```
  */
 export type CollectionValue<C> = C extends string
 	? string
@@ -41,7 +54,15 @@ export type CollectionValue<C> = C extends string
 					: C[keyof C]
 				: never;
 
-/** `(value, key, collection)`, as `Map.prototype.forEach` passes them. */
+/**
+ * `(value, key, collection)`, as `Map.prototype.forEach` passes them.
+ * @example
+ * ```ts
+ * const label: CollectionCallback<Map<string, number>, string> = (value, key) =>
+ * 	`${key}: ${value}`;
+ * map(new Map([["pending", 3]]), label); // ["pending: 3"]
+ * ```
+ */
 export type CollectionCallback<C, R> = (
 	value: CollectionValue<C>,
 	key: CollectionKey<C>,
