@@ -196,6 +196,227 @@ function windowTests(wrap: typeof debounce) {
 describe("debounce windows", () => windowTests(debounce));
 describe("throttle windows", () => windowTests(throttle));
 
+describe.each([
+	["debounce", debounce],
+	["throttle", throttle],
+] as const)("%s abort signal", (_, wrap) => {
+	it("validates the signal at construction", () => {
+		const { fn, seen } = recorder<number>();
+		const duck = {
+			aborted: false,
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		for (const signal of [
+			null,
+			false,
+			0,
+			"signal",
+			{},
+			duck,
+			Object.create(AbortSignal.prototype),
+			Object.create(new AbortController().signal),
+			new Proxy(new AbortController().signal, {}),
+		]) {
+			expect(() => wrap(fn, 10, { signal: signal as AbortSignal })).toThrow(
+				TypeError,
+			);
+		}
+		expect(seen).toStrictEqual([]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("starts disabled with a pre-aborted signal", () => {
+		const { fn, seen } = recorder<number>();
+		const wrapped = wrap(fn, 0, {
+			leading: true,
+			signal: AbortSignal.abort(),
+		});
+
+		expect(wrapped(1)).toBeUndefined();
+		expect(wrapped.flush()).toBeUndefined();
+		expect(wrapped.pending()).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(seen).toStrictEqual([]);
+	});
+
+	it("drops trailing work and keeps the last result after abort", () => {
+		const controller = new AbortController();
+		const { fn, seen } = recorder<number>();
+		const wrapped = wrap(fn, 10, { leading: true, signal: controller.signal });
+
+		expect(wrapped(1)).toBe(1);
+		expect(wrapped(2)).toBe(1);
+		expect(wrapped.pending()).toBe(true);
+		vi.advanceTimersByTime(2);
+		controller.abort();
+		expect(vi.getTimerCount()).toBe(0);
+		expect(wrapped.pending()).toBe(false);
+		expect(wrapped.flush()).toBe(1);
+
+		wrapped.cancel();
+		vi.advanceTimersByTime(20);
+		expect(wrapped(3)).toBe(1);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(seen).toStrictEqual([1]);
+	});
+
+	it("clears timers even when the source's abort event is stopped", () => {
+		const controller = new AbortController();
+		const { fn, seen } = recorder<number>();
+		controller.signal.addEventListener("abort", (event) => {
+			event.stopImmediatePropagation();
+		});
+		const wrapped = wrap(fn, 10, { leading: false, signal: controller.signal });
+
+		wrapped(1);
+		controller.abort();
+		expect(vi.getTimerCount()).toBe(0);
+		vi.advanceTimersByTime(10);
+		expect(seen).toStrictEqual([]);
+		expect(wrapped.flush()).toBeUndefined();
+	});
+
+	it("checks the abort state during dispatch on the source", () => {
+		const controller = new AbortController();
+		const { fn, seen } = recorder<number>();
+		const wrapped = wrap(fn, 10, { leading: true, signal: controller.signal });
+		const observed: unknown[] = [];
+		controller.signal.addEventListener("abort", (event) => {
+			event.stopImmediatePropagation();
+			observed.push(wrapped.pending(), wrapped.flush(), wrapped(3));
+		});
+
+		wrapped(1);
+		wrapped(2);
+		controller.abort();
+
+		expect(observed).toStrictEqual([false, 1, 1]);
+		expect(seen).toStrictEqual([1]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("accepts a genuine signal with another signal in its prototype chain", () => {
+		const { fn, seen } = recorder<number>();
+		const controller = new AbortController();
+		const signal = controller.signal;
+		Object.setPrototypeOf(signal, new AbortController().signal);
+		const wrapped = wrap(fn, 10, { leading: false, signal });
+		wrapped(1);
+		expect(wrapped.pending()).toBe(true);
+		controller.abort();
+		expect(vi.getTimerCount()).toBe(0);
+		expect(wrapped.pending()).toBe(false);
+		expect(seen).toStrictEqual([]);
+	});
+
+	it("observes the source before its dependent signal aborts", () => {
+		const { fn, seen } = recorder<number>();
+		const controller = new AbortController();
+		const signal = controller.signal;
+		const dependent = new AbortController();
+		const observed: unknown[] = [];
+		signal.addEventListener("abort", (event) => {
+			event.stopImmediatePropagation();
+			observed.push(wrapped.pending(), wrapped.flush(), wrapped(3));
+		});
+		const add = vi.fn();
+		const remove = vi.fn();
+		Object.defineProperties(signal, {
+			aborted: { value: false },
+			addEventListener: { value: add },
+			removeEventListener: { value: remove },
+		});
+		const any = vi.spyOn(AbortSignal, "any").mockReturnValue(dependent.signal);
+		let wrapped: ReturnType<typeof wrap<typeof fn>>;
+		try {
+			wrapped = wrap(fn, 10, { leading: true, signal });
+		} finally {
+			any.mockRestore();
+		}
+
+		expect(wrapped(1)).toBe(1);
+		expect(wrapped(2)).toBe(1);
+		controller.abort();
+
+		expect(observed).toStrictEqual([false, 1, 1]);
+		expect(seen).toStrictEqual([1]);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(add).not.toHaveBeenCalled();
+		expect(remove).not.toHaveBeenCalled();
+	});
+
+	it("lets an active callback finish while suppressing reentry after abort", () => {
+		const controller = new AbortController();
+		const seen: number[] = [];
+		const wrapped = wrap(
+			(value: number) => {
+				seen.push(value);
+				if (value === 2) {
+					expect(wrapped(3)).toBe(1);
+					expect(wrapped.pending()).toBe(true);
+					controller.abort();
+					expect(wrapped(4)).toBe(1);
+					expect(wrapped.flush()).toBe(1);
+				}
+				return value;
+			},
+			10,
+			{ leading: true, signal: controller.signal },
+		);
+
+		expect(wrapped(1)).toBe(1);
+		vi.advanceTimersByTime(10);
+		expect(wrapped(2)).toBe(2);
+		expect(wrapped.flush()).toBe(2);
+		expect(wrapped(5)).toBe(2);
+		expect(wrapped.pending()).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(seen).toStrictEqual([1, 2]);
+	});
+
+	it("preserves an error from a flushed callback that aborts", () => {
+		const controller = new AbortController();
+		const error = new Error("boom");
+		const wrapped = wrap(
+			(value: number) => {
+				if (value === 2) {
+					controller.abort();
+					throw error;
+				}
+				return value;
+			},
+			10,
+			{ leading: true, signal: controller.signal },
+		);
+
+		expect(wrapped(1)).toBe(1);
+		wrapped(2);
+		expect(() => wrapped.flush()).toThrow(error);
+		expect(wrapped.flush()).toBe(1);
+		expect(wrapped(3)).toBe(1);
+		expect(wrapped.pending()).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+});
+
+it("debounce abort signal clears the trailing and maxWait timers", () => {
+	const controller = new AbortController();
+	const { fn, seen } = recorder<number>();
+	const wrapped = debounce(fn, 10, { maxWait: 15, signal: controller.signal });
+
+	wrapped(1);
+	vi.advanceTimersByTime(7);
+	wrapped(2);
+	expect(vi.getTimerCount()).toBe(2);
+	controller.abort();
+	expect(vi.getTimerCount()).toBe(0);
+	vi.advanceTimersByTime(20);
+	expect(wrapped.pending()).toBe(false);
+	expect(wrapped.flush()).toBeUndefined();
+	expect(seen).toStrictEqual([]);
+});
+
 describe("debounce", () => {
 	it.each([
 		{ leading: true, trailing: false },
