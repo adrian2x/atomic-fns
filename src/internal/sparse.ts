@@ -153,6 +153,114 @@ function walkSnapshot(
 		visit({ kind: "holeRun", start: cursor, end }, isEnumerable);
 }
 
+const LIVE_INDEX_SCAN_SLACK = 1024;
+
+/**
+ * One side of a paired walk with its own hole budget, as in {@link walkArrayIndices}.
+ * The sparse key list preserves the keys reported by Object.keys, including for proxies.
+ */
+class ArrayIndexCursor {
+	readonly #array: readonly unknown[];
+	readonly #end: number;
+	#holes = 0;
+	#elements: number;
+	#keys: number[] | undefined;
+	#offset = 0;
+	#dirty = false;
+
+	constructor(array: readonly unknown[], end: number, start: number) {
+		this.#array = array;
+		this.#end = end;
+		this.#elements = start;
+	}
+
+	get sparse(): boolean {
+		return this.#keys !== undefined;
+	}
+
+	#refresh(from: number): void {
+		this.#keys = Array.from(
+			arrayIndicesBetween(this.#array, from, this.#end),
+		).sort((a, b) => a - b);
+		this.#offset = 0;
+		this.#dirty = false;
+	}
+
+	#nextListed(from: number): number {
+		const keys = this.#keys;
+		if (keys === undefined) return this.#end;
+		while (this.#offset < keys.length && keys[this.#offset] < from) {
+			this.#offset++;
+		}
+		return keys[this.#offset] ?? this.#end;
+	}
+
+	has(index: number): boolean {
+		if (!this.sparse) {
+			if (this.#holes < HOLE_BUDGET_BEFORE_KEYS + this.#elements) {
+				if (hasArrayIndex(this.#array, index)) {
+					this.#elements++;
+					return true;
+				}
+				this.#holes++;
+				return false;
+			}
+			this.#refresh(index);
+		}
+		const listed = this.#nextListed(index) === index;
+		if ((!listed && !this.#dirty) || !isEnumerable(this.#array, index))
+			return false;
+		if (listed) return true;
+		// An enumerable index missing from the list may have just been added.
+		this.#refresh(index);
+		return this.#nextListed(index) === index;
+	}
+
+	afterComparison(): void {
+		if (this.sparse) this.#dirty = true;
+	}
+
+	next(from: number): number {
+		const listed = this.#nextListed(from);
+		if (!this.#dirty) return listed;
+		// Scan short gaps in place. Across long gaps, re-enumerate to find new indices
+		// without walking up to the array length. Scale the scan with the remaining keys.
+		const remaining = (this.#keys?.length ?? 0) - this.#offset;
+		if (listed - from <= LIVE_INDEX_SCAN_SLACK + remaining) return from;
+		this.#refresh(from);
+		return this.#nextListed(from);
+	}
+}
+
+/** Compare the observed union in order, within the length captured before reading elements. */
+export function everyArrayIndexPair(
+	a: readonly unknown[],
+	b: readonly unknown[],
+	start: number,
+	end: number,
+	test: (index: number, left: boolean, right: boolean) => boolean,
+): boolean {
+	const left = new ArrayIndexCursor(a, end, start);
+	const right = new ArrayIndexCursor(b, end, start);
+	let i = start;
+	while (i < end) {
+		const hasLeft = left.has(i);
+		const hasRight = right.has(i);
+		if (hasLeft || hasRight) {
+			if (!test(i, hasLeft, hasRight)) return false;
+			left.afterComparison();
+			right.afterComparison();
+			i++;
+		} else {
+			i++;
+			if (i < end && left.sparse && right.sparse) {
+				i = Math.min(left.next(i), right.next(i));
+			}
+		}
+	}
+	return true;
+}
+
 /** Like {@link walkArrayIndices}, also providing the value at each index. */
 export function walkArray(
 	arr: readonly unknown[],

@@ -85,6 +85,27 @@ describe("isEqual", () => {
 		expect(isEqual([1], { 0: 1, length: 1 })).toBe(false);
 	});
 
+	it("stops at a leading mismatch without scanning the dense operand", () => {
+		const dense = new Proxy([1, 2, 3], {
+			has(target, key) {
+				if (key === "1") throw new Error("read past mismatch");
+				return Reflect.has(target, key);
+			},
+		});
+		expect(isEqual(Array(3), dense)).toBe(false);
+	});
+
+	it("stops at a mismatch after a shared hole", () => {
+		const a = sparse(3, { 1: 1 });
+		const b = new Proxy(sparse(3, { 1: 2, 2: 3 }), {
+			has(target, key) {
+				if (key === "2") throw new Error("late index");
+				return Reflect.has(target, key);
+			},
+		});
+		expect(isEqual(a, b)).toBe(false);
+	});
+
 	it("walks huge sparse arrays by their own elements", () => {
 		const make = (last: string) => sparse(4_294_967_294, { 0: "x", 4e9: last });
 		expect(isEqual(make("y"), make("y"))).toBe(true);
@@ -262,6 +283,21 @@ describe("isEqual", () => {
 		expect(isEqual(args(1), [1])).toBe(false);
 		expect(isEqual(args(1), { 0: 1 })).toBe(false);
 	});
+
+	it.each([undefined, 1])(
+		"compares genuine arguments with an inert tag %s",
+		(tag) => {
+			const args = function (..._rest: unknown[]) {
+				// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
+				return arguments;
+			};
+			const tagged = (entry: number) =>
+				Object.defineProperty(args(entry), Symbol.toStringTag, { value: tag });
+			expect(isEqual(tagged(1), tagged(1))).toBe(true);
+			expect(isEqual(tagged(1), args(1))).toBe(true);
+			expect(isEqual(tagged(1), tagged(2))).toBe(false);
+		},
+	);
 
 	it("needs one class on both sides", () => {
 		class MyMap<K, V> extends Map<K, V> {}
@@ -522,11 +558,11 @@ describe("isEqualWith", () => {
 	});
 
 	it("observes a future sparse index added by the customizer", () => {
-		const a = sparse(302, { 300: 1 });
-		const b = sparse(302, { 300: 1 });
+		const a = sparse(4_000_000_001, { 300: 1, 4e9: 3 });
+		const b = sparse(4_000_000_001, { 300: 1, 4e9: 3 });
 		expect(
 			isEqualWith(a, b, (_a, _b, key) => {
-				if (key === 300) a[301] = 2;
+				if (key === 300) a[2e9] = 2;
 				return undefined;
 			}),
 		).toBe(false);
@@ -544,6 +580,48 @@ describe("isEqualWith", () => {
 				return undefined;
 			}),
 		).toBe(true);
+	});
+
+	it("ignores indices appended past the original sparse array length", () => {
+		const a = sparse(301, { 300: 1 });
+		const b = sparse(301, { 300: 1 });
+		expect(
+			isEqualWith(a, b, (_a, _b, key) => {
+				if (key === 300) {
+					a.push(2);
+					b.push(2);
+				}
+				return undefined;
+			}),
+		).toBe(true);
+	});
+
+	it("visits right-only sparse indices before later edits to the left", () => {
+		const a = Array(302);
+		const b = sparse(302, { 300: undefined, 301: 2 });
+		const seen: unknown[] = [];
+		expect(
+			isEqualWith(a, b, (_a, _b, key) => {
+				seen.push(key);
+				if (key === 300) a[301] = 2;
+				return undefined;
+			}),
+		).toBe(true);
+		expect(seen).toEqual([undefined, 300, 301]);
+	});
+
+	it("enumerates widely spaced indices once with a no-op customizer", () => {
+		const a = Array(60_001);
+		for (let i = 0; i < a.length; i += 600) a[i] = 1;
+		let scans = 0;
+		const b = new Proxy(a, {
+			ownKeys(target) {
+				scans++;
+				return Reflect.ownKeys(target);
+			},
+		});
+		expect(isEqualWith(a, b, () => undefined)).toBe(true);
+		expect(scans).toBe(1);
 	});
 
 	it("can call isEqual from the customizer", () => {

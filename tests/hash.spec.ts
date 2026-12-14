@@ -100,6 +100,20 @@ it("keeps omitting unlisted proxy indices after a listed sparse key", () => {
 	}
 });
 
+it("compares a new index added by an earlier array getter", () => {
+	const a = sparse(3, { 1: 1 });
+	const b = Array(3);
+	Object.defineProperty(b, 1, {
+		enumerable: true,
+		get() {
+			b[2] = 9;
+			return 1;
+		},
+	});
+	expect(isEqual(a, b)).toBe(false);
+	expect(hash(a)).not.toBe(hash(b));
+});
+
 it("distinguishes RegExp patterns with and without the indices flag", () => {
 	expect(isEqual(/cat/dgi, /cat/gi)).toBe(false);
 	expect(hash(/cat/dgi)).not.toBe(hash(/cat/gi));
@@ -683,9 +697,17 @@ describe("digest", () => {
 		);
 		await expect(digest("SHA-256", 1 as never)).rejects.toThrow(notBytes);
 		const arrayLike = JSON.parse('{"length":2147483648,"0":97}') as never;
-		Object.defineProperty(arrayLike, Symbol.toStringTag, {
-			value: "ArrayBuffer",
-		});
 		await expect(digest("SHA-256", arrayLike)).rejects.toThrow(notBytes);
+	});
+
+	it("rejects a large array-like object with a forged ArrayBuffer tag", async () => {
+		const forged = {
+			length: 2147483648,
+			0: 97,
+			[Symbol.toStringTag]: "ArrayBuffer",
+		};
+		await expect(digest("SHA-256", forged as never)).rejects.toThrow(
+			new TypeError("expected a string, an ArrayBuffer or a typed array"),
+		);
 	});
 });

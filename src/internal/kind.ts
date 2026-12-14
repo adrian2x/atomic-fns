@@ -24,7 +24,8 @@ export function isArguments(x: unknown): x is IArguments {
 		typeof x === "object" &&
 		x !== null &&
 		Object.prototype.toString.call(x) === "[object Arguments]" &&
-		!(Symbol.toStringTag in x)
+		typeof (x as { [Symbol.toStringTag]?: unknown })[Symbol.toStringTag] !==
+			"string"
 	);
 }
 

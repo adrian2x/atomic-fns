@@ -26,7 +26,7 @@ import {
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
-import { hasArrayIndex, walkArrayIndices } from "../internal/sparse.ts";
+import { hasArrayIndex, everyArrayIndexPair } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
 
 /**
@@ -181,81 +181,6 @@ function recordsEqual(
 	);
 }
 
-function everyArrayIndex(
-	array: unknown[],
-	from: number,
-	snapshot: boolean,
-	test: (index: number, present: typeof hasArrayIndex) => boolean,
-): boolean {
-	let equal = true;
-	walkArrayIndices(
-		array,
-		(event, present) => {
-			if (event.kind !== "index" || test(event.index, present)) return;
-			equal = false;
-			return false;
-		},
-		{ start: from, snapshot, present: hasArrayIndex },
-	);
-	return equal;
-}
-
-/** Both sides use the same per-array presence rule as hashing. */
-function sparseArraysEqual(
-	a: unknown[],
-	b: unknown[],
-	from: number,
-	session: Session,
-): boolean {
-	const pending = new Map<number, typeof hasArrayIndex>();
-	everyArrayIndex(b, from, true, (index, present) => {
-		pending.set(index, present);
-		return true;
-	});
-	const live = session.customizer !== undefined;
-	const compared = live ? new Set<number>() : undefined;
-	const equal = everyArrayIndex(a, from, !live, (index) => {
-		compared?.add(index);
-		const left = a[index];
-		const present = pending.get(index);
-		pending.delete(index);
-		const observed =
-			present?.(b, index) ??
-			(live && hasArrayIndex(b, index) && observesIndex(b, from, index));
-		const right = observed ? b[index] : undefined;
-		return equalValues(left, right, index, session);
-	});
-	if (!equal) return false;
-	if (compared !== undefined) {
-		return everyArrayIndex(
-			b,
-			from,
-			false,
-			(index) =>
-				compared.has(index) || equalValues(undefined, b[index], index, session),
-		);
-	}
-	for (const [index, present] of pending) {
-		if (present(b, index) && !equalValues(undefined, b[index], index, session))
-			return false;
-	}
-	return true;
-}
-
-/** Check a possible new right-hand index after a customizer has run. */
-function observesIndex(
-	array: unknown[],
-	from: number,
-	target: number,
-): boolean {
-	let observed = false;
-	everyArrayIndex(array, from, true, (index) => {
-		observed = index === target;
-		return index < target;
-	});
-	return observed;
-}
-
 function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
 	const length = a.length;
 	if (length !== b.length) return false;
@@ -263,7 +188,17 @@ function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
 	for (; i < length && hasArrayIndex(a, i) && hasArrayIndex(b, i); i++) {
 		if (!equalValues(a[i], b[i], i, session)) return false;
 	}
-	return i === length || sparseArraysEqual(a, b, i, session);
+	return (
+		i === length ||
+		everyArrayIndexPair(a, b, i, length, (index, left, right) =>
+			equalValues(
+				left ? a[index] : undefined,
+				right ? b[index] : undefined,
+				index,
+				session,
+			),
+		)
+	);
 }
 
 function mapsEqual(
