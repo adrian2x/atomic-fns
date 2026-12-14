@@ -21,10 +21,12 @@ it("documents that retry jitter can round to the unscaled delay", () => {
 	);
 });
 
-it("documents the bounded randomInt sampler fallback", () => {
-	expect(readme).toMatch(
-		/After 64 rejections\s+it returns the upper bound, which introduces bias toward that bound\./,
-	);
+it("documents the integer and index rejection limit", () => {
+	for (const docs of [readme, design]) {
+		expect(docs).toMatch(
+			/An integer or index\s+draw throws `RangeError` after 64 consecutive rejected candidates\./,
+		);
+	}
 });
 
 it("documents UUIDv7 creation order within one module instance", () => {

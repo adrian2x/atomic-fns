@@ -49,7 +49,7 @@ describe("randomInt", () => {
 	it("reaches both ends of the inclusive range", () => {
 		expect(randomInt(1, 6, { random: fixed(0) })).toBe(1);
 		expect(randomInt(1, 6, { random: fixed(0.5) })).toBe(4);
-		expect(randomInt(1, 6, { random: fixed(LAST_DRAW) })).toBe(6);
+		expect(randomInt(1, 6, { random: fixed(0.875) })).toBe(6);
 		expect(randomInt(3, 3)).toBe(3);
 	});
 
@@ -89,25 +89,34 @@ describe("randomInt", () => {
 		}
 	});
 
-	it("falls back to max after 64 rejected candidates in a narrow range", () => {
-		const random = vi.fn(fixed(LAST_DRAW));
-		expect(randomInt(0, 2, { random })).toBe(2);
-		expect(random).toHaveBeenCalledTimes(64);
-	});
+	it.each([2, 64])(
+		"accepts a candidate on draw %i after rejections",
+		(draw) => {
+			let calls = 0;
+			const random = () => (++calls === draw ? 0 : LAST_DRAW);
+			expect(randomInt(0, 2, { random })).toBe(0);
+			expect(calls).toBe(draw);
+		},
+	);
 
-	it("uses three source draws per rejected candidate in a wide range", () => {
-		const random = vi.fn(fixed(LAST_DRAW));
-		const max = Number.MAX_SAFE_INTEGER - 1;
-		expect(randomInt(Number.MIN_SAFE_INTEGER, max, { random })).toBe(max);
-		expect(random).toHaveBeenCalledTimes(64 * 3);
-	});
+	it.each([
+		[2, 0, 3 * 2 ** 51 - 1],
+		[3, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER - 1],
+	])(
+		"uses %i source draws per rejected candidate in a wide range",
+		(draws, min, max) => {
+			const random = vi.fn(fixed(LAST_DRAW));
+			expect(() => randomInt(min, max, { random })).toThrow(RangeError);
+			expect(random).toHaveBeenCalledTimes(64 * draws);
+		},
+	);
 
-	it("documents the fallback limit in candidates", () => {
+	it("documents the rejection limit in candidates", () => {
 		const source = readFileSync(
 			new URL("../src/random/index.ts", import.meta.url),
 			"utf8",
 		);
-		expect(source).toMatch(/After 64 rejected\s+(?:\*\s*)?candidates/);
+		expect(source).toMatch(/after 64 rejected\s+(?:\*\s*)?candidates/);
 	});
 
 	it("uses Math.random by default", () => {
@@ -140,6 +149,20 @@ describe("randomInt", () => {
 });
 
 describe("the random source", () => {
+	it.each<[string, (random: () => number) => unknown]>([
+		["randomInt", (random) => randomInt(0, 2, { random })],
+		["integer random", (source) => random(0, 2, { random: source })],
+		["sample array", (random) => sample([1, 2, 3], { random })],
+		["sample iterable", (random) => sample(new Set([1, 2, 3]), { random })],
+		["sampleSize partial", (random) => sampleSize([1, 2, 3], 1, { random })],
+		["sampleSize full", (random) => sampleSize([1, 2, 3], 3, { random })],
+		["shuffle", (random) => shuffle([1, 2, 3], { random })],
+	])("%s throws after exactly 64 rejected one-draw candidates", (_, draw) => {
+		const random = vi.fn(fixed(LAST_DRAW));
+		expect(() => draw(random)).toThrow(RangeError);
+		expect(random).toHaveBeenCalledTimes(64);
+	});
+
 	it("rejects a source that is not a function, before any draw", () => {
 		const error = new TypeError("random must be a function");
 		const notAFunction = 1 as never;
@@ -155,6 +178,9 @@ describe("the random source", () => {
 		expect(() => randomInt(1, 6, { random: fixed(6) })).toThrow(error);
 		expect(() => randomInt(1, 6, { random: fixed(-0.1) })).toThrow(error);
 		expect(() => sample([1, 2], { random: fixed(1) })).toThrow(error);
+		const randomSource = vi.fn(fixed(1)).mockReturnValueOnce(LAST_DRAW);
+		expect(() => randomInt(0, 2, { random: randomSource })).toThrow(error);
+		expect(randomSource).toHaveBeenCalledTimes(2);
 		expect(() =>
 			random(0, 10, { float: true, random: fixed(Number.NaN) }),
 		).toThrow(error);
@@ -171,7 +197,7 @@ describe("random", () => {
 	it("returns integers with both bounds included, as lodash does", () => {
 		expect(random({ random: fixed(LAST_DRAW) })).toBe(1);
 		expect(random({ random: fixed(0) })).toBe(0);
-		expect(random(5, { random: fixed(LAST_DRAW) })).toBe(5);
+		expect(random(5, { random: fixed(0.875) })).toBe(5);
 		expect(random(2, 4, { random: fixed(0.5) })).toBe(3);
 	});
 
@@ -296,7 +322,7 @@ describe("sample", () => {
 
 	it("draws one value, or undefined when there are none", () => {
 		expect(sample([1, 2, 3], { random: fixed(0) })).toBe(1);
-		expect(sample([1, 2, 3], { random: fixed(LAST_DRAW) })).toBe(3);
+		expect(sample([1, 2, 3], { random: fixed(0.875) })).toBe(3);
 		expect(sample("ab", { random: fixed(0.5) })).toBe("b");
 		expect(sample([])).toBeUndefined();
 		expect(sample({})).toBeUndefined();
