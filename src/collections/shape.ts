@@ -127,7 +127,8 @@ export function eachEntry(collection: unknown, visit: Visit): boolean {
 	const iterator = (collection as Partial<Iterable<unknown>>)[Symbol.iterator];
 	if (typeof iterator === "function") {
 		let i = 0;
-		for (const value of collection) if (visit(value, i++) === true) return true;
+		for (const value of withIterator(collection, iterator))
+			if (visit(value, i++) === true) return true;
 		return false;
 	}
 	const record = collection as Record<string, unknown>;
