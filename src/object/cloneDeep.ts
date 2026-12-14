@@ -51,14 +51,12 @@ const VIEW_CONSTRUCTORS = new Map<string, TypedArrayConstructor>([
 	["Uint16Array", Uint16Array],
 	["Int32Array", Int32Array],
 	["Uint32Array", Uint32Array],
+	["Float16Array", Float16Array],
 	["Float32Array", Float32Array],
 	["Float64Array", Float64Array],
 	["BigInt64Array", BigInt64Array],
 	["BigUint64Array", BigUint64Array],
 ]);
-if (typeof Float16Array === "function") {
-	VIEW_CONSTRUCTORS.set("Float16Array", Float16Array);
-}
 
 /** Which own enumerable keys {@link copyKeys} copies besides symbols. */
 type StringKeys = "all" | "non-index" | "none";
