@@ -15,7 +15,7 @@ import {
 	cachedDigits,
 	pow10CacheExports,
 	type Pow10Module,
-} from "../tests/decimal/pow10-cache.ts";
+} from "./pow10-cache.ts";
 
 type Modules = {
 	Decimal: typeof DecimalType;

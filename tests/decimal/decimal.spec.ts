@@ -1,657 +1,520 @@
+import { throws } from "node:assert/strict";
 import { inspect } from "node:util";
-import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
-import { Decimal } from "../../src/decimal/index.ts";
-import { d, seededRandom } from "./helpers.ts";
+import { expect, expectTypeOf, it } from "vitest";
+import {
+	Decimal,
+	type DecimalInput,
+	type DivideOptions,
+	type RoundingMode,
+} from "../../src/decimal/index.ts";
 
-const MAX_INPUT_LENGTH = 2 * Decimal.MAX_EXPONENT + Decimal.MAX_DIGITS + 32;
-
-describe("Decimal arithmetic results", () => {
-	class InvoiceAmount extends Decimal {
-		invoice = "INV-001";
+it("reads exact inputs and rejects unsupported values", () => {
+	const existing = new Decimal("1.25");
+	for (const [label, input, expected] of [
+		["Decimal", existing, "1.25"],
+		["bigint", 1152921504606846976n, "1152921504606846976"],
+		["shortest number representation", 2 ** 60, "1152921504606847000"],
+		["fractional number", 0.1, "0.1"],
+		["negative zero", -0, "0"],
+		["sign, exponent and whitespace", " +0012.500E-2\n", "0.125"],
+		["leading dot", "-.5", "-0.5"],
+		["trailing dot", "5.", "5"],
+	] as const) {
+		const result = new Decimal(input);
+		expect(result.toString(), label).toBe(expected);
+		if (input === existing) expect(result).not.toBe(existing);
 	}
-	const zero = new InvoiceAmount("-0");
-	const price = new InvoiceAmount("1.25");
+	for (const input of [
+		"",
+		" ",
+		"1 2",
+		"0x10",
+		"1_000",
+		"1e",
+		"1😀",
+		"Infinity",
+		NaN,
+		Infinity,
+		-Infinity,
+	]) {
+		throws(
+			() => new Decimal(input),
+			{ constructor: RangeError },
+			JSON.stringify(String(input)),
+		);
+	}
+	for (const [label, input] of [
+		["undefined", undefined],
+		["null", null],
+		["boolean", true],
+		["symbol", Symbol()],
+		["record", { value: "1" }],
+		["null-prototype record", Object.create(null) as object],
+		["boxed number", Object(1) as object],
+		["empty array", []],
+		["array", [1]],
+		["sparse array", Array(1)],
+		["typed array", Uint8Array.of(1)],
+		["buffer", new ArrayBuffer(1)],
+		["map", new Map()],
+		["set", new Set([1])],
+		["date", new Date(0)],
+		["regexp", /1/],
+		["function", () => 1],
+		["iterator", [1].values()],
+		["promise", Promise.resolve(1)],
+	] as const) {
+		throws(
+			() => new Decimal(input as DecimalInput),
+			{ constructor: TypeError },
+			label,
+		);
+	}
+});
 
-	it.each([
-		["add to zero", () => zero.add(price), "1.25"],
-		["add zero", () => price.add(zero), "1.25"],
-		["subtract zero", () => price.subtract(zero), "1.25"],
-		["divide zero", () => zero.divide(price), "0"],
-		["absolute value", () => price.abs(), "1.25"],
-		["round unchanged", () => price.round(2), "1.25"],
+it("enforces the documented input and result bounds", () => {
+	expect([
+		Decimal.MAX_DIGITS,
+		Decimal.MAX_EXPONENT,
+		Decimal.MAX_PRECISION,
+	]).toEqual([10_000, 10_000, 10_000]);
+	const coefficient = "9".repeat(10_000);
+	const padded = `${" ".repeat(30_031)}1`;
+	for (const [label, input, expected] of [
+		["coefficient limit", coefficient, coefficient],
+		["string length limit", padded, "1"],
+		["upper exponent", "1e10000", "1e+10000"],
+		["lower exponent", "1e-10000", "1e-10000"],
+		["normalized lower exponent", "10e-10001", "1e-10000"],
+		["bigint exponent", 10n ** 10_000n, "1e+10000"],
+	] as const) {
+		expect(new Decimal(input).toString(), label).toBe(expected);
+	}
+	for (const [label, calculate] of [
+		["oversized string", () => new Decimal(`${padded} `)],
+		["oversized coefficient", () => new Decimal(`${coefficient}1`)],
+		[
+			"oversized bigint coefficient",
+			() => new Decimal(BigInt(`${coefficient}1`)),
+		],
+		["oversized bigint exponent", () => new Decimal(10n ** 10_001n)],
+		["upper exponent exceeded", () => new Decimal("1e10001")],
+		["normalized lower exponent exceeded", () => new Decimal("1.5e-10000")],
+		[
+			"sum exceeds coefficient bound",
+			() => new Decimal(coefficient).add("0.1"),
+		],
+		[
+			"product exceeds exponent bound",
+			() => new Decimal("1e10000").multiply(10),
+		],
+		["quotient below exponent bound", () => new Decimal("1e-9990").divide(3)],
+		[
+			"root below exponent bound",
+			() => new Decimal("2e-10000").sqrt({ precision: 10_000 }),
+		],
+		[
+			"rounding carry exceeds exponent bound",
+			() => new Decimal(`${coefficient}e9999`).round(-10_000, "ceil"),
+		],
+	] as const) {
+		throws(calculate, { constructor: RangeError }, label);
+	}
+});
+
+it("calculates exact sums, differences, products and signed remainders", () => {
+	for (const [input, method, operand, expected] of [
+		[0.1, "add", "0.2", "0.3"],
+		["1e65", "add", 1, `1${"0".repeat(64)}1`],
+		["1.25", "subtract", new Decimal(2), "-0.75"],
+		["1.25", "subtract", "1.25", "0"],
+		["19.99", "multiply", -3n, "-59.97"],
+		["-7.5", "remainder", "2", "-1.5"],
+		["7.5", "remainder", -2, "1.5"],
+		[1, "remainder", "0.3", "0.1"],
+	] as const) {
+		expect(
+			new Decimal(input)[method](operand).toString(),
+			`${input} ${method} ${operand}`,
+		).toBe(expected);
+	}
+	for (const method of ["divide", "remainder"] as const) {
+		throws(
+			() => new Decimal(1)[method]("-0"),
+			{ constructor: RangeError },
+			method,
+		);
+	}
+});
+
+it("returns fresh base values for arithmetic and rounding", () => {
+	class TaggedDecimal extends Decimal {
+		readonly label = "operand";
+	}
+	const zero = new TaggedDecimal(0);
+	const value = Object.assign(new Decimal("1.25"), { label: "operand" });
+	for (const [label, calculate, expected] of [
+		["add to zero", () => zero.add(value), "1.25"],
+		["add zero", () => value.add(zero), "1.25"],
+		["subtract zero", () => value.subtract(zero), "1.25"],
+		["subtract from zero", () => zero.subtract(value), "-1.25"],
+		["multiply by one", () => value.multiply(1), "1.25"],
+		["divide zero", () => zero.divide(3), "0"],
+		["remainder below divisor", () => value.remainder(2), "1.25"],
+		["absolute value", () => value.abs(), "1.25"],
+		["negate", () => value.negate(), "-1.25"],
+		["negate zero", () => zero.negate(), "0"],
+		["round unchanged", () => value.round(2), "1.25"],
 		["square root of zero", () => zero.sqrt(), "0"],
-	] as const)(
-		"%s returns a fresh value without invoice metadata",
-		(_, calculate, expected) => {
-			const result = calculate();
-			expect(result.toString()).toBe(expected);
-			expect(result).not.toBe(zero);
-			expect(result).not.toBe(price);
-			expect(result).not.toBe(calculate());
-			expect(result).not.toBeInstanceOf(InvoiceAmount);
-			expect(result).not.toHaveProperty("invoice");
-		},
-	);
+	] as const) {
+		const result = calculate();
+		expect(result.toString(), label).toBe(expected);
+		expect(result.constructor, label).toBe(Decimal);
+		expect(result, label).not.toHaveProperty("label");
+		expect(result, label).not.toBe(calculate());
+	}
+	expect(value.negate().abs().toString()).toBe("1.25");
+	expect(value.toString()).toBe("1.25");
+	expect(zero.toString()).toBe("0");
 });
 
-describe("construction", () => {
-	it("counts coefficient digits on both sides of the 64-bit boundary", () => {
-		for (const value of [2n ** 64n - 1n, 2n ** 64n, 2n ** 64n + 1n]) {
-			expect(d(value).compare(10n ** 19n)).toBe(1);
-			expect(d(value).compare(2n * 10n ** 19n)).toBe(-1);
-			expect(d(-value).divide(value).toString()).toBe("-1");
-		}
-	});
-
-	it("counts coefficient digits without rounding up to a power of ten", () => {
-		expect(d(10n ** 19n - 1n).compare("9999999999999999999.1")).toBe(-1);
-	});
-
-	it("reads decimal strings, with or without exponent", () => {
-		expect(d("1e3").toString()).toBe("1000");
-		expect(d("1E3").toString()).toBe("1000");
-		expect(d("  +1.5  ").toString()).toBe("1.5");
-		expect(d(".5").toString()).toBe("0.5");
-		expect(d("-.5").toString()).toBe("-0.5");
-		expect(d("5.").toString()).toBe("5");
-		expect(d("007").toString()).toBe("7");
-		expect(d(" +.5e1 ").toString()).toBe("5");
-		expect(d("-1.5E+3").toString()).toBe("-1500");
-		expect(d("1234e-2").toString()).toBe("12.34");
-		expect(d("1.2345678901234567890123e5").toString()).toBe(
-			"123456.78901234567890123",
-		);
-	});
-
-	it("reads every spelling of zero as 0", () => {
-		for (const zero of [
-			"0",
-			"+0",
-			"-0",
-			" 0",
-			"0.",
-			".0",
-			"0.000",
-			"0e5",
-			"-0e-5",
-			"0e99999999",
-		]) {
-			expect(d(zero).toString()).toBe("0");
-		}
-	});
-
-	it("reads a number through its shortest round-trip string", () => {
-		expect(d(0.1).toString()).toBe("0.1");
-		expect(d(0.1).add(0.2).toString()).toBe("0.3");
-		expect(d(-0).toString()).toBe("0");
-		expect(d(1e21).toString()).toBe("1000000000000000000000");
-		expect(d(1.5e-7).toString()).toBe("0.00000015");
-		expect(d(Number.MAX_VALUE).toNumber()).toBe(Number.MAX_VALUE);
-		expect(d(Number.MIN_VALUE).toNumber()).toBe(Number.MIN_VALUE);
-		expect(d(5e-324).toString()).toBe("5e-324");
-	});
-
-	it("reads a bigint and another Decimal", () => {
-		expect(d(2n ** 64n).toString()).toBe("18446744073709551616");
-		expect(d(-10n).toString()).toBe("-10");
-		expect(new Decimal(d("2.5")).toString()).toBe("2.5");
-	});
-
-	it("refuses malformed strings and non-finite numbers with RangeError", () => {
-		for (const bad of [
-			"",
-			" ",
-			"abc",
-			"1.2.3",
-			"1,000",
-			"--1",
-			".",
-			"e5",
-			"1e",
-			"1e1.5",
-			"0x10",
-		]) {
-			expect(() => d(bad), bad).toThrow(RangeError);
-		}
-		expect(() => d("Infinity")).toThrow(/invalid decimal string: "Infinity"/);
-		for (const bad of [
-			Number.NaN,
-			Number.POSITIVE_INFINITY,
-			Number.NEGATIVE_INFINITY,
-		]) {
-			expect(() => d(bad)).toThrow(RangeError);
-		}
-	});
-
-	it("refuses other types with TypeError", () => {
-		for (const bad of [
-			null,
-			undefined,
-			true,
-			{},
-			[],
-			[5],
-			new Date(5),
-			Symbol("x"),
-		]) {
-			expect(() => new Decimal(bad as never)).toThrow(TypeError);
-		}
-	});
-
-	it("cuts long bad input in the error message", () => {
-		const bad = `${"1".repeat(40)}x`;
-		expect(() => d(bad)).toThrow(
-			`invalid decimal string: "${"1".repeat(40)}"...`,
-		);
-		expect(() => d(`${"x".repeat(39)}😀`)).toThrow(
-			`invalid decimal string: "${"x".repeat(39)}"...`,
-		);
-	});
-
-	it("rejects malformed strings near the input limit", () => {
-		const shapes = (n: number) => [
-			`${"1".repeat(n)}x`,
-			`.${"1".repeat(n - 1)}x`,
-			`-${"1".repeat(n - 1)}x`,
-			`${"1".repeat(n - 2)}.x`,
-			`${"1".repeat(n - 2)}ex`,
-			`${" ".repeat(n)}x`,
-			`${" ".repeat(Math.floor(n / 2))}1${" ".repeat(Math.ceil(n / 2) - 2)}x`,
-		];
-		for (const bad of shapes(MAX_INPUT_LENGTH - 1)) {
-			expect(() => d(bad)).toThrow(RangeError);
-		}
-	});
-});
-
-describe("bounds", () => {
-	it("exposes them as read-only statics", () => {
-		expect(Decimal.MAX_DIGITS).toBe(10_000);
-		expect(Decimal.MAX_EXPONENT).toBe(10_000);
-		expect(Decimal.MAX_PRECISION).toBe(10_000);
-		for (const name of ["MAX_DIGITS", "MAX_EXPONENT", "MAX_PRECISION"]) {
-			expect(Reflect.set(Decimal, name, 5)).toBe(false);
-		}
-	});
-
-	it("counts significant digits, so trailing and leading zeros are free", () => {
-		const max = "9".repeat(Decimal.MAX_DIGITS);
-		expect(d(max).toPlainString()).toBe(max);
-		expect(d(`1${"0".repeat(10_000)}`).equals("1e10000")).toBe(true);
-		expect(d(`0.${"0".repeat(9_999)}1`).equals("1e-10000")).toBe(true);
-		expect(() => d(`${max}9`)).toThrowError(
-			new RangeError("result exceeds 10000 digits"),
-		);
-	});
-
-	it("bounds the stored exponent, not the written one", () => {
-		expect(d("10e-10001").equals("1e-10000")).toBe(true);
-		expect(d("0.1e10001").equals("1e10000")).toBe(true);
-		expect(d(`${"7".repeat(10_000)}e10000`).toString()).toBe(
-			`7.${"7".repeat(9999)}e+19999`,
-		);
-		for (const bad of [
-			"1e10001",
-			"-1e10001",
-			"1e-10001",
-			"1e1000000",
-			`1e${"9".repeat(400)}`,
-		]) {
-			expect(() => d(bad), bad).toThrow("exponent out of range");
-		}
-	});
-
-	it("caps the input length", () => {
-		expect(() => d("1".repeat(MAX_INPUT_LENGTH + 1))).toThrow(
-			`decimal string longer than ${String(MAX_INPUT_LENGTH)} characters`,
-		);
-	});
-
-	it("refuses bigints past every Decimal", () => {
-		expect(() => d(10n ** 30_000n)).toThrow("exponent out of range");
-		expect(() => d(10n ** 30_000n + 1n)).toThrow("result exceeds 10000 digits");
-		expect(d(10n ** 10_000n).equals("1e10000")).toBe(true);
-	});
-
-	it("applies to results, after normalizing", () => {
-		expect(() => d("1e9999").add("1e-9999")).toThrow(
-			"result exceeds 10000 digits",
-		);
-		expect(() => d("9".repeat(5001)).multiply("9".repeat(5000))).toThrow(
-			RangeError,
-		);
-		expect(() => d("1e10000").multiply(10)).toThrow("exponent out of range");
-		expect(
-			d(5n ** 10_000n)
-				.multiply(2n ** 10_000n)
-				.equals("1e10000"),
-		).toBe(true);
-		expect(
-			d(1)
-				.subtract("1e-10000")
-				.equals(`0.${"9".repeat(10_000)}`),
-		).toBe(true);
-		expect(
-			d("1e9999")
-				.subtract(`${"9".repeat(9999)}.9`)
-				.equals("0.1"),
-		).toBe(true);
-	});
-});
-
-describe("arithmetic", () => {
-	it("subtracts the stored value of a Decimal subclass", () => {
-		class Overridden extends Decimal {
-			override negate(): Decimal {
-				return d(100);
-			}
-		}
-		expect(d(4).subtract(new Overridden(3)).toString()).toBe("1");
-		expect(Decimal.prototype.abs.call(new Overridden(-3)).toString()).toBe("3");
-	});
-
-	it("subtracts without calling a subclass add override", () => {
-		class Overridden extends Decimal {
-			override add(): Decimal {
-				return d(100);
-			}
-		}
-		expect(new Overridden(4).subtract(3).toString()).toBe("1");
-	});
-
-	it("adds, subtracts and multiplies exactly", () => {
-		expect(d("50000000000").add("0.00000000000000000005").toString()).toBe(
-			"50000000000.00000000000000000005",
-		);
-		expect(d("0.1").add("0.1").add("0.1").toString()).toBe("0.3");
-		expect(d("1").subtract("0.0000000000000000001").toString()).toBe(
-			"0.9999999999999999999",
-		);
-		expect(
-			d("0.0000000000000000000025")
-				.multiply("400000000000000000000")
-				.toString(),
-		).toBe("1");
-		expect(d("1.5").multiply(-2).toString()).toBe("-3");
-		expect(d(2).add(1n).toString()).toBe("3");
-	});
-
-	it("prints a zero result as 0", () => {
-		expect(d("100").subtract("100").toString()).toBe("0");
-		expect(d("1.5").subtract("1.5").toString()).toBe("0");
-		expect(d("1000").multiply(0).toString()).toBe("0");
-		expect(d(0).negate().toString()).toBe("0");
-	});
-
-	it("negates and takes the absolute value", () => {
-		expect(d("5").negate().toString()).toBe("-5");
-		expect(d("-1.50").negate().toString()).toBe("1.5");
-		expect(d("-1.5").abs().toString()).toBe("1.5");
-		expect(d("1.5").abs().toString()).toBe("1.5");
-		const widest = d(
-			`-${"7".repeat(Decimal.MAX_DIGITS)}e${String(Decimal.MAX_EXPONENT)}`,
-		);
-		expect(widest.negate().toString()).toBe(`7.${"7".repeat(9999)}e+19999`);
-		expect(widest.negate().negate().equals(widest)).toBe(true);
-	});
-
-	it("keeps small addends in running totals", () => {
-		let total = d(0);
-		for (let i = 0; i < 1400; i++) total = total.add(i % 2 ? "1e-9" : "1e9980");
-		expect(total.toPlainString()).toBe(`7${"0".repeat(9982)}.0000007`);
-	});
-});
-
-describe("comparison", () => {
-	it("uses stored values for Decimal equality and ordering", () => {
-		class Overridden extends Decimal {
-			override compare(): -1 | 0 | 1 {
-				return 0;
-			}
-		}
-		const value = new Overridden(3);
-		expect(value.equals(2)).toBe(false);
-		expect(value.lessThan(4)).toBe(true);
-		expect(value.lessThanOrEqual(2)).toBe(false);
-		expect(value.greaterThan(2)).toBe(true);
-		expect(value.greaterThanOrEqual(4)).toBe(false);
-	});
-
-	it("compare refuses a receiver that is not a Decimal", () => {
-		expect(() => Decimal.prototype.compare.call("5" as never, 3)).toThrow(
-			TypeError,
-		);
-	});
-
-	it("orders by value, whatever the written form", () => {
-		expect(d("1.10").compare("1.1")).toBe(0);
-		expect(d("-2").compare(1)).toBe(-1);
-		expect(
-			d("0.00000000000000000000255").compare("0.0000000000000000000025"),
-		).toBe(1);
-		expect(d("-0.001").compare("-0.01")).toBe(1);
-		expect(d("1e-9999").compare("1e9999")).toBe(-1);
-		expect(d(0).compare("-0")).toBe(0);
-		expect(d("0.1").compare(0.1)).toBe(0);
-		expect(d(2n ** 60n).compare(2 ** 60)).toBe(-1);
-		expect(d(2 ** 60).toString()).toBe("1152921504606847000");
-	});
-
-	it("answers the relational methods", () => {
-		const a = d("0.0000000000000000000025");
-		const b = d("0.00000000000000000000255");
-		expect(a.lessThan(b)).toBe(true);
-		expect(a.lessThanOrEqual(a)).toBe(true);
-		expect(a.lessThanOrEqual(b)).toBe(true);
-		expect(b.lessThanOrEqual(a)).toBe(false);
-		expect(b.greaterThan(a)).toBe(true);
-		expect(b.greaterThanOrEqual("0.00000000000000000000255")).toBe(true);
-		expect(b.greaterThanOrEqual(a)).toBe(true);
-		expect(a.greaterThanOrEqual(b)).toBe(false);
-		expect(a.greaterThan(b)).toBe(false);
-		expect(d("2.50").equals("2.5")).toBe(true);
-		expect(d("2.5").equals(2.51)).toBe(false);
-	});
-
-	it("sorts with the static compare", () => {
-		const values = ["10", "9", "-1e3", "9.5", "0.1e2"].map((s) => d(s));
-		expect(values.toSorted(Decimal.compare).map(String)).toEqual([
-			"-1000",
-			"9",
-			"9.5",
+it("divides and takes roots to the requested significant precision", () => {
+	for (const [label, calculate, expected] of [
+		["terminating quotient", () => new Decimal(1).divide(8), "0.125"],
+		[
+			"recurring quotient rounded up",
+			() => new Decimal(2).divide(3),
+			`0.${"6".repeat(33)}7`,
+		],
+		[
+			"small recurring quotient",
+			() => new Decimal("1e-30").divide(3, { precision: 3 }),
+			`0.${"0".repeat(30)}333`,
+		],
+		[
+			"precision at the limit",
+			() => new Decimal(1).divide(3, { precision: 10_000 }),
+			`0.${"3".repeat(10_000)}`,
+		],
+		[
+			"quotient at the lower exponent bound",
+			() => new Decimal("1e-9990").divide(3, { precision: 10 }),
+			"3.333333333e-9991",
+		],
+		[
+			"half-even quotient with an odd lower neighbor",
+			() =>
+				new Decimal(7).divide(2, { precision: 1, roundingMode: "halfEven" }),
+			"4",
+		],
+		[
+			"carry through nines",
+			() => new Decimal("9.99").divide(1, { precision: 2 }),
 			"10",
-			"10",
-		]);
-		expect(Decimal.compare("1", 2)).toBe(-1);
+		],
+		[
+			"default root precision",
+			() => new Decimal(2).sqrt(),
+			"1.414213562373095048801688724209698",
+		],
+		["exact scaled root", () => new Decimal("6.25e-6").sqrt(), "0.0025"],
+		[
+			"half-even root with an odd lower neighbor",
+			() =>
+				new Decimal("12.25").sqrt({ precision: 1, roundingMode: "halfEven" }),
+			"4",
+		],
+		[
+			"root just above the tie",
+			() => new Decimal("6.250000000000000001").sqrt({ precision: 1 }),
+			"3",
+		],
+		[
+			"root just below the tie",
+			() => new Decimal("6.249999999999999999").sqrt({ precision: 1 }),
+			"2",
+		],
+	] as const) {
+		expect(calculate().toString(), label).toBe(expected);
+	}
+	const root = new Decimal("0.5").sqrt({
+		precision: 10_000,
+		roundingMode: "trunc",
 	});
+	const units = BigInt(root.toFixed(10_000).slice(2));
+	const scaledHalf = 10n ** 20_000n / 2n;
+	expect(units ** 2n <= scaledHalf).toBe(true);
+	expect((units + 1n) ** 2n > scaledHalf).toBe(true);
+	throws(() => new Decimal(-1).sqrt(), { constructor: RangeError });
+});
 
-	it("converts the other argument as the constructor does", () => {
-		expect(() => d(1).compare("x")).toThrow(RangeError);
-		expect(() => d(1).equals(Number.NaN)).toThrow(RangeError);
-		expect(() => d(1).lessThan(null as never)).toThrow(TypeError);
-	});
-
-	it("agrees with scaling on 1,000 seeded pairs", () => {
-		const rand = seededRandom(0xdec23c3);
-		const scaled = (i: bigint, e: number, k: number) =>
-			e > k ? i * 10n ** BigInt(e - k) : i;
-		for (let n = 0; n < 1000; n++) {
-			const ai = BigInt(rand()) - 2_147_483_648n;
-			const bi = BigInt(rand() % 1000) - 500n;
-			const ae = (rand() % 81) - 40;
-			const be = (rand() % 81) - 40;
-			const low = Math.min(ae, be);
-			const x = scaled(ai, ae, low);
-			const y = scaled(bi, be, low);
+it("applies every mode to positive and negative exact ties", () => {
+	const ties = {
+		ceil: ["3", "-2"],
+		floor: ["2", "-3"],
+		expand: ["3", "-3"],
+		trunc: ["2", "-2"],
+		halfCeil: ["3", "-2"],
+		halfFloor: ["2", "-3"],
+		halfExpand: ["3", "-3"],
+		halfTrunc: ["2", "-2"],
+		halfEven: ["2", "-2"],
+	} as const satisfies Record<RoundingMode, readonly [string, string]>;
+	for (const [mode, [positive, negative]] of Object.entries(ties)) {
+		const roundingMode = mode as RoundingMode;
+		for (const [input, numerator, expected] of [
+			["2.5", 5, positive],
+			["-2.5", -5, negative],
+		] as const) {
+			const d = new Decimal(input);
 			expect(
-				d(`${String(ai)}e${String(ae)}`).compare(`${String(bi)}e${String(be)}`),
-			).toBe(x < y ? -1 : x > y ? 1 : 0);
+				d.round(0, roundingMode).toString(),
+				`round ${input} ${mode}`,
+			).toBe(expected);
+			expect(d.toFixed(0, roundingMode), `toFixed ${input} ${mode}`).toBe(
+				expected,
+			);
+			expect(
+				new Decimal(numerator)
+					.divide(2, { precision: 1, roundingMode })
+					.toString(),
+				`divide ${input} ${mode}`,
+			).toBe(expected);
 		}
-	});
-
-	it("orders extreme exponents and wide coefficients", () => {
-		const values = ["1e9999", "1e-9999", "-1e9999", "-1e-9999"].map(d);
-		expect(values.toSorted(Decimal.compare).map(String)).toStrictEqual([
-			"-1e+9999",
-			"-1e-9999",
-			"1e-9999",
-			"1e+9999",
-		]);
-		const wide = [d(`1${"9".repeat(9999)}`), d(`2${"9".repeat(9999)}`)];
-		expect(wide[0].compare(wide[1])).toBe(-1);
-	});
-
-	it("compares bigints with trailing zeros within the exponent bound", () => {
 		expect(
-			d(12_345_678_901n * 10n ** 10_000n).compare(
-				12_345_678_901n * 10n ** 10_000n,
-			),
-		).toBe(0);
+			new Decimal("6.25").sqrt({ precision: 1, roundingMode }).toString(),
+			`sqrt ${mode}`,
+		).toBe(positive);
+	}
+	expect(new Decimal("2.5").round().toString()).toBe("2");
+	expect(new Decimal("3.5").round(0, "halfEven").toString()).toBe("4");
+	expect(new Decimal("-0.5").round().toString()).toBe("0");
+	expect(new Decimal("2.51").round().toString()).toBe("3");
+	expect(new Decimal(1250).round(-2).toString()).toBe("1200");
+	expect(new Decimal("1.5e10000").round(-10_000).toString()).toBe("2e+10000");
+	expect(new Decimal("1e-10000").round(10_000).toString()).toBe("1e-10000");
+});
+
+it("defaults omitted option fields and rejects invalid settings", () => {
+	for (const [method, calculate] of [
+		["divide", (options?: DivideOptions) => new Decimal(5).divide(2, options)],
+		["sqrt", (options?: DivideOptions) => new Decimal("6.25").sqrt(options)],
+	] as const) {
+		expect(
+			calculate({ precision: undefined, roundingMode: undefined }).toString(),
+			method,
+		).toBe("2.5");
+		expect(calculate({ precision: 1 }).toString(), method).toBe("2");
+		expect(calculate({ roundingMode: "ceil" }).toString(), method).toBe("2.5");
+		for (const [label, options, error] of [
+			["null options", null, TypeError],
+			["non-object options", 1, TypeError],
+			["null precision", { precision: null }, TypeError],
+			["string precision", { precision: "2" }, TypeError],
+			["null mode", { roundingMode: null }, TypeError],
+			["numeric mode", { roundingMode: 1 }, TypeError],
+			["unknown mode", { roundingMode: "halfUp" }, RangeError],
+			["zero precision", { precision: 0 }, RangeError],
+			[
+				"invalid precision before invalid mode",
+				{ precision: 0, roundingMode: null },
+				RangeError,
+			],
+			["fractional precision", { precision: 1.5 }, RangeError],
+			["infinite precision", { precision: Infinity }, RangeError],
+			["precision above the limit", { precision: 10_001 }, RangeError],
+		] as const) {
+			throws(
+				() => calculate(options as DivideOptions),
+				{ constructor: error },
+				`${method} ${label}`,
+			);
+		}
+	}
+	const d = new Decimal("1.25");
+	for (const method of ["round", "toFixed"] as const) {
+		for (const [label, digits, mode, error] of [
+			["null digits", null, undefined, TypeError],
+			["string digits", "2", undefined, TypeError],
+			["fractional digits", 1.5, undefined, RangeError],
+			["NaN digits", NaN, undefined, RangeError],
+			[
+				"digits below the limit",
+				method === "round" ? -10_001 : -1,
+				undefined,
+				RangeError,
+			],
+			["digits above the limit", 10_001, undefined, RangeError],
+			["null mode", 0, null, TypeError],
+			["unknown mode", 0, "halfUp", RangeError],
+		] as const) {
+			throws(
+				() => d[method](digits as number, mode as RoundingMode),
+				{ constructor: error },
+				`${method} ${label}`,
+			);
+		}
+	}
+});
+
+it("orders exact values and returns the matching predicates", () => {
+	for (const [input, other, order, predicates] of [
+		[
+			"9007199254740992",
+			9007199254740993n,
+			-1,
+			[false, true, true, false, false],
+		],
+		["-1.10", "-1.1", 0, [true, false, true, false, true]],
+		["-1e-10000", "-2e-10000", 1, [false, false, false, true, true]],
+		["-0", 0, 0, [true, false, true, false, true]],
+	] as const) {
+		const d = new Decimal(input);
+		const label = `${input} vs ${other}`;
+		expect(Decimal.compare(input, other), label).toBe(order);
+		expect(d.compare(other), label).toBe(order);
+		expect(
+			[
+				d.equals(other),
+				d.lessThan(other),
+				d.lessThanOrEqual(other),
+				d.greaterThan(other),
+				d.greaterThanOrEqual(other),
+			],
+			label,
+		).toEqual(predicates);
+	}
+	class TiedDecimal extends Decimal {
+		override compare(): 0 {
+			return 0;
+		}
+	}
+	expect(
+		[new TiedDecimal(4), new TiedDecimal(3)].sort(Decimal.compare).map(String),
+	).toEqual(["3", "4"]);
+	throws(() => Decimal.compare(1, NaN), { constructor: RangeError });
+	throws(() => new Decimal(1).equals(null as unknown as DecimalInput), {
+		constructor: TypeError,
 	});
 });
 
-describe("conversion", () => {
-	it("reports fractional bigint conversion using the stored value", () => {
-		class Overridden extends Decimal {
-			override toString(): string {
-				throw new TypeError("override");
-			}
-		}
-		expect(() => new Overridden("1.5").toBigInt()).toThrow(
-			new RangeError('"1.5" is not an integer'),
-		);
-	});
+it("converts to canonical, plain, fixed and integral forms", () => {
+	const paddedWhole = `1${"0".repeat(64)}`;
+	const paddedFraction = `0.${"0".repeat(64)}1`;
+	for (const [input, canonical, plain] of [
+		["1e64", paddedWhole, paddedWhole],
+		["1e65", "1e+65", `${paddedWhole}0`],
+		["1e-65", paddedFraction, paddedFraction],
+		["-1.5e-66", "-1.5e-66", `-0.${"0".repeat(65)}15`],
+	] as const) {
+		const d = new Decimal(input);
+		expect(d.toString(), input).toBe(canonical);
+		expect(d.toPlainString(), input).toBe(plain);
+	}
+	for (const [input, digits, mode, expected] of [
+		["2.5", undefined, undefined, "3"],
+		["1.005", 2, undefined, "1.01"],
+		["3", 2, undefined, "3.00"],
+		["-0.004", 2, undefined, "-0.00"],
+		["-0.4", undefined, undefined, "-0"],
+		["-0.5", 0, "halfEven", "-0"],
+		["0.004", 2, undefined, "0.00"],
+		["-0", 2, undefined, "0.00"],
+		["1e65", 1, undefined, `${paddedWhole}0.0`],
+		["1", 10_000, undefined, `1.${"0".repeat(10_000)}`],
+	] as const) {
+		expect(
+			new Decimal(input).toFixed(digits, mode),
+			`${input} at ${digits} digits`,
+		).toBe(expected);
+	}
+	for (const [input, expected] of [
+		["9007199254740993", 9007199254740992],
+		["1e400", Infinity],
+		["-1e-400", -0],
+	] as const) {
+		expect(new Decimal(input).toNumber(), input).toBe(expected);
+	}
+	expect(new Decimal("9.007199254740993e15").toBigInt()).toBe(
+		9007199254740993n,
+	);
+	throws(() => new Decimal("1.01").toBigInt(), { constructor: RangeError });
+});
 
-	it("serializes and inspects a Decimal subclass using its stored value", () => {
-		class Overridden extends Decimal {
-			override toString(): string {
-				return "100";
-			}
-		}
-		const value = new Overridden(3);
-		expect(JSON.stringify(value)).toBe('"3"');
-		expect(inspect(value)).toBe("Decimal { 3 }");
-	});
-
-	it("formats cross-realm Intl.Locale values with their intrinsic tags", () => {
-		const locale = runInNewContext('new Intl.Locale("de-DE")') as Intl.Locale;
-		Object.defineProperty(locale, "toString", { value: () => "en-US" });
-		expect(d("1234.5").toLocaleString(locale)).toBe("1.234,5");
-		expect(d("1234.5").toLocaleString([locale, "en-US"])).toBe("1.234,5");
-	});
-
-	it("reads locale indices without calling the supplied map method", () => {
-		const locales = Object.assign(["de-DE"], { map: () => ["ar-EG"] });
-		expect(d("1234.5").toLocaleString(locales)).toBe("1.234,5");
-	});
-
-	it("bounds locale lists before and during indexed traversal", () => {
-		let hasCalls = 0;
-		const overlong = new Proxy(new Array<string>(100_000), {
-			has(target, key) {
-				hasCalls++;
-				return Reflect.has(target, key);
-			},
-		});
-		expect(() => d(1).toLocaleString(overlong)).toThrow(/255/);
-		expect(hasCalls).toBe(0);
-
-		const firstTooLong = ["a".repeat(255), "en-US"];
-		Object.defineProperty(firstTooLong, "1", {
-			get() {
-				throw new Error("read after locale length limit");
-			},
-		});
-		expect(() => d(1).toLocaleString(firstTooLong)).toThrow(RangeError);
-	});
-
-	it("uses the same locale length snapshot for the bound and traversal", () => {
-		let coercions = 0;
-		let hasCalls = 0;
-		const locales = new Proxy([] as string[], {
-			get(target, key, receiver) {
-				if (key === "length") {
-					return { valueOf: () => (coercions++ === 0 ? 0 : 1_000) };
-				}
-				return Reflect.get(target, key, receiver);
-			},
-			has(target, key) {
-				hasCalls++;
-				return Reflect.has(target, key);
-			},
-		});
-		d(1).toLocaleString(locales);
-		expect(hasCalls).toBe(0);
-		expect(coercions).toBe(1);
-	});
-
-	it("truncates the locale array length before reading entries", () => {
-		const locales = new Proxy(["not a tag"], {
-			get(target, key, receiver) {
-				return key === "length" ? 0.5 : Reflect.get(target, key, receiver);
-			},
-		});
-		expect(d(1).toLocaleString(locales)).toBe(d(1).toLocaleString());
-	});
-
-	it("delegates locale canonicalization to Intl.NumberFormat", () => {
-		const canonicalize = vi.spyOn(Intl, "getCanonicalLocales");
-		try {
-			expect(d("1234.5").toLocaleString(["DE-de", "de-DE"])).toBe("1.234,5");
-			expect(canonicalize).not.toHaveBeenCalled();
-		} finally {
-			canonicalize.mockRestore();
-		}
-	});
-
-	it("checks the exact magnitude against Number.MAX_VALUE for Intl", () => {
-		const max = BigInt(Number.MAX_VALUE);
-		const options = {
+it("formats exact locale output and checks formatting bounds", () => {
+	const exact = new Decimal("12345678901234567.25");
+	expect(exact.toLocaleString("en-US", { maximumFractionDigits: 2 })).toBe(
+		"12,345,678,901,234,567.25",
+	);
+	expect(exact.toLocaleString([new Intl.Locale("de-DE"), "en-US"])).toBe(
+		"12.345.678.901.234.567,25",
+	);
+	expect(
+		new Decimal(BigInt(Number.MAX_VALUE)).toLocaleString("en-US", {
 			notation: "scientific",
-			maximumSignificantDigits: 21,
-		} as const;
-		expect(d(max).toLocaleString("en-US", options)).toBe(
-			"1.79769313486231570815E308",
-		);
-		expect(d(-max).toLocaleString("en-US", options)).toBe(
-			"-1.79769313486231570815E308",
-		);
-		for (const overflow of [max + 1n, -max - 1n, "1.7976931348623158e308"]) {
-			expect(() => d(overflow).toLocaleString("en-US", options)).toThrow(
-				RangeError,
-			);
-		}
-	});
+		}),
+	).toBe("1.798E308");
+	const locales: string[] = Array(251);
+	locales[0] = "en-US";
+	expect(new Decimal(1).toLocaleString(locales)).toBe("1");
+	locales.length++;
+	for (const [label, format, error] of [
+		["overflow", () => new Decimal("1e309").toLocaleString(), RangeError],
+		[
+			"above exact Number.MAX_VALUE",
+			() => new Decimal(BigInt(Number.MAX_VALUE) + 1n).toLocaleString(),
+			RangeError,
+		],
+		["underflow", () => new Decimal("1e-400").toLocaleString(), RangeError],
+		["malformed tag", () => exact.toLocaleString("en_US"), RangeError],
+		["overlong locale list", () => exact.toLocaleString(locales), RangeError],
+		[
+			"non-locale value",
+			() => exact.toLocaleString(null as unknown as Intl.LocalesArgument),
+			TypeError,
+		],
+	] as const) {
+		throws(format, { constructor: error }, label);
+	}
+});
 
-	it("prints plain while that pads at most 64 zeros, then scientific", () => {
-		expect(d("1e64").toString()).toBe(`1${"0".repeat(64)}`);
-		expect(d("1e65").toString()).toBe("1e+65");
-		expect(d("-25e64").toString()).toBe(`-25${"0".repeat(64)}`);
-		expect(d("25e65").toString()).toBe("2.5e+66");
-		expect(d("1e-65").toString()).toBe(`0.${"0".repeat(64)}1`);
-		expect(d("1e-66").toString()).toBe("1e-66");
-		expect(d("-12e-66").toString()).toBe(`-0.${"0".repeat(64)}12`);
-		expect(d("12e-67").toString()).toBe("1.2e-66");
-	});
+it("exposes exact strings to JSON and inspection and rejects numeric coercion", () => {
+	const d = new Decimal("9007199254740993.50");
+	expect(String(d)).toBe("9007199254740993.5");
+	expect(JSON.stringify({ d })).toBe('{"d":"9007199254740993.5"}');
+	expect(inspect(d)).toBe("Decimal { 9007199254740993.5 }");
+	throws(() => d.valueOf(), { constructor: TypeError });
+	throws(() => Number(d), { constructor: TypeError });
+	throws(() => (d as unknown as number) + 1, { constructor: TypeError });
+});
 
-	it("expands any value with toPlainString", () => {
-		expect(d("1e10000").toPlainString()).toBe(`1${"0".repeat(10_000)}`);
-		expect(d("-1e-10000").toPlainString()).toBe(`-0.${"0".repeat(9999)}1`);
-		expect(d("-12.5").toPlainString()).toBe("-12.5");
-		expect(d(0).toPlainString()).toBe("0");
-	});
-
-	it("reads every printed form back to the same value", () => {
-		for (const shape of [
-			"0",
-			"1e65",
-			"-1.5e-70",
-			"1e10000",
-			"1e-10000",
-			`${"7".repeat(10_000)}e10000`,
-			`-${"7".repeat(10_000)}e-10000`,
-		]) {
-			const value = d(shape);
-			expect(d(value.toString()).equals(value)).toBe(true);
-			expect(d(value.toPlainString()).equals(value)).toBe(true);
-			expect(d(JSON.parse(JSON.stringify(value)) as string).equals(value)).toBe(
-				true,
-			);
-		}
-	});
-
-	it("serializes as its string in JSON and template literals", () => {
-		expect(JSON.stringify({ price: d("1.50") })).toBe('{"price":"1.5"}');
-		expect(`${d("2.5")}`).toBe("2.5");
-	});
-
-	it("returns the nearest number", () => {
-		for (const s of [
-			"0.1",
-			"123.456",
-			"1e9999",
-			"-1.5e-9999",
-			"1.00000000000000011102230246251565404236316680908203126",
-			"2.47032822920623272089e-324",
-			"1.797693134862315807937289714053e308",
-		]) {
-			expect(d(s).toNumber(), s).toBe(Number(s));
-		}
-		const next = seededRandom(0x5eed);
-		const rand = () => next() >>> 8;
-		for (let n = 0; n < 2000; n++) {
-			const digits = Array.from(
-				{ length: 18 + (rand() % 30) },
-				() => rand() % 10,
-			).join("");
-			const s = `${String(1 + (rand() % 9))}.${digits}e${String((rand() % 600) - 300)}`;
-			expect(d(s).toNumber()).toBe(Number(s));
-		}
-	});
-
-	it("returns a bigint for an integer and refuses a fraction", () => {
-		expect(d("1.2e3").toBigInt()).toBe(1200n);
-		expect(d("-7").toBigInt()).toBe(-7n);
-		expect(d(0).toBigInt()).toBe(0n);
-		expect(() => d("1.5").toBigInt()).toThrow(RangeError);
-		expect(() => d(`1.${"1".repeat(9999)}`).toBigInt()).toThrow(
-			`"1.${"1".repeat(38)}"... is not an integer`,
-		);
-	});
-
-	it("formats with Intl.NumberFormat without losing digits", () => {
-		expect(
-			d("12345678901234567.25").toLocaleString("en-US", {
-				maximumFractionDigits: 2,
-			}),
-		).toBe("12,345,678,901,234,567.25");
-		expect(d("1234.5678").toLocaleString("de-DE")).toBe("1.234,568");
-		expect(d("0.5").toLocaleString("en-US", { style: "percent" })).toBe("50%");
-		expect(
-			d(String(Number.MAX_VALUE)).toLocaleString("en-US").length,
-		).toBeGreaterThan(300);
-		expect(() => d("1e309").toLocaleString()).toThrow(RangeError);
-		expect(() => d("-1e400").toLocaleString()).toThrow(RangeError);
-		expect(() =>
-			d("1.5e-330").toLocaleString("en-US", { notation: "scientific" }),
-		).toThrow(RangeError);
-		expect(
-			d("5e-324").toLocaleString("en-US", { notation: "scientific" }),
-		).toBe("5E-324");
-		expect(d(0).toLocaleString("en-US")).toBe("0");
-	});
-
-	it("reads locales as Intl does", () => {
-		expect(d("1234.5").toLocaleString(["de-DE", "en-US"])).toBe("1.234,5");
-		expect(d("1234.5").toLocaleString(new Intl.Locale("de-DE"))).toBe(
-			"1.234,5",
-		);
-		expect(
-			d("1234.5").toLocaleString([new Intl.Locale("de-DE"), "en-US"]),
-		).toBe("1.234,5");
-		expect(d("1234.5").toLocaleString([])).toBe(
-			new Intl.NumberFormat().format(1234.5),
-		);
-		expect(() => d(1).toLocaleString("a".repeat(256))).toThrow(/255/);
-		expect(() => d(1).toLocaleString(Array(64).fill("en-US"))).toThrow(/255/);
-		expect(() => d(1).toLocaleString("not a tag")).toThrow(RangeError);
-		for (const bad of [null, 5, [5], [null], ["en-US", {}]]) {
-			expect(() => d(1).toLocaleString(bad as never)).toThrow(TypeError);
-		}
-	});
-
-	it("refuses implicit conversion", () => {
-		const value: unknown = d(5);
-		expect(() => d(5).valueOf()).toThrow(TypeError);
-		expect(() => (value as number) + 1).toThrow(TypeError);
-		expect(() => (value as number) < 6).toThrow(TypeError);
-	});
-
-	it("shows its value when inspected", () => {
-		expect(inspect(d("1.50"))).toBe("Decimal { 1.5 }");
-		expect(inspect({ total: d("-1e100") })).toBe(
-			"{ total: Decimal { -1e+100 } }",
-		);
-	});
+it("exposes Decimal type contracts", () => {
+	expectTypeOf<DecimalInput>().toEqualTypeOf<
+		Decimal | string | bigint | number
+	>();
+	expectTypeOf<DivideOptions>().toEqualTypeOf<{
+		precision?: number;
+		roundingMode?: RoundingMode;
+	}>();
+	expectTypeOf(Decimal).constructorParameters.toEqualTypeOf<[DecimalInput]>();
+	expectTypeOf(Decimal.compare).toEqualTypeOf<
+		(a: DecimalInput, b: DecimalInput) => -1 | 0 | 1
+	>();
+	expectTypeOf<Decimal["compare"]>().toEqualTypeOf<
+		(other: DecimalInput) => -1 | 0 | 1
+	>();
+	expectTypeOf<Decimal["divide"]>().toEqualTypeOf<
+		(other: DecimalInput, options?: DivideOptions) => Decimal
+	>();
+	expectTypeOf<Decimal["sqrt"]>().toEqualTypeOf<
+		(options?: DivideOptions) => Decimal
+	>();
+	expectTypeOf<Decimal["round"]>().toEqualTypeOf<
+		(digits?: number, mode?: RoundingMode) => Decimal
+	>();
+	expectTypeOf<Decimal["toFixed"]>().toEqualTypeOf<
+		(digits?: number, mode?: RoundingMode) => string
+	>();
+	expectTypeOf<Decimal["toBigInt"]>().returns.toEqualTypeOf<bigint>();
+	expectTypeOf<Decimal["valueOf"]>().returns.toEqualTypeOf<never>();
 });

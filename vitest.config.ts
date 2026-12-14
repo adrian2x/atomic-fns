@@ -1,6 +1,5 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import { pow10CacheExports } from "./tests/decimal/pow10-cache.ts";
 
 // Intl output in the specs is asserted in en-US.
 process.env.LC_ALL = "en_US.UTF-8";
@@ -34,8 +33,6 @@ export default defineConfig({
 				switch (id.slice(sourceDirectory.length)) {
 					case "collections/sorted-map.ts":
 						return injectSortedMapInspection(code);
-					case "decimal/internal/pow10.ts":
-						return code + pow10CacheExports;
 					case "string/words.ts":
 						return `${code}\nexport { fromSegments as segmenterWords };\n`;
 				}

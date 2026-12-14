@@ -1,4 +1,4 @@
-// Appended to the source by Vitest and to the benchmark's temporary copy.
+// Appended to the benchmark's temporary copy of pow10.ts.
 export const pow10CacheExports = `
 export {
 	POW10_TABLE as linearCache,
@@ -7,12 +7,11 @@ export {
 };
 `;
 
-export type Pow10Module =
-	typeof import("../../src/decimal/internal/pow10.ts") & {
-		linearCache: readonly bigint[];
-		blockCache: readonly bigint[];
-		squareCache: readonly bigint[];
-	};
+export type Pow10Module = typeof import("../src/decimal/internal/pow10.ts") & {
+	linearCache: readonly bigint[];
+	blockCache: readonly bigint[];
+	squareCache: readonly bigint[];
+};
 
 export function cachedDigits({
 	linearCache,
