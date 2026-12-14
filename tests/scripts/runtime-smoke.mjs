@@ -8,6 +8,7 @@ const {
 	hash,
 	isError,
 	SortedMap,
+	stableStringify,
 	toBase64,
 	toHex,
 	truncate,
@@ -64,4 +65,25 @@ equal(
 	await digest("SHA-256", "abc"),
 	"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
 );
+for (const shape of [
+	{ wrap: (value) => [value], open: "[", close: "]" },
+	{ wrap: (value) => ({ a: value }), open: '{"a":', close: "}" },
+]) {
+	let value = 0;
+	for (let i = 0; i < 800; i++) value = shape.wrap(value);
+	equal(
+		stableStringify(value),
+		`${shape.open.repeat(800)}0${shape.close.repeat(800)}`,
+	);
+	for (let i = 800; i < 1001; i++) value = shape.wrap(value);
+	let failure;
+	try {
+		stableStringify(value);
+	} catch (error) {
+		failure = error;
+	}
+	equal(failure instanceof RangeError, true);
+	equal(failure.message, "nesting deeper than 1000 levels");
+	equal(failure.cause, undefined);
+}
 console.log("Runtime smoke passed");
