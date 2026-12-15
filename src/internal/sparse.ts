@@ -247,11 +247,36 @@ const HUGE_SPARSE_ABOVE_LENGTH = 2 ** 24;
 
 /** Slack added to twice the visited index count in the huge-sparse test. */
 const HUGE_SPARSE_SLACK = 1024;
+const HUGE_SPARSE_ERROR = "sparse array too large";
+
+function denseIndexThreshold(length: number): number {
+	return (length - HUGE_SPARSE_SLACK) / 2;
+}
 
 export function assertArrayLength(length: unknown): asserts length is number {
 	if (typeof length !== "number")
 		throw new TypeError("array length must be a number");
 	if (length >>> 0 !== length) throw new RangeError("invalid array length");
+}
+
+export function assertSourceArraySize(
+	length: unknown,
+	keys: readonly (string | symbol)[],
+): asserts length is number {
+	assertArrayLength(length);
+	if (length <= HUGE_SPARSE_ABOVE_LENGTH) return;
+	const denseCount = denseIndexThreshold(length);
+	let count = 0;
+	for (const key of keys) {
+		if (
+			typeof key === "string" &&
+			isCanonicalArrayIndex(key) &&
+			Number(key) < length &&
+			++count >= denseCount
+		)
+			return;
+	}
+	throw new RangeError(HUGE_SPARSE_ERROR);
 }
 
 /**
@@ -262,7 +287,7 @@ export function assertArrayLength(length: unknown): asserts length is number {
 function isHugeSparse(arr: readonly unknown[], length?: number): boolean {
 	const len = length ?? arr.length;
 	if (len <= HUGE_SPARSE_ABOVE_LENGTH) return false;
-	const denseCount = (len - HUGE_SPARSE_SLACK) / 2;
+	const denseCount = denseIndexThreshold(len);
 	let count = 0;
 	walkArrayIndices(
 		arr,
@@ -282,7 +307,7 @@ export function assertNotHugeSparse(
 	length?: number,
 ): void {
 	if (isHugeSparse(arr, length)) {
-		throw new RangeError("sparse array too large");
+		throw new RangeError(HUGE_SPARSE_ERROR);
 	}
 }
 

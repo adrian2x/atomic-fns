@@ -20,6 +20,19 @@ export function enumerableKeys(value: object): (string | symbol)[] {
 	];
 }
 
+/** Captures own enumerable keys before value reads, with strings before symbols. */
+export function snapshotEnumerableKeys(value: object): (string | symbol)[] {
+	const keys = Reflect.ownKeys(value);
+	const result: (string | symbol)[] = [];
+	for (const key of keys) {
+		if (typeof key === "string" && isEnumerable(value, key)) result.push(key);
+	}
+	for (const key of keys) {
+		if (typeof key === "symbol" && isEnumerable(value, key)) result.push(key);
+	}
+	return result;
+}
+
 /**
  * Location keys that JavaScriptCore adds to every error as own enumerable properties, like `stack`,
  * so `isEqual` and `hash` exclude them from an error's content.

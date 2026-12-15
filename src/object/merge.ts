@@ -1,7 +1,7 @@
 import { isPlainObject } from "./isPlainObject.ts";
-import { enumerableKeys } from "../internal/keys.ts";
+import { snapshotEnumerableKeys } from "../internal/keys.ts";
 import { isObjectPrototype } from "../internal/objectPrototype.ts";
-import { assertNotHugeSparse, growArray } from "../internal/sparse.ts";
+import { assertSourceArraySize, growArray } from "../internal/sparse.ts";
 import {
 	enterDepth,
 	exitDepth,
@@ -98,7 +98,7 @@ function enterFrame(
 	// A later target getter can return a copy already filled by defaultsDeep.
 	if ((copy === undefined || state.preserveExisting) && markWalked(t, s, state))
 		return;
-	const keys = enumerableKeys(s);
+	const keys = snapshotEnumerableKeys(s);
 	state.budget.note(s, keys.length);
 	enterDepth();
 	const previousCopy = state.copies.get(s);
@@ -116,11 +116,12 @@ function enterFrame(
 	};
 	try {
 		if (Array.isArray(s)) {
-			assertNotHugeSparse(s);
+			const length: unknown = s.length;
+			assertSourceArraySize(length, keys);
 			if (Array.isArray(t)) {
-				if (copy !== undefined) growArray(t, s.length, keys.length);
+				if (copy !== undefined) growArray(t, length, keys.length);
 				// Existing targets can be proxies with a length assignment trap.
-				else if (t.length < s.length) t.length = s.length;
+				else if (t.length < length) t.length = length;
 			}
 		}
 		return frame;
@@ -245,14 +246,16 @@ function mergeKey(
  * Replacing an own `constructor` function with an object is refused. Cycles point back to the
  * corresponding target container. When multiple keys share a source object outside a cycle, each
  * key gets its own copy if a new container is needed.
+ * Each source visit captures its keys before reading values, with strings before symbols and order
+ * preserved within each group. Values are read when their key is visited.
  * @param target The object to modify.
  * @param sources Objects to merge in, left to right; sources that are not objects are skipped.
  * @returns `target`.
  * @throws {TypeError} when `target` is not an object, or when a target key is read-only or has only
- * a getter.
+ * a getter, or when a source array length is not a number.
  * @throws {RangeError} if nesting exceeds 1000 levels, an array index or `length` would grow an
- * array past its end, a source is a huge sparse array, or copying shared objects would exceed
- * 500000 units of work.
+ * array past its end, a numeric source array length is not an unsigned 32-bit integer, a source
+ * array is huge and sparse, or copying shared objects would exceed 500000 units of work.
  * @example
  * ```ts
  * merge({ a: [{ b: 2 }], d: 1 }, { a: [{ c: 3 }] }); // { a: [{ b: 2, c: 3 }], d: 1 }
@@ -397,10 +400,11 @@ function fillKey(
  * container for the same source. Shared source containers outside a cycle are copied separately
  * where new containers are needed.
  *
- * Only own enumerable string and symbol source keys are considered. Inherited target values are
- * never descended into. An eligible own getter-only property is read only after its source value
- * is found to be a plain object or array and can only be filled by descent. Ordinary string keys
- * and existing own symbol keys use assignment. New symbol keys are defined as own data
+ * Each source visit captures its own enumerable keys before reading values, with strings before
+ * symbols and order preserved within each group. Values are read only as needed. Inherited target
+ * values are never descended into. An eligible own getter-only property is read only after its
+ * source value is found to be a plain object or array and can only be filled by descent. Ordinary
+ * string keys and existing own symbol keys use assignment. New symbol keys are defined as own data
  * properties. Filling `__proto__` requires a null-prototype target. `constructor` and `prototype`
  * are filled as own data properties.
  * @param target The object to fill.
@@ -408,9 +412,10 @@ function fillKey(
  * skipped.
  * @returns `target`.
  * @throws {TypeError} when `target` is not an object or a fill requires writing a nonwritable
- * property.
+ * property, or when a source array length is not a number.
  * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array, a
- * source is a huge sparse array, or copying shared objects would exceed 500000 units of work.
+ * numeric source array length is not an unsigned 32-bit integer, a source array is huge and sparse,
+ * or copying shared objects would exceed 500000 units of work.
  * @example
  * ```ts
  * defaultsDeep({ a: { b: 2 } }, { a: { b: 1, c: 3 } }); // { a: { b: 2, c: 3 } }

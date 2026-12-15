@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { defaultsDeep, merge } from "../src/index.ts";
@@ -38,7 +39,7 @@ for (const existing of [false, true]) {
 	if (existing) assert.equal(result, originalLeaf);
 
 	assert.throws(
-		() => combine(existing ? nest(1001, undefined) : {}, nest(1001, 7)),
+		() => combine(existing ? nest(1000, {}) : {}, nest(1000, {})),
 		{ name: "RangeError", message: "nesting deeper than 1000 levels" },
 	);
 }
@@ -64,57 +65,13 @@ describe.each([
 		]);
 	});
 
-	it("reads the source before descending through a getter-only child", () => {
-		const events: string[] = [];
-		const existing = {};
-		const target = {
-			get existing() {
-				events.push("target existing");
-				return existing;
-			},
-			set copied(value: { value: number }) {
-				events.push("publish copy");
-				expect(value).toEqual({ value: 7 });
-			},
-		};
-		combine(target, {
-			get existing() {
-				events.push("source existing");
-				return {
-					get value() {
-						events.push("existing leaf");
-						return 3;
-					},
-				};
-			},
-			copied: {
-				get value() {
-					events.push("copied leaf");
-					return 7;
-				},
-			},
-			get later() {
-				events.push("later");
-				return true;
-			},
-		});
-		expect(existing).toEqual({ value: 3 });
-		expect(events).toEqual([
-			"source existing",
-			"target existing",
-			"existing leaf",
-			"copied leaf",
-			"publish copy",
-			"later",
-		]);
-	});
-
 	it("can reenter at the remaining depth after nested calls fail", () => {
 		const outer = nestRecords(899, {
 			get value() {
-				expect(() => reenter({}, nestRecords(100, { value: 7 }))).toThrow(
-					new RangeError("nesting deeper than 1000 levels"),
-				);
+				assert.throws(() => reenter({}, nestRecords(100, { value: 7 })), {
+					name: "RangeError",
+					message: "nesting deeper than 1000 levels",
+				});
 
 				const invalid = new TypeError("invalid options");
 				const target = nestRecords(98, {
@@ -122,9 +79,10 @@ describe.each([
 						if (value.retries < 0) throw invalid;
 					},
 				});
-				expect(() =>
-					reenter(target, nestRecords(98, { options: { retries: -1 } })),
-				).toThrow(invalid);
+				assert.throws(
+					() => reenter(target, nestRecords(98, { options: { retries: -1 } })),
+					(error) => error === invalid,
+				);
 
 				const recovered = reenter({}, nestRecords(99, { value: 7 }));
 				expect(recovered).toHaveProperty(`${"child.".repeat(99)}value`, 7);

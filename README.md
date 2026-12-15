@@ -182,7 +182,8 @@ absent. For an arbitrary key into a string-indexed result, use `Object.hasOwn` t
 copied property before reading it.
 
 `merge` changes its target, merging plain objects and arrays by key. `defaultsDeep` fills missing
-values recursively. Both read own enumerable string and symbol keys from each source.
+values recursively. Both capture each source's own enumerable keys before reading values and
+visit string keys before symbol keys.
 
 ```ts
 import { merge } from "atomic-fns/object";
