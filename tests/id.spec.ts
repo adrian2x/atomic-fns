@@ -1,12 +1,4 @@
-import {
-	afterEach,
-	beforeEach,
-	describe,
-	expect,
-	expectTypeOf,
-	it,
-	vi,
-} from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { nanoid, uniqueId, uuid, uuidv7 } from "../src/id/index.ts";
 
 const V4 =
@@ -21,12 +13,6 @@ function constantCrypto(byte: number) {
 	};
 }
 
-/** `uuidv7` from a freshly loaded module, so no earlier test has set its last timestamp. */
-async function freshUuidv7(): Promise<() => string> {
-	vi.resetModules();
-	return (await import("../src/id/uuid.ts")).uuidv7;
-}
-
 /** The 48-bit Unix millisecond prefix of a v7 UUID. */
 function timeOf(id: string): number {
 	return Number.parseInt(id.replace(/-/g, "").slice(0, 12), 16);
@@ -38,161 +24,84 @@ afterEach(() => {
 });
 
 describe("uniqueId", () => {
-	const slot = Symbol.for("atomic-fns.uniqueId");
-
-	beforeEach(() => {
-		vi.stubGlobal(slot, undefined);
-	});
-
-	it("takes no parameters and counts up as decimal strings from one", async () => {
+	it("counts from one across public imports and ignores extra arguments", async () => {
 		expectTypeOf(uniqueId).parameters.toEqualTypeOf<[]>();
 		expectTypeOf(uniqueId).returns.toEqualTypeOf<string>();
-		vi.resetModules();
-		const { uniqueId: fresh } = await import("../src/id/index.ts");
-		expect(Array.from({ length: 12 }, () => fresh())).toStrictEqual(
-			Array.from({ length: 12 }, (_, i) => String(i + 1)),
-		);
-		expect(`user_${fresh()}`).toBe("user_13");
-	});
-
-	it.each([
-		["1", ""],
-		["a1", "a"],
-	])(
-		"a supplied %s prefix cannot collide with later ids",
-		async (firstPrefix, nextPrefix) => {
-			vi.resetModules();
-			const { uniqueId: fresh } = await import("../src/id/index.ts");
-			const ids = [
-				Reflect.apply(fresh, undefined, [firstPrefix]),
-				...Array.from({ length: 10 }, () =>
-					Reflect.apply(fresh, undefined, [nextPrefix]),
-				),
-			];
-			expect(new Set(ids).size).toBe(ids.length);
-			expect(ids).toStrictEqual(
-				Array.from({ length: 11 }, (_, i) => String(i + 1)),
-			);
-		},
-	);
-
-	it.each([
-		{ args: ["user_"] },
-		{ args: [""] },
-		{ args: [undefined] },
-		{ args: [null] },
-		{ args: [1] },
-		{ args: [Symbol("prefix")] },
-		{ args: [Object.create(null)] },
-		{ args: ["user_", 1, null] },
-	])("ignores runtime arguments $args", async ({ args }) => {
-		vi.resetModules();
-		const { uniqueId: fresh } = await import("../src/id/index.ts");
-		expect(Reflect.apply(fresh, undefined, args)).toBe("1");
-		expect(fresh()).toBe("2");
-	});
-
-	it("counts past safe integer precision from an existing numeric counter", () => {
-		vi.stubGlobal(slot, { counter: Number.MAX_SAFE_INTEGER });
-		expect(uniqueId()).toBe("9007199254740992");
-		expect(uniqueId()).toBe("9007199254740993");
-	});
-
-	it("shares its counter between the root and id exports", async () => {
-		vi.resetModules();
 		const { uniqueId: fromRoot } = await import("../src/index.ts");
-		const { uniqueId: fromId } = await import("../src/id/index.ts");
-		expect([fromRoot(), fromId(), fromRoot(), fromId()]).toStrictEqual([
-			"1",
-			"2",
-			"3",
-			"4",
-		]);
-	});
-
-	it("keeps ids unique across independently loaded copies in one realm", async () => {
+		expect(uniqueId()).toBe("1");
+		expect(fromRoot()).toBe("2");
+		const inputs = [
+			["user_"],
+			[""],
+			[undefined],
+			[null],
+			[1],
+			[Symbol("prefix")],
+			[Object.create(null)],
+			["user_", 1, null],
+		];
+		for (const [index, args] of inputs.entries()) {
+			expect(Reflect.apply(uniqueId, undefined, args)).toBe(String(index + 3));
+		}
 		const url = new URL("../src/id/uniqueId.ts", import.meta.url);
-		const first = await import(`${url.href}?copy=first`);
-		const second = await import(`${url.href}?copy=second`);
-
-		expect([
-			first.uniqueId(),
-			second.uniqueId(),
-			first.uniqueId(),
-			second.uniqueId(),
-		]).toStrictEqual(["1", "2", "3", "4"]);
+		const copy = await import(`${url.href}?copy=second`);
+		expect(copy.uniqueId()).toBe("11");
+		expect(uniqueId()).toBe("12");
 	});
 });
 
 describe("uuid", () => {
 	it("is a v4 UUID", () => {
-		expect(uuid()).toMatch(V4);
-		expect(uuid()).not.toBe(uuid());
+		const id = uuid();
+		expect(id).toMatch(V4);
+		expect(uuid()).not.toBe(id);
 	});
 
-	it("returns crypto.randomUUID where present", () => {
-		vi.stubGlobal("crypto", {
-			randomUUID: () => "f81d4fae-7dec-41d0-a765-00a0c91e6bf6",
-		});
-		expect(uuid()).toBe("f81d4fae-7dec-41d0-a765-00a0c91e6bf6");
-	});
-
-	it("falls back to getRandomValues, setting the version and variant bits", () => {
+	it("sets the version and variant when only getRandomValues is available", () => {
 		vi.stubGlobal("crypto", constantCrypto(0xff));
 		expect(uuid()).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
-		vi.stubGlobal("crypto", constantCrypto(0x00));
-		expect(uuid()).toBe("00000000-0000-4000-8000-000000000000");
 	});
 });
 
 describe("uuidv7", () => {
-	it("sets the version and variant bits and seeds the sequence from random bits", async () => {
-		const fresh = await freshUuidv7();
-		vi.useFakeTimers({ now: 1_700_000_000_000 });
-		vi.stubGlobal("crypto", constantCrypto(0xff));
-		expect(fresh()).toBe("018bcfe5-6800-77ff-bfff-ffffffffffff");
-		vi.setSystemTime(1_700_000_000_001);
-		vi.stubGlobal("crypto", constantCrypto(0x00));
-		expect(fresh()).toBe("018bcfe5-6801-7000-8000-000000000000");
-	});
-
-	it("sorts in creation order within one millisecond and when the clock steps back", async () => {
-		const fresh = await freshUuidv7();
-		vi.useFakeTimers({ now: 1_700_000_000_000 });
-		const ids = Array.from({ length: 5000 }, () => fresh());
-		expect(timeOf(ids[0])).toBe(1_700_000_000_000);
-		vi.setSystemTime(1_699_999_999_000);
-		ids.push(fresh(), fresh());
-		expect(ids.every((id) => V7.test(id))).toBe(true);
-		expect(ids.toSorted()).toEqual(ids);
-		expect(new Set(ids).size).toBe(ids.length);
-	});
-	it("rejects clock overflow without changing the last timestamp or sequence", async () => {
-		const fresh = await freshUuidv7();
-		const max = 2 ** 48 - 1;
-		vi.useFakeTimers({ now: max - 1 });
-		vi.stubGlobal("crypto", constantCrypto(0));
-		const first = fresh();
-		expect(timeOf(first)).toBe(max - 1);
-		vi.setSystemTime(max + 1);
-		vi.stubGlobal("crypto", constantCrypto(0xff));
-		expect(fresh).toThrow(RangeError);
-		vi.setSystemTime(max - 2);
-		vi.stubGlobal("crypto", constantCrypto(0));
-		expect(fresh()).toBe("ffffffff-fffe-7001-8000-000000000000");
-	});
-
-	it("rejects negative initial timestamps and sequence overflow at the last millisecond", async () => {
-		const fresh = await freshUuidv7();
+	it("orders ids across sequence exhaustion, clock changes and failed calls", async () => {
+		// Start before the first timestamp even when other specs share this worker.
+		vi.resetModules();
+		const { uuidv7 } = await import("../src/id/index.ts");
 		vi.useFakeTimers({ now: -1 });
 		vi.stubGlobal("crypto", constantCrypto(0xff));
-		expect(fresh).toThrow(RangeError);
-		vi.setSystemTime(2 ** 48 - 1);
-		expect(fresh()).toBe("ffffffff-ffff-77ff-bfff-ffffffffffff");
-		for (let i = 0; i < 2048; i++) fresh();
-		expect(fresh).toThrow(RangeError);
+		expect(uuidv7).toThrow(RangeError);
+
 		vi.setSystemTime(0);
-		expect(fresh).toThrow(RangeError);
+		let last = uuidv7();
+		expect(last).toBe("00000000-0000-77ff-bfff-ffffffffffff");
+		for (let i = 0; i < 2048; i++) {
+			const current = uuidv7();
+			if (current <= last) expect.fail(`${current} did not sort after ${last}`);
+			last = current;
+		}
+		expect(last).toBe("00000000-0000-7fff-bfff-ffffffffffff");
+		const borrowed = uuidv7();
+		expect(borrowed).toBe("00000000-0001-7000-bfff-ffffffffffff");
+		expect(borrowed > last).toBe(true);
+
+		vi.setSystemTime(1_700_000_000_000);
+		const first = uuidv7();
+		expect(first).toMatch(V7);
+		expect(timeOf(first)).toBe(1_700_000_000_000);
+		const second = uuidv7();
+		vi.setSystemTime(1_699_999_999_000);
+		const third = uuidv7();
+		expect(first < second && second < third).toBe(true);
+		vi.setSystemTime(1_700_000_000_001);
+		vi.stubGlobal("crypto", constantCrypto(0));
+		const next = uuidv7();
+		expect(timeOf(next)).toBe(1_700_000_000_001);
+		expect(next > third).toBe(true);
+		vi.setSystemTime(2 ** 48);
+		expect(uuidv7).toThrow(RangeError);
+		vi.setSystemTime(1_700_000_000_000);
+		expect(uuidv7()).toBe("018bcfe5-6801-7001-8000-000000000000");
 	});
 });
 

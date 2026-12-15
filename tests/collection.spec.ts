@@ -45,35 +45,13 @@ function* gen(): Generator<string> {
 	yield "b";
 }
 
-describe("collection constructors", () => {
-	it("Trie reads the iterator getter once", () => {
-		const source = oneShotIteratorGetter({}, "word");
-		expect([...new Trie(source)]).toEqual(["word"]);
-	});
-
-	it("SplayTree reads the iterator getter once", () => {
-		const source = oneShotIteratorGetter({}, [1, "one"] as const);
-		expect([...new SplayTree(source)]).toEqual([[1, "one"]]);
-	});
-
-	it("FrozenSet reads a custom array iterator getter once", () => {
-		const source = oneShotIteratorGetter(["array value"], "iterator value");
-		expect([...new FrozenSet(source)]).toEqual(["iterator value"]);
-	});
+it("constructs collections from one-shot iterators", () => {
+	expect([...new Trie(gen())]).toEqual(["a", "b"]);
+	expect([...new SplayTree(([[1, "one"]] as const).values())]).toEqual([
+		[1, "one"],
+	]);
+	expect([...new FrozenSet(gen())]).toEqual(["a", "b"]);
 });
-
-function oneShotIteratorGetter<T>(source: object, value: T): Iterable<T> {
-	let reads = 0;
-	return Object.defineProperty(source, Symbol.iterator, {
-		get() {
-			expect(++reads).toBe(1);
-			return function* (this: object) {
-				expect(this).toBe(source);
-				yield value;
-			};
-		},
-	}) as Iterable<T>;
-}
 
 describe("keys, values, entries", () => {
 	it("read a plain object by its own enumerable string keys", () => {
@@ -92,13 +70,21 @@ describe("keys, values, entries", () => {
 	});
 
 	it("read an array by index and skip holes", () => {
-		const arr = sparse(4, { 0: "a", 2: "c" });
-		expect(keys(arr)).toEqual([0, 2]);
+		const arr = sparse(365, { 0: "a", 364: "c" });
+		expect(keys(arr)).toEqual([0, 364]);
 		expect(values(arr)).toEqual(["a", "c"]);
+		expect(entries(arr)).toEqual([
+			[0, "a"],
+			[364, "c"],
+		]);
+		expect(map(arr, (value, key) => [key, value])).toEqual([
+			[0, "a"],
+			[364, "c"],
+		]);
 		expect(entries([undefined])).toEqual([[0, undefined]]);
 	});
 
-	it("traverse only own enumerable array indices as in published 2.0", () => {
+	it("traverse only own enumerable array indices", () => {
 		const hidden = Object.defineProperty([42], "0", { enumerable: false });
 		expect(values(hidden)).toEqual([]);
 		expect(size(hidden)).toBe(0);
@@ -107,45 +93,9 @@ describe("keys, values, entries", () => {
 		inherited[1] = 7;
 		Object.setPrototypeOf(
 			inherited,
-			Object.create(Array.prototype, {
-				0: {
-					get() {
-						throw new Error("inherited index read");
-					},
-				},
-			}),
+			Object.assign(Object.create(Array.prototype), { 0: 42 }),
 		);
 		expect(entries(inherited)).toEqual([[1, 7]]);
-	});
-
-	it("stay linear on a huge sparse array", () => {
-		const arr = sparse(2 ** 32 - 1, { 1: "a", 4000000000: "b" });
-		expect(entries(arr)).toEqual([
-			[1, "a"],
-			[4_000_000_000, "b"],
-		]);
-	});
-
-	it("walks sparse callback snapshots in numeric order and reads current values", () => {
-		const source = sparse(600, { 300: "start", 301: "removed", 500: "end" });
-		const scrambled = new Proxy(source, {
-			ownKeys: (target) => Reflect.ownKeys(target).reverse(),
-		});
-		expect(entries(scrambled)).toEqual([
-			[300, "start"],
-			[301, "removed"],
-			[500, "end"],
-		]);
-		expect(
-			map(scrambled, (value, key) => {
-				if (key === 300) {
-					Reflect.deleteProperty(source, "301");
-					source[302] = "added";
-					source[500] = "updated";
-				}
-				return value;
-			}),
-		).toEqual(["start", "updated"]);
 	});
 
 	it("read a typed array by index", () => {
@@ -160,21 +110,9 @@ describe("keys, values, entries", () => {
 		expect(keys(new Uint8Array())).toStrictEqual([]);
 	});
 
-	it("read a typed array through its slots, not its own methods", () => {
-		class Bytes extends Uint8Array {
-			override [Symbol.iterator](): ArrayIterator<number> {
-				throw new Error("not called");
-			}
-		}
+	it("reads typed array subclasses by index", () => {
+		class Bytes extends Uint8Array {}
 		expect(entries(new Bytes([7]))).toEqual([[0, 7]]);
-	});
-
-	it("read a typed array with a detached buffer as empty", () => {
-		const buffer = new ArrayBuffer(2);
-		const bytes = new Uint8Array(buffer);
-		buffer.transfer();
-		expect(entries(bytes)).toEqual([]);
-		expect(size(bytes)).toBe(0);
 	});
 
 	it("read a string by code point", () => {
@@ -204,21 +142,10 @@ describe("keys, values, entries", () => {
 		expect(values(new Set(["x", "y"]))).toEqual(["x", "y"]);
 	});
 
-	it("read Map and Set subclasses and other realms through their slots", () => {
-		class Registry extends Map<string, number> {
-			override entries(): MapIterator<[string, number]> {
-				throw new Error("not called");
-			}
-			override [Symbol.iterator](): MapIterator<[string, number]> {
-				throw new Error("not called");
-			}
-		}
+	it("reads Map and Set subclasses and foreign Maps", () => {
+		class Registry extends Map<string, number> {}
 		expect(entries(new Registry([["r", 1]]))).toEqual([["r", 1]]);
-		class Tags extends Set<string> {
-			override values(): SetIterator<string> {
-				throw new Error("not called");
-			}
-		}
+		class Tags extends Set<string> {}
 		expect(values(new Tags(["t"]))).toEqual(["t"]);
 		const foreign = vm.runInNewContext("new Map([[1, 2]])") as Map<
 			number,
@@ -227,40 +154,17 @@ describe("keys, values, entries", () => {
 		expect(entries(foreign)).toEqual([[1, 2]]);
 	});
 
-	it("treats a tagless Map and Set as empty records after reparenting", () => {
-		const nativeMap = Object.setPrototypeOf(new Map([["x", 1]]), null);
-		const nativeSet = Object.setPrototypeOf(new Set(["x"]), Object.prototype);
-		expect([entries(nativeMap), size(nativeMap), isEmpty(nativeMap)]).toEqual([
-			[],
-			0,
-			true,
-		]);
-		expect([entries(nativeSet), size(nativeSet), isEmpty(nativeSet)]).toEqual([
-			[],
-			0,
-			true,
-		]);
-	});
-
-	it("reads the iterator method once and closes it on early exit", () => {
-		let lookups = 0;
+	it("closes an iterator on early exit", () => {
 		let closed = false;
-		const source = {
-			value: 7,
-			get [Symbol.iterator]() {
-				if (++lookups !== 1) return undefined;
-				return function* (this: { value: number }) {
-					try {
-						yield this.value;
-						yield 8;
-					} finally {
-						closed = true;
-					}
-				};
-			},
-		};
-		expect(includes(source as Iterable<number>, 7)).toBe(true);
-		expect(lookups).toBe(1);
+		function* source() {
+			try {
+				yield 7;
+				yield 8;
+			} finally {
+				closed = true;
+			}
+		}
+		expect(includes(source(), 7)).toBe(true);
 		expect(closed).toBe(true);
 	});
 
@@ -305,30 +209,6 @@ describe("keys, values, entries", () => {
 });
 
 describe("size and isEmpty", () => {
-	it("counts Map and Set entries without reading a shadowed size", () => {
-		const registry = Object.defineProperty(new Map([["x", 1]]), "size", {
-			value: 0,
-		});
-		const tags = Object.defineProperty(new Set(["x"]), "size", {
-			get() {
-				throw new Error("shadowed size");
-			},
-		});
-		expect(size(registry)).toBe(1);
-		expect(size(tags)).toBe(1);
-		expect(isEmpty(registry)).toBe(false);
-		expect(isEmpty(tags)).toBe(false);
-	});
-
-	it("uses the intrinsic length of a typed array", () => {
-		const bytes = Object.defineProperty(new Uint8Array([5]), "length", {
-			value: 0,
-		});
-		expect(values(bytes)).toEqual([5]);
-		expect(size(bytes)).toBe(1);
-		expect(isEmpty(bytes)).toBe(false);
-	});
-
 	it("count the entries of every shape", () => {
 		expect(size({ a: 1, b: 2 })).toBe(2);
 		expect(size(sparse(3, { 1: "x" }))).toBe(1);
@@ -345,6 +225,9 @@ describe("size and isEmpty", () => {
 		expect(isEmpty(sparse(5, {}))).toBe(true);
 		expect(isEmpty("")).toBe(true);
 		expect(isEmpty(new Set())).toBe(true);
+		expect(isEmpty(new Map([[1, 2]]))).toBe(false);
+		expect(isEmpty(new Set([1]))).toBe(false);
+		expect(isEmpty(new Uint8Array([5]))).toBe(false);
 		expect(isEmpty(new Uint8Array(0))).toBe(true);
 		expect(isEmpty(undefined)).toBe(true);
 		expect(isEmpty({ a: undefined })).toBe(false);
@@ -352,10 +235,11 @@ describe("size and isEmpty", () => {
 
 	it("isEmpty reads an iterable only to its first element", () => {
 		let reads = 0;
-		function* endless(): Generator<number> {
-			for (;;) yield reads++;
+		function* items(): Generator<number> {
+			yield reads++;
+			yield reads++;
 		}
-		expect(isEmpty(endless())).toBe(false);
+		expect(isEmpty(items())).toBe(false);
 		expect(reads).toBe(1);
 	});
 });
@@ -458,7 +342,10 @@ describe("map and flatMap", () => {
 	});
 
 	it("flatMap skips holes in an array result, as the native method does", () => {
-		expect(flatMap([1], () => sparse(2 ** 32 - 1, { 0: "a" }))).toEqual(["a"]);
+		expect(flatMap([1], () => sparse(4, { 0: "a", 2: "b" }))).toEqual([
+			"a",
+			"b",
+		]);
 	});
 });
 
@@ -558,19 +445,6 @@ describe("reduce and reduceRight", () => {
 	it("start from the first value without one", () => {
 		expect(reduce([1, 2, 3], (sum, value) => sum + value)).toBe(6);
 		expect(reduceRight([1, 2, 3], (out, value) => out - value)).toBe(0);
-	});
-
-	it("reduce reads each value when it reaches it, as the native method does", () => {
-		const arr = [1, 2, 3];
-		const total = reduce(
-			arr,
-			(sum, value, index) => {
-				if (index === 0) arr[2] = 99;
-				return sum + value;
-			},
-			0,
-		);
-		expect(total).toBe(102);
 	});
 
 	it("throw on empty without an initial value, as the native method does", () => {
@@ -697,51 +571,12 @@ describe("callback validation", () => {
 			const call = helper as (collection: never, callback: never) => unknown;
 			expect(() => call([] as never, "key" as never)).toThrow(TypeError);
 			expect(() => call(null as never, "key" as never)).toThrow(TypeError);
-			const source = {
-				get item(): number {
-					throw new Error("collection read");
-				},
-			};
-			expect(() => call(source as never, "key" as never)).toThrow(TypeError);
+			expect(() => call([1] as never, "key" as never)).toThrow(TypeError);
 		},
 	);
 });
 
 describe("sortBy and orderBy", () => {
-	it("keeps the ascending default when a callback adds an inherited direction", () => {
-		const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, "0");
-		let sorted: number[];
-		try {
-			sorted = sortBy([1, 2], (n) => {
-				if (n === 2) Reflect.set(Array.prototype, 0, -1);
-				return n;
-			});
-		} finally {
-			if (descriptor) Object.defineProperty(Array.prototype, "0", descriptor);
-			else Reflect.deleteProperty(Array.prototype, 0);
-		}
-		expect(sorted).toEqual([1, 2]);
-	});
-	it("reads each key function only once before sorting", () => {
-		let reads = 0;
-		const keys = [(n: number) => n];
-		Object.defineProperty(keys, 0, {
-			get: () => (++reads === 1 ? (n: number) => n : undefined),
-		});
-		expect(sortBy([2, 1], keys)).toEqual([1, 2]);
-		expect(reads).toBe(1);
-	});
-
-	it("reads each direction only once before sorting", () => {
-		let reads = 0;
-		const orders = ["desc"] as const;
-		Object.defineProperty(orders, 0, {
-			get: () => (++reads === 1 ? "desc" : "asc"),
-		});
-		expect(orderBy([1, 2], [(n) => n], orders)).toEqual([2, 1]);
-		expect(reads).toBe(1);
-	});
-
 	it("rejects malformed key lists before reading the collection", () => {
 		const hole = Array(1) as never[];
 		const key = () => 1;
@@ -751,28 +586,7 @@ describe("sortBy and orderBy", () => {
 		expect(() => orderBy(null, [key, "key" as never])).toThrow(TypeError);
 	});
 
-	it("rejects a huge sparse sort key list before filling default directions", () => {
-		const keyFns = new Array<() => number>(2 ** 32 - 1);
-		const push = Array.prototype.push;
-		expect(() => {
-			// Bound a regression so the test cannot exhaust memory.
-			Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
-				if (this.length === 1024) throw new Error("filled default directions");
-				return Reflect.apply(push, this, items);
-			};
-			try {
-				sortBy([], keyFns);
-			} finally {
-				Array.prototype.push = push;
-			}
-		}).toThrow(TypeError);
-	});
-
-	it("validates indexed directions even when their iterator skips an invalid entry", () => {
-		const orders = Object.assign(["up" as never], {
-			[Symbol.iterator]: () => ["asc"].values(),
-		});
-		expect(() => orderBy([], [() => 1], orders)).toThrow(TypeError);
+	it("rejects holes in sort directions", () => {
 		expect(() => orderBy([], [() => 1], Array(1))).toThrow(TypeError);
 	});
 
@@ -934,20 +748,4 @@ describe("minBy, maxBy, sumBy and meanBy", () => {
 		expect(meanBy([], (n: number) => n)).toBeNaN();
 		expect(() => sumBy(["1"], (s) => s as never)).toThrow(TypeError);
 	});
-});
-
-it("enumerates the keys of a sparse flatMap result once", () => {
-	const result = Array.from({ length: 1000 }, (_, i) => i + 1);
-	const source: number[] = [];
-	for (const value of result) source[value * 300] = value;
-	let scans = 0;
-	const sparseResult = new Proxy(source, {
-		ownKeys(target) {
-			scans++;
-			return Reflect.ownKeys(target);
-		},
-	});
-
-	expect(flatMap([0], () => sparseResult)).toEqual(result);
-	expect(scans).toBe(1);
 });

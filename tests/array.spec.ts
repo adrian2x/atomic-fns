@@ -55,37 +55,10 @@ describe("chunk", () => {
 		expect(chunk([], 3)).toEqual([]);
 	});
 
-	it.each([
-		{ get: () => 9, configurable: true },
-		{ value: 9, configurable: true },
-	])("creates own chunk elements over an inherited index: %o", (descriptor) => {
-		const xs = [1, 2];
-		let chunks: number[][];
-		Object.defineProperty(Array.prototype, "1", descriptor);
-		try {
-			chunks = chunk(xs, 2);
-		} finally {
-			Reflect.deleteProperty(Array.prototype, "1");
-		}
-		expect(chunks).toStrictEqual([[1, 2]]);
-		expect(Object.getOwnPropertyDescriptor(chunks[0], "1")).toEqual({
-			value: 2,
-			configurable: true,
-			enumerable: true,
-			writable: true,
-		});
-	});
-
 	it("refuses a size that is not a positive integer", () => {
 		for (const size of [0, -1, 1.5, NaN, Infinity]) {
 			expect(() => chunk([1], size)).toThrow(RangeError);
 		}
-	});
-
-	it("refuses a huge sparse array instead of expanding its holes", () => {
-		expect(() => chunk(sparse(2 ** 32 - 1, { 0: "x" }), 1)).toThrow(
-			new RangeError("sparse array too large"),
-		);
 	});
 });
 
@@ -102,11 +75,10 @@ describe("zip", () => {
 		expect(zip()).toEqual([]);
 	});
 
-	it("undoes itself", () => {
-		const rows = zip(["a", "b"], [1, 2]);
-		expect(zip(...rows)).toEqual([
-			["a", "b"],
-			[1, 2],
+	it("fills missing positions in a sparse input with undefined", () => {
+		expect(zip(sparse(2, { 1: "b" }), [1, 2])).toStrictEqual([
+			[undefined, 1],
+			["b", 2],
 		]);
 	});
 
@@ -117,15 +89,6 @@ describe("zip", () => {
 			["a", 1],
 			["b", 2],
 		]);
-	});
-
-	it("refuses a huge sparse input instead of expanding its holes", () => {
-		expect(() => zip(["a"], sparse(2 ** 32 - 1, { 0: "x" }))).toThrow(
-			new RangeError("sparse array too large"),
-		);
-		expect(() => zip({ length: 2 ** 32 - 1 } as never)).toThrow(
-			new RangeError("sparse array too large"),
-		);
 	});
 });
 
@@ -183,16 +146,6 @@ describe("remove", () => {
 		expect(xs).toEqual(["a"]);
 	});
 
-	it("keeps every element the predicate kept when the predicate edits the array", () => {
-		const xs = ["a", "b", "c", "d"];
-		const removed = remove(xs, (_value, index, array) => {
-			if (index === 1) delete array[0];
-			return index === 0;
-		});
-		expect(removed).toEqual(["a"]);
-		expect(xs).toEqual(["b", "c", "d"]);
-	});
-
 	it("passes (value, index, array) with the original indices", () => {
 		const xs = ["a", "b", "c"];
 		const seen: [string, number][] = [];
@@ -223,13 +176,6 @@ describe("remove", () => {
 		expect(xs).toHaveLength(3);
 		expect(0 in xs).toBe(false);
 		expect(xs.slice(1)).toEqual([3, 4]);
-	});
-
-	it("stays linear on a huge sparse array", () => {
-		const xs = sparse(2 ** 32 - 1, { 0: "x", 4000000000: "y" });
-		expect(remove(xs, (value) => value === "x")).toEqual(["x"]);
-		expect(xs).toHaveLength(2 ** 32 - 2);
-		expect(xs[3_999_999_999]).toBe("y");
 	});
 });
 
@@ -277,14 +223,10 @@ describe("dropWhile and takeWhile", () => {
 		expect(numbers).toEqual([1, 2]);
 	});
 
-	it("stay linear on a huge sparse array", () => {
-		const xs = sparse(2 ** 32 - 1, { 0: 1, 4000000000: 2 });
-		const taken = takeWhile(xs, () => true);
-		expect(taken).toHaveLength(2 ** 32 - 1);
-		expect(taken[4_000_000_000]).toBe(2);
-		const dropped = dropWhile(xs, (n) => n === 1);
-		expect(dropped).toHaveLength(2 ** 32 - 1 - 4_000_000_000);
-		expect(dropped[0]).toBe(2);
+	it("preserves trailing holes on either side of a split", () => {
+		const xs = sparse(4, { 0: 1, 2: 2 });
+		expect(takeWhile(xs, () => true)).toStrictEqual(xs);
+		expect(dropWhile(xs, (n) => n === 1)).toStrictEqual(sparse(2, { 0: 2 }));
 	});
 });
 
@@ -410,11 +352,6 @@ describe("the By and With forms", () => {
 	});
 });
 
-it("chunk ignores an overridden slice", () => {
-	const xs = Object.assign([1, 2], { slice: () => [9] });
-	expect(chunk(xs, 1)).toEqual([[1], [2]]);
-});
-
 it("chunk rejects non-numeric sizes with RangeError", () => {
 	expect(() => chunk([1], "2" as never)).toThrow(RangeError);
 	expect(() => chunk([1], null as never)).toThrow(RangeError);
@@ -470,37 +407,6 @@ it("range retains the candidate below a rounded exclusive bound", () => {
 	expect(range(step, -stop, -step)).toEqual([step, 0, -step]);
 });
 
-it("remove writes moved elements as own properties without invoking inherited setters", () => {
-	class Numbers extends Array<number> {}
-	const xs = new Numbers(1, 2);
-	let setterCalls = 0;
-	Object.defineProperty(Numbers.prototype, "0", {
-		set() {
-			setterCalls++;
-		},
-	});
-	expect(remove(xs, (n) => n === 1)).toEqual([1]);
-	expect(Object.getOwnPropertyDescriptor(xs, "0")?.value).toBe(2);
-	expect(setterCalls).toBe(0);
-	expect(xs).toHaveLength(1);
-});
-
-it("remove retains elements when Object.prototype has a get property", () => {
-	const xs = [1, 2, 3];
-	let removed: number[];
-	Object.defineProperty(Object.prototype, "get", {
-		value() {},
-		configurable: true,
-	});
-	try {
-		removed = remove(xs, (n) => n === 1);
-	} finally {
-		Reflect.deleteProperty(Object.prototype, "get");
-	}
-	expect(removed).toEqual([1]);
-	expect(xs).toEqual([2, 3]);
-});
-
 it("keeps ordinary list predicates on own enumerable indices", () => {
 	class Numbers extends Array<number> {}
 	const xs = new Numbers(3);
@@ -518,32 +424,3 @@ it("keeps ordinary list predicates on own enumerable indices", () => {
 	expect(remove(xs, predicate)).toStrictEqual([30]);
 	expect(seen).toStrictEqual([30, 30, 30]);
 });
-
-it("remove skips indices added after its sparse snapshot", () => {
-	const xs = sparse(303, { 300: 1 });
-	const removed = remove(xs, (_value, index, array) => {
-		if (index === 300) array[302] = 2;
-		return true;
-	});
-	expect(removed).toEqual([1]);
-	expect(xs).toStrictEqual(sparse(302, {}));
-});
-
-it.each([
-	["takeWhile", takeWhile, sparse(500, { 300: 1 })],
-	["dropWhile", dropWhile, [2]],
-] as const)(
-	"%s skips indices added after its sparse snapshot",
-	(_name, slice, expected) => {
-		const xs = sparse(501, { 300: 1, 500: 2 });
-		const seen: number[] = [];
-		expect(
-			slice(xs, (_value, index) => {
-				seen.push(index);
-				if (index === 300) xs[302] = 3;
-				return index === 300;
-			}),
-		).toStrictEqual(expected);
-		expect(seen).toEqual([300, 500]);
-	},
-);

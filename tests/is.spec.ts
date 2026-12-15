@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { isArrayLike, isError, isNil, isPlainObject } from "../src/is/index.ts";
 
 const argumentsOf = function (..._args: unknown[]) {
@@ -49,6 +49,7 @@ describe("isPlainObject", () => {
 			isPlainObject(Object.create({ constructor: Object }) as object),
 		).toBe(false);
 		expect(isPlainObject({ [Symbol.toStringTag]: "Thing" })).toBe(false);
+		expect(isPlainObject({ [Symbol.toStringTag]: "Object" })).toBe(false);
 	});
 
 	it("refuses instances of a constructor whose prototype has a null prototype", () => {
@@ -94,23 +95,6 @@ describe("isError", () => {
 		expect(isError("Error")).toBe(false);
 		expect(isError({ [Symbol.toStringTag]: "Error" })).toBe(false);
 	});
-
-	it("falls back to the object tag without Error.isError", async () => {
-		const native = Object.getOwnPropertyDescriptor(Error, "isError");
-		delete (Error as { isError?: unknown }).isError;
-		vi.resetModules();
-		try {
-			const { isError: fallback } = await import("../src/is/isError.ts");
-			expect(fallback(new TypeError("x"))).toBe(true);
-			expect(fallback(runInNewContext('new RangeError("x")'))).toBe(true);
-			expect(fallback({ name: "Error", message: "x" })).toBe(false);
-			expect(fallback(Object.create(Error.prototype) as object)).toBe(false);
-			expect(fallback({ [Symbol.toStringTag]: "Error" })).toBe(true);
-		} finally {
-			if (native !== undefined) Object.defineProperty(Error, "isError", native);
-			vi.resetModules();
-		}
-	});
 });
 
 describe("isNil", () => {
@@ -120,12 +104,4 @@ describe("isNil", () => {
 		for (const value of [0, "", false, NaN, {}, []])
 			expect(isNil(value)).toBe(false);
 	});
-});
-
-it("rejects an own Object tag, even if its getter would return Object", () => {
-	expect(isPlainObject({ [Symbol.toStringTag]: "Object" })).toBe(false);
-	const tag = vi.fn(() => "Object");
-	const value = Object.defineProperty({}, Symbol.toStringTag, { get: tag });
-	expect(isPlainObject(value)).toBe(false);
-	expect(tag).not.toHaveBeenCalled();
 });

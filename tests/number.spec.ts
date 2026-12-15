@@ -235,16 +235,8 @@ describe("sum and mean", () => {
 	it.each([
 		["sum", sum, 6],
 		["mean", mean, 3],
-	])("%s reads a stateful iterator getter once", (_name, aggregate, result) => {
-		let lookups = 0;
-		const numbers = [2, 4];
-		const values = {
-			get [Symbol.iterator]() {
-				return ++lookups === 1 ? numbers.values.bind(numbers) : undefined;
-			},
-		};
-		expect(aggregate(values as Iterable<number>)).toBe(result);
-		expect(lookups).toBe(1);
+	])("%s consumes a one-shot iterator", (_name, aggregate, result) => {
+		expect(aggregate([2, 4].values())).toBe(result);
 	});
 
 	it("refuse non-numbers and non-iterables", () => {

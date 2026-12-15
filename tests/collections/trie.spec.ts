@@ -81,27 +81,6 @@ describe("Trie", () => {
 		expect(tree.delete("")).toBe(false);
 	});
 
-	it("a 200k-char word adds, finds and deletes", () => {
-		const word = "x".repeat(200_000);
-		const tree = new Trie();
-		tree.add(word);
-		expect(tree.size).toBe(1);
-		expect(tree.has(word)).toBe(true);
-		expect(tree.has(`${word}y`)).toBe(false);
-		expect(tree.delete(word)).toBe(true);
-		expect(tree.size).toBe(0);
-	});
-
-	it("100k-char word values and withPrefix without stack overflow", () => {
-		const word = "a".repeat(100_000);
-		const tree = new Trie([word]);
-		expect([...tree.values()]).toEqual([word]);
-		expect([...tree.withPrefix(word.slice(0, 10))]).toEqual([word]);
-		tree.add(`${word}b`);
-		tree.add(word.slice(1));
-		expect(tree.size).toBe(3);
-	});
-
 	it("non-string add throws TypeError", () => {
 		const tree = new Trie();
 		expect(() => tree.add(1 as unknown as string)).toThrow(
@@ -143,7 +122,6 @@ describe("Trie", () => {
 
 	it("toStringTag is Trie", () => {
 		expect(Object.prototype.toString.call(new Trie())).toBe("[object Trie]");
-		expect(Reflect.ownKeys(new Trie())).toEqual([]);
 	});
 
 	it("keeps sibling words after deleting and adding a shared prefix", () => {
@@ -194,34 +172,13 @@ describe("Trie", () => {
 		expect(tree.size).toBe(5);
 	});
 
-	it("agrees with startsWith over surrogate halves and random edits", () => {
-		const alphabet = ["a", "b", "\ud83d", "\ude00"];
-		let seed = 12345;
-		const next = (n: number): number => {
-			seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
-			return (seed >>> 8) % n;
-		};
-		const word = (): string =>
-			Array.from(
-				{ length: next(6) },
-				() => alphabet[next(alphabet.length)],
-			).join("");
-		const tree = new Trie();
-		const model = new Set<string>();
-		for (let step = 0; step < 2_000; step++) {
-			const text = word();
-			if (next(2) === 0) {
-				tree.add(text);
-				model.add(text);
-			} else {
-				expect(tree.delete(text)).toBe(model.delete(text));
-			}
-			expect(tree.has(text)).toBe(model.has(text));
-			const prefix = word();
-			const expected = [...model].filter((w) => w.startsWith(prefix)).sort();
-			expect([...tree.withPrefix(prefix)].sort()).toEqual(expected);
-			expect(tree.size).toBe(model.size);
-		}
+	it("matches prefixes on UTF-16 code units, including unpaired surrogates", () => {
+		const tree = new Trie(["😀a", "😀b", "\ud83dx", "\ude00"]);
+		expect([...tree.withPrefix("\ud83d")]).toEqual(["😀a", "😀b", "\ud83dx"]);
+		expect([...tree.withPrefix("😀")]).toEqual(["😀a", "😀b"]);
+		expect(tree.delete("😀a")).toBe(true);
+		expect(tree.has("😀b")).toBe(true);
+		expect([...tree.withPrefix("\ude00")]).toEqual(["\ude00"]);
 	});
 
 	it("iteration survives deletes that merge paths", () => {

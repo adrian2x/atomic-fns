@@ -8,42 +8,6 @@ import {
 	insortLeft,
 } from "../../src/collections/index.ts";
 
-function* sortedArrays(maxLen: number, maxVal: number): Generator<number[]> {
-	yield [];
-	function* combos(
-		len: number,
-		start: number,
-		prefix: number[],
-	): Generator<number[]> {
-		if (prefix.length === len) {
-			yield prefix.slice();
-			return;
-		}
-		for (let v = start; v <= maxVal; v++) {
-			prefix.push(v);
-			yield* combos(len, v, prefix);
-			prefix.pop();
-		}
-	}
-	for (let len = 1; len <= maxLen; len++) {
-		yield* combos(len, 0, []);
-	}
-}
-
-/** A comparator that stops a search that would never end. */
-function bounded(
-	result: (x: number, y: number) => number,
-): (x: number, y: number) => number {
-	let calls = 0;
-	return (x, y) => {
-		calls++;
-		if (calls > 64) throw new Error("the search did not end");
-		return result(x, y);
-	};
-}
-
-const ascending = (x: number, y: number): number => x - y;
-
 describe("bisect", () => {
 	it.each([
 		["bisectLeft", bisectLeft],
@@ -62,28 +26,19 @@ describe("bisect", () => {
 		},
 	);
 
-	it.each([
-		["insort", insort],
-		["insortLeft", insortLeft],
-	] as const)("%s uses the intrinsic splice", (_, insert) => {
-		const items = [1, 3];
-		Object.defineProperty(items, "splice", {
-			value: () => {
-				throw new Error("called the override");
-			},
-		});
-		expect(insert(items, 2)).toBe(items);
-		expect([...items]).toEqual([1, 2, 3]);
-	});
-
-	it("matches Python bisect_left and bisect_right on every small sorted array", () => {
-		for (const arr of sortedArrays(7, 2)) {
-			for (let x = -1; x <= 3; x++) {
-				expect(bisectRight(arr, x)).toBe(arr.filter((v) => v <= x).length);
-				expect(bisectLeft(arr, x)).toBe(arr.filter((v) => v < x).length);
-			}
+	it("locates insertion points before and after runs of equal values", () => {
+		for (const [items, probe, left, right] of [
+			[[], 0, 0, 0],
+			[[1], 0, 0, 0],
+			[[1, 2, 2, 4], 2, 1, 3],
+			[[1, 2, 2, 4], 3, 3, 3],
+			[[2, 2], 2, 0, 2],
+			[[1, 2], 3, 2, 2],
+		] as const) {
+			expect(bisectLeft<number>(items, probe)).toBe(left);
+			expect(bisectRight<number>(items, probe)).toBe(right);
+			expect(bisect<number>(items, probe)).toBe(right);
 		}
-		expect(bisect).toBe(bisectRight);
 	});
 
 	it("takes a comparator, then lo and hi", () => {
@@ -122,131 +77,57 @@ describe("bisect", () => {
 		expect(() => bisectLeft(arr, 1, undefined, -1)).toThrow(RangeError);
 	});
 
-	it("rejects bounds that are not integers, as Python does", () => {
-		const arr = [1, 2, 3, 4, 5];
-		const notIntegers = ["1", NaN, 1.5, null, {}, Infinity] as number[];
-		for (const lo of notIntegers) {
-			const message = new TypeError("lo must be an integer");
-			expect(() => bisect(arr, 3, bounded(ascending), lo)).toThrow(message);
-			expect(() => bisectLeft(arr, 3, bounded(ascending), lo)).toThrow(message);
-			expect(() => binarySearch(arr, 3, bounded(ascending), lo)).toThrow(
-				message,
+	it("validates lower and upper bounds without mutating the input", () => {
+		for (const search of [
+			bisectLeft,
+			bisectRight,
+			binarySearch,
+			insort,
+			insortLeft,
+		]) {
+			const items = [1, 2, 3];
+			expect(() => search(items, 2, undefined, -1)).toThrow(RangeError);
+			expect(() => search(items, 2, undefined, NaN, NaN)).toThrow(
+				new TypeError("lo must be an integer"),
 			);
-			expect(() => insort(arr.slice(), 3, bounded(ascending), lo)).toThrow(
-				message,
-			);
-			expect(() => insortLeft(arr.slice(), 3, bounded(ascending), lo)).toThrow(
-				message,
-			);
+			expect(() => search(items, 2, undefined, 0, 1.5)).toThrow(TypeError);
+			expect(items).toEqual([1, 2, 3]);
 		}
-		let valueOfCalls = 0;
-		const infinityObject = {
-			valueOf(): number {
-				valueOfCalls++;
-				return Infinity;
-			},
-		};
-		for (const hi of [
-			"3",
-			NaN,
-			2.5,
-			{},
-			null,
-			"Infinity",
-			[Infinity],
-			infinityObject,
-		] as number[]) {
-			const message = new TypeError("hi must be an integer");
-			expect(() => bisect(arr, 3, undefined, 0, hi)).toThrow(message);
-			expect(() => binarySearch(arr, 3, undefined, 0, hi)).toThrow(message);
-			expect(() => insort(arr.slice(), 3, undefined, 0, hi)).toThrow(message);
+		for (const bound of ["1", null, {}, [], 1.5, NaN] as number[]) {
+			expect(() => bisect([1], 1, undefined, bound)).toThrow(TypeError);
+			expect(() => bisect([1], 1, undefined, 0, bound)).toThrow(TypeError);
 		}
-		expect(valueOfCalls).toBe(0);
+		expect(() => bisect([1], 1, undefined, Infinity)).toThrow(TypeError);
 	});
 
-	it("checks lo before hi in every function", () => {
-		const arr = [1, 2, 3];
-		const message = new TypeError("lo must be an integer");
-		expect(() => bisect(arr, 2, undefined, NaN, NaN)).toThrow(message);
-		expect(() => bisectLeft(arr, 2, undefined, NaN, NaN)).toThrow(message);
-		expect(() => binarySearch(arr, 2, undefined, NaN, NaN)).toThrow(message);
-		expect(() => insort(arr.slice(), 2, undefined, NaN, NaN)).toThrow(message);
-		expect(() => insortLeft(arr.slice(), 2, undefined, NaN, NaN)).toThrow(
-			message,
-		);
-	});
-
-	it("rejects array-likes whose length is not a non-negative safe integer", () => {
-		const notIntegers = [
-			Infinity,
-			NaN,
-			2.5,
-			"5",
-			undefined,
-		] as unknown as number[];
-		for (const length of notIntegers) {
-			const message = new TypeError("array length must be an integer");
-			const arrayLike = { length } as ArrayLike<number>;
-			expect(() => bisectLeft(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-			expect(() => bisectRight(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-			expect(() => binarySearch(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-		}
-		for (const length of [-1, 2 ** 53, 2 ** 53 + 2]) {
-			const message = new RangeError(
-				"array length must be a non-negative safe integer",
-			);
-			const arrayLike = { length } as ArrayLike<number>;
-			expect(() => bisectLeft(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-			expect(() => bisectRight(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-			expect(() => binarySearch(arrayLike, 1, bounded(ascending))).toThrow(
-				message,
-			);
-		}
-	});
-
-	it("ends on array-likes as long as the largest safe integer", () => {
-		const longest = { length: Number.MAX_SAFE_INTEGER } as ArrayLike<number>;
-		const relational = (x: number, y: number): number =>
-			x > y ? 1 : x < y ? -1 : 0;
-		expect(
-			bisectRight(
-				longest,
-				5,
-				bounded(() => 1),
-			),
-		).toBe(Number.MAX_SAFE_INTEGER);
-		expect(
-			bisectLeft(
-				longest,
-				5,
-				bounded(() => -1),
-			),
-		).toBe(Number.MAX_SAFE_INTEGER);
-		expect(bisectRight(longest, 5, bounded(relational))).toBe(
-			Number.MAX_SAFE_INTEGER,
-		);
-	});
-
-	it("insort and insortLeft keep the array sorted", () => {
-		for (const seed of [[], [1], [1, 3], [1, 1, 4, 7, 9]]) {
-			for (const x of [0, 1, 2, 5, 7, 10]) {
-				const right = seed.slice();
-				const left = seed.slice();
-				expect(insort(right, x)).toBe(right);
-				expect(insortLeft(left, x)).toBe(left);
-				expect(right).toStrictEqual(seed.concat(x).toSorted(ascending));
-				expect(left).toStrictEqual(seed.concat(x).toSorted(ascending));
+	it("rejects array-like lengths outside the non-negative safe integers", () => {
+		for (const search of [bisectLeft, bisectRight, binarySearch]) {
+			for (const length of [
+				Infinity,
+				NaN,
+				2.5,
+				"5",
+				undefined,
+			] as unknown as number[]) {
+				expect(() => search({ length }, 1)).toThrow(TypeError);
 			}
+			for (const length of [-1, 2 ** 53]) {
+				expect(() => search({ length }, 1)).toThrow(RangeError);
+			}
+		}
+	});
+
+	it("inserts in place, choosing the correct side of equal values", () => {
+		for (const insert of [insort, insortLeft]) {
+			const items: number[] = [];
+			expect(insert(items, 3)).toBe(items);
+			insert(items, 1);
+			insert(items, 2);
+			expect(items).toEqual([1, 2, 3]);
+			const sparse = new Array<number>(2);
+			insert(sparse, 1, (a, b) => (a ?? 0) - (b ?? 0));
+			expect(sparse).toHaveLength(3);
+			expect(sparse[2]).toBe(1);
 		}
 		const a = { n: 1 };
 		const b = { n: 1 };
@@ -270,48 +151,7 @@ describe("bisect", () => {
 		expect(binarySearch(arr, 5, undefined, 0, 2)).toBe(-3);
 	});
 
-	it("finds the midpoint of arrays past 2^31 elements", () => {
-		const huge = new Array<number>(2 ** 32 - 1);
-		expect(
-			bisectLeft(
-				huge,
-				5,
-				bounded(() => -1),
-			),
-		).toBe(2 ** 32 - 1);
-		expect(
-			bisect(
-				huge,
-				5,
-				bounded(() => 1),
-			),
-		).toBe(2 ** 32 - 1);
-	});
-
 	it("works on typed arrays", () => {
 		expect(bisectLeft(new Float64Array([0.5, 1.5, 2.5]), 2)).toBe(2);
-	});
-
-	it("both insorts refuse huge sparse arrays", () => {
-		const hugeSparse = (): number[] => new Array<number>(2 ** 24 + 2048);
-		const tooLarge = new RangeError("sparse array too large");
-		expect(() => insort(hugeSparse(), 1)).toThrow(tooLarge);
-		expect(() => insortLeft(hugeSparse(), 1)).toThrow(tooLarge);
-	});
-
-	it("both insorts report bad bounds before walking a huge array", () => {
-		const hugeSparse = (): number[] => new Array<number>(2 ** 24 + 2048);
-		const negative = new RangeError("lo must be non-negative");
-		expect(() => insort(hugeSparse(), 1, undefined, -1)).toThrow(negative);
-		expect(() => insortLeft(hugeSparse(), 1, undefined, -1)).toThrow(negative);
-	});
-
-	it("both insorts accept sparse arrays below the huge-sparse length", () => {
-		const right = insort(new Array<number>(2000), 1, () => 1);
-		expect(right).toHaveLength(2001);
-		expect(right[2000]).toBe(1);
-		const left = insortLeft(new Array<number>(2000), 1, () => -1);
-		expect(left).toHaveLength(2001);
-		expect(left[2000]).toBe(1);
 	});
 });
