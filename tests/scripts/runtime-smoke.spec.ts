@@ -7,13 +7,20 @@ test("the CI Deno smoke step gates the workflow", () => {
 		new URL("../../.github/workflows/check.yml", import.meta.url),
 		"utf8",
 	);
-	const step = workflow.match(
+	const runtime = workflow.match(/^ {2}runtime:\n(?: {4}[^\n]*\n)+/m)?.[0];
+	expect(runtime).not.toContain("continue-on-error:");
+	const step = runtime?.match(
 		/^ {6}- name: Verify Deno .+\n(?: {8}[^\n]*\n)+/m,
 	)?.[0];
-	expect(step).toContain(
-		"node_modules/.bin/deno run tests/scripts/runtime-smoke.mjs",
-	);
+	expect(step).toContain("if: matrix.tier == 'minimum'");
+	expect(step).toContain("node_modules/.bin/deno task smoke");
 	expect(step).not.toContain("continue-on-error:");
+	const latest = runtime?.match(
+		/^ {6}- name: Verify latest Deno\n(?: {8}[^\n]*\n)+/m,
+	)?.[0];
+	expect(latest).toContain("if: matrix.tier == 'latest'");
+	expect(latest).toMatch(/^ +deno run tests\/scripts\/runtime-smoke\.mjs$/m);
+	expect(latest).not.toContain("continue-on-error:");
 });
 
 test("the browser smoke runner reports failure after trying every engine", () => {
@@ -27,7 +34,7 @@ test("the browser smoke runner reports failure after trying every engine", () =>
 			return {
 				name: () => name,
 				launch: async () => ({
-					newPage: async () => ({ goto: async () => {}, evaluate: async () => {} }),
+					newPage: async () => ({ goto: async () => {}, evaluate: async () => {}, route: async () => {} }),
 					close: async () => {},
 				}),
 			};

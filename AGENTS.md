@@ -23,11 +23,12 @@ npm run typecheck
 
 ## API and runtime rules
 
-Read [docs/design.md](docs/design.md#rules) before changing an API. The
-supported runtimes are the minimums in `package.json` engines. Assume their
-APIs exist and call them directly: no feature detection, fallbacks or
-polyfills. When a supported runtime lacks a native API, ship one
-implementation that matches native behavior where it exists.
+Read [docs/design.md](docs/design.md#rules) before changing an API.
+See `engines` in [package.json](package.json) for supported server runtimes
+and the [README](README.md#install-and-import) for browser support.
+Call native APIs directly without feature detection. If any supported
+runtime lacks an API, ship our own implementation for all runtimes
+and match native behavior.
 Keep library code free of runtime dependencies and `node:*` imports.
 
 Follow platform semantics for callbacks, ordering and errors. Use

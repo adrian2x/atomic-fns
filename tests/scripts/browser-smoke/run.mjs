@@ -5,19 +5,35 @@ import { chromium, firefox, webkit } from "playwright";
 
 const root = new URL("../../../", import.meta.url);
 const fixture = "/tests/scripts/runtime-smoke.mjs";
+const isolatedFixture = "/tests/scripts/browser-smoke/shared-buffer.mjs";
 const server = createServer(async (request, response) => {
 	const path = request.url;
-	if (path === "/") {
+	const isolated = path === "/isolated/" || path === "/isolated/worker.js";
+	if (isolated) {
+		response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+		response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+	}
+	if (path === "/" || path === "/isolated/") {
 		response.setHeader("Content-Type", "text/html");
 		response.end("<!doctype html><title>atomic-fns smoke test</title>");
 		return;
 	}
 	response.setHeader("Content-Type", "text/javascript");
-	if (path === "/worker.js") {
-		response.end(`import "${fixture}"; postMessage("ok");`);
+	if (path === "/worker.js" || path === "/isolated/worker.js") {
+		response.end(`
+			import "${isolated ? isolatedFixture : fixture}";
+			if (crossOriginIsolated !== ${isolated})
+				throw new Error("Unexpected worker isolation state");
+			postMessage("ok");
+		`);
 		return;
 	}
-	if (path === fixture || /^\/dist\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path)) {
+	if (
+		path === fixture ||
+		path === isolatedFixture ||
+		/^\/dist\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path)
+	) {
+		response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
 		try {
 			response.end(await readFile(new URL(path.slice(1), root)));
 			return;
@@ -29,32 +45,65 @@ const server = createServer(async (request, response) => {
 });
 server.listen(0, "127.0.0.1");
 
+async function smokePage(page, url, path, isolated) {
+	await page.goto(url);
+	await page.evaluate(
+		async ({ path, isolated }) => {
+			if (crossOriginIsolated !== isolated)
+				throw new Error("Unexpected page isolation state");
+			await import(path);
+		},
+		{ path, isolated },
+	);
+	await page.evaluate(() => {
+		return new Promise((resolve, reject) => {
+			const worker = new Worker("./worker.js", { type: "module" });
+			const timer = setTimeout(() => {
+				worker.terminate();
+				reject(new Error("Worker smoke test timed out"));
+			}, 10_000);
+			worker.onmessage = ({ data }) => {
+				clearTimeout(timer);
+				worker.terminate();
+				if (data === "ok") resolve();
+				else reject(new Error(`Unexpected worker response: ${data}`));
+			};
+			worker.onerror = ({ message }) => {
+				clearTimeout(timer);
+				worker.terminate();
+				reject(new Error(message || "Worker smoke test failed"));
+			};
+		});
+	});
+}
+
+async function smokeHttpUuid(page, url) {
+	// Loopback is trustworthy even over HTTP. Serve the same build at an ordinary origin.
+	await page.route("http://atomic.test/**", async (route) => {
+		const { pathname } = new URL(route.request().url());
+		const response = await route.fetch({ url: url + pathname });
+		await route.fulfill({ response });
+	});
+	await page.goto("http://atomic.test/");
+	await page.evaluate(async () => {
+		if (isSecureContext) throw new Error("Expected an insecure HTTP page");
+		const { uuid } = await import("/dist/index.js");
+		if (
+			!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
+				uuid(),
+			)
+		)
+			throw new Error("Expected a v4 UUID over HTTP");
+	});
+}
+
 async function smoke(engine, url) {
 	const browser = await engine.launch();
 	try {
 		const page = await browser.newPage();
-		await page.goto(url);
-		await page.evaluate((path) => import(path), fixture);
-		await page.evaluate(() => {
-			return new Promise((resolve, reject) => {
-				const worker = new Worker("/worker.js", { type: "module" });
-				const timer = setTimeout(() => {
-					worker.terminate();
-					reject(new Error("Worker smoke test timed out"));
-				}, 10_000);
-				worker.onmessage = ({ data }) => {
-					clearTimeout(timer);
-					worker.terminate();
-					if (data === "ok") resolve();
-					else reject(new Error(`Unexpected worker response: ${data}`));
-				};
-				worker.onerror = ({ message }) => {
-					clearTimeout(timer);
-					worker.terminate();
-					reject(new Error(message || "Worker smoke test failed"));
-				};
-			});
-		});
+		await smokePage(page, url, fixture, false);
+		await smokePage(page, `${url}/isolated/`, isolatedFixture, true);
+		await smokeHttpUuid(page, url);
 		console.log(`${engine.name()} page and worker smoke passed`);
 	} finally {
 		await browser.close();

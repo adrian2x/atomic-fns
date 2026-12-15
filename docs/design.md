@@ -10,11 +10,11 @@ Every export is available from both the root (`import { Decimal, keys, Heap } fr
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
 | `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash`, `atomic-fns/encoding`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs, hashing, encoding and type checks |
 
-Supported runtimes: Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at Baseline and workers. Published types support TypeScript 6.0 and later.
+For security fixes, 2.2 requires Node `>=26.15.0`, Deno 2.9.9 or later, or Bun 1.4.5 or later. Node 24 support ends with this change. Browser pages and workers need Baseline Newly available features through December 15, 2026. Shared memory requires cross-origin isolation. Published types support TypeScript 6.0 and later.
 
 ## Rules
 
-1. **The platform first.** A helper exists only when no single native call does the same job in every supported runtime: browsers at Baseline, Node `^24.22.3 || >=26.13.1`, Deno, Bun and workers. When the platform ships the feature everywhere, the helper is deleted. When a runtime lacks the feature, the helper uses the native API where available and a portable fallback elsewhere; the fallback is removed once every supported runtime supports it. Code uses only portable primitives (`crypto.getRandomValues`, `crypto.subtle`, `TextEncoder`, `Intl`) and never `node:*` imports.
+1. **The platform first.** Use a native operation directly when it matches the helper's contract across all supported runtimes. Otherwise, use one portable implementation that preserves the supported inputs and results. The library uses no `node:*` imports.
 2. **Lodash names and intent, platform semantics.** A helper that replaces a lodash function keeps its name and purpose. Its parameters and edge cases follow the platform and the objects it operates on, rather than lodash's quirks: callbacks receive `(value, key, collection)` as in `Map.prototype.forEach`, equality uses SameValueZero as in `Map`, `Set` and `includes`, ordering follows `toSorted`, and errors are native. 100% lodash compatibility is not a goal. Lodash's iteratee shorthands (`'name'`, `{ active: true }`, `['a', 1]`) are not supported; every callback is a function.
 3. **No protocol.** There are no symbols, no `Comparable`, `Equatable` or `Rank` interfaces, no operator functions (`compare`, `eq`, `add`, ...), and no duck-typed method dispatch. Code never calls a method it did not define on a value it receives. Two helpers call methods by contract because that is what the caller asks for: `stableStringify` calls a value's own or inherited `toJSON` with its key, as `JSON.stringify` does, and `memoize` calls its `resolver` and the `has`, `get` and `set` methods of its replaceable `cache`.
 4. **Ordering is a parameter.** Sorted structures and `bisect` take a comparator `(a, b) => number`, and key helpers (`sortBy`, `orderBy`, `minBy`, `maxBy`) take key functions. The default comparator orders primitives only: numbers (NaN throws), bigints (compared exactly with numbers) and strings (by UTF-16 code units, as `<` does). In key helpers, `null` and `undefined` keys sort last. Anything else throws a `TypeError` asking for a comparator. Sorted structures treat `compare(a, b) === 0` as the same key.
@@ -90,7 +90,7 @@ The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampli
 
 ### `atomic-fns/id`
 
-`uniqueId()`, `uuid()` (v4, using `crypto.randomUUID` when available or `crypto.getRandomValues` in insecure contexts), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
+`uniqueId()`, `uuid()` (v4), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`. `uuid()` works on ordinary HTTP pages. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
 
 `uuidv7` preserves creation order within one module instance, including through clock rollback. Sequence exhaustion advances the timestamp by a millisecond. A timestamp above the unsigned 48-bit limit throws `RangeError` before updating the ordering state.
 
@@ -98,15 +98,15 @@ The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampli
 
 `hashString(str)` (FNV-1a 32-bit), `hash(value)` (structural and consistent with `isEqual`: `isEqual(a, b)` implies `hash(a) === hash(b)`), `stableStringify(value)` (sorted keys; throws `TypeError` on cycles and bigints, as `JSON.stringify` does) and `digest(algorithm, data)` (hex string over `crypto.subtle`; throws `TypeError` when `crypto.subtle` is missing).
 
-Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
+In browser pages and workers, `digest()` requires a secure context. Array equality and hashing use the same indexed values. A hole equals `undefined` at the same index.
 
 ### `atomic-fns/encoding`
 
-The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The decoders return bytes and throw SyntaxError for malformed text. The helpers use native Uint8Array codecs where available and portable fallbacks elsewhere.
+The encoders accept buffers, views and UTF-8 strings, and Base64 supports the base64url alphabet. The decoders return bytes and throw SyntaxError for malformed text.
 
 ### `atomic-fns/is`
 
-`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). `isError` uses `Error.isError` where available. Its object-tag fallback can accept a spoofed error tag and misses `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
+`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). Object-tag checks in `isError` can accept a spoofed error tag and miss `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
 
 ## `atomic-fns/decimal`
 
@@ -124,6 +124,6 @@ This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with r
 
 - One package: the root `package.json` defines the npm name and exports, and the root `deno.json` defines the JSR name and exports. `src/<area>/` holds each subpath, `src/index.ts` exports everything from the root, and `tests/` mirrors `src/`.
 - One Biome config, one `tsconfig.json` with `tsconfig.build.json` for the build, and one vitest config for `tests/**/*.spec.ts`.
-- The build targets ES2024. CI checks Node 24.22.3, Node 26.13.1 and the latest Node 26.x, tests packed consumers on TypeScript 6.0.3 and 7.0.2, and smoke-tests Deno 2.9.6, the latest Bun, and Chromium, Firefox and WebKit pages and dedicated workers.
+- The build targets ES2024. CI checks Node 26.15.0 and the latest Node 26 release and tests packed consumers on TypeScript 6.0.3 and 7.0.2. Required smoke tests cover both Node releases, Deno 2.9.9, Bun 1.4.5 and the latest Deno and Bun releases. Chromium, Firefox and WebKit run the tests in pages and dedicated workers with and without cross-origin isolation.
 - A GitHub release tagged `v<version>` publishes the package to npm with trusted publishing and to JSR.
 - `atomic-fns` 1.x lives on the `1.x` branch.
