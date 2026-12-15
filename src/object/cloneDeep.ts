@@ -4,25 +4,20 @@ import {
 	isSharedBuffer,
 	mapEntries,
 	nativeTag,
+	readWrapper,
 	regexpFlags,
 	regexpSource,
 	setValues,
-	SharedBuffer,
-	sharedArrayBufferGrowable,
-	sharedArrayBufferMaxByteLength,
+	sharedBufferIntrinsics,
 	typedArrayName,
 	viewBuffer,
 	viewByteLength,
 	viewByteOffset,
 } from "../internal/intrinsics.ts";
 import { isEnumerable } from "../internal/keys.ts";
-import { bytesOf, kindOf, unbox } from "../internal/kind.ts";
-import {
-	growArray,
-	isCanonicalArrayIndex,
-	walkArrayIndices,
-} from "../internal/sparse.ts";
-import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
+import { bytesOf } from "../internal/kind.ts";
+import { isObjectPrototype } from "../internal/objectPrototype.ts";
+import { growArray, isCanonicalArrayIndex } from "../internal/sparse.ts";
 
 interface Copies extends Map<object, unknown> {
 	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
@@ -51,30 +46,14 @@ const VIEW_CONSTRUCTORS = new Map<string, TypedArrayConstructor>([
 	["Uint16Array", Uint16Array],
 	["Int32Array", Int32Array],
 	["Uint32Array", Uint32Array],
+	["Float16Array", Float16Array],
 	["Float32Array", Float32Array],
 	["Float64Array", Float64Array],
 	["BigInt64Array", BigInt64Array],
 	["BigUint64Array", BigUint64Array],
 ]);
-if (typeof Float16Array === "function") {
-	VIEW_CONSTRUCTORS.set("Float16Array", Float16Array);
-}
-
-/** Which own enumerable keys {@link copyKeys} copies besides symbols. */
-type StringKeys = "all" | "non-index" | "none";
 
 function defineValue(out: object, key: PropertyKey, value: unknown): void {
-	const proto: unknown = Object.getPrototypeOf(out);
-	// Only an ordinary prototype chain lets `in` rule out setters without running proxy traps.
-	if (
-		(proto === null ||
-			proto === Object.prototype ||
-			proto === Array.prototype) &&
-		!(key in out)
-	) {
-		(out as Record<PropertyKey, unknown>)[key] = value;
-		return;
-	}
 	Object.defineProperty(out, key, {
 		value,
 		enumerable: true,
@@ -87,12 +66,11 @@ function copyKeys(
 	src: object,
 	out: object,
 	copies: Copies,
-	strings: StringKeys,
+	strings: "all" | "none" = "all",
 ): void {
 	const record = src as Record<PropertyKey, unknown>;
-	if (strings !== "none") {
+	if (strings === "all") {
 		for (const key of Object.keys(src)) {
-			if (strings === "non-index" && isCanonicalArrayIndex(key)) continue;
 			defineValue(out, key, cloneValue(record[key], copies));
 		}
 	}
@@ -112,26 +90,94 @@ function finish<T extends object>(
 	src: object,
 	out: T,
 	copies: Copies,
-	strings: StringKeys,
+	strings: "all" | "none" = "all",
 ): T {
 	copies.set(src, out);
 	copyKeys(src, out, copies, strings);
 	return out;
 }
 
-function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
+// Only the root can defer creating the map until the first object-valued property.
+function rootCopies(src: object, out: object): Copies {
+	return new Map<object, unknown>().set(src, out);
+}
+
+function cloneRecordKeys(
+	src: Record<string, unknown>,
+	proto: object | null,
+	copies?: Copies,
+): object {
+	if (proto !== null && !isObjectPrototype(proto)) return src;
+	// Install any prototype after writing so even __proto__ becomes own data.
+	const out = Object.create(null) as Record<string, unknown>;
+	copies?.set(src, out);
+	const keys = Object.keys(src);
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
+		let value = src[key];
+		if (typeof value === "object" && value !== null) {
+			copies ??= rootCopies(src, out);
+			value = cloneObject(value, copies);
+		}
+		out[key] = value;
+	}
+	if (proto !== null) Object.setPrototypeOf(out, proto);
+	return out;
+}
+
+function cloneLargeArray(src: unknown[], copies: Copies): unknown[] {
+	const out: unknown[] = [];
+	copies.set(src, out);
+	// Own indices precede length, including non-enumerable indices.
+	const keys = Object.getOwnPropertyNames(src);
+	let i = 0;
+	while (i < keys.length && isCanonicalArrayIndex(keys[i])) {
+		const index = Number(keys[i++]);
+		out[index] = cloneValue(src[index], copies);
+	}
+	if (out.length < src.length) growArray(out, src.length, i);
+	return withPrototype(out, src);
+}
+
+function cloneArray(src: unknown[], copies?: Copies): unknown[] {
+	const length = src.length;
+	// Bound both allocation and work for sparse arrays with an untrusted length.
+	if (length > 2 ** 20) return cloneLargeArray(src, copies ?? new Map());
+	// Fill the array before installing a subclass prototype that might have setters.
+	const out = new Array<unknown>(length);
+	copies?.set(src, out);
+	for (let i = length - 1; i >= 0; i--) {
+		let value = src[i];
+		if (typeof value === "object" && value !== null) {
+			copies ??= rootCopies(src, out);
+			value = cloneObject(value, copies);
+		}
+		out[i] = value;
+	}
+	const proto = Object.getPrototypeOf(src) as object | null;
+	if (proto !== Array.prototype) Object.setPrototypeOf(out, proto);
+	return out;
+}
+
+function cloneBuffer(
+	src: ArrayBufferLike,
+	copies: Copies,
+	verifiedTag?: string,
+): ArrayBufferLike {
 	const buffers = (copies.buffers ??= new Map());
 	const known = buffers.get(src);
 	if (known !== undefined) return known;
+	const tag = verifiedTag ?? nativeTag(src);
+	const shared = tag === "[object SharedArrayBuffer]";
+	const tagged = shared || tag === "[object ArrayBuffer]";
 	const bytes = bytesOf(src);
 	const length = bytes.length;
 	let out: ArrayBuffer | SharedArrayBuffer;
-	if (SharedBuffer !== undefined && isSharedBuffer(src)) {
+	if (shared || (!tagged && isSharedBuffer(src))) {
+		const { SharedBuffer, growable, maxByteLength } = sharedBufferIntrinsics();
 		out = new SharedBuffer(
 			length,
-			sharedArrayBufferGrowable?.(src)
-				? { maxByteLength: sharedArrayBufferMaxByteLength?.(src) }
-				: undefined,
+			growable(src) ? { maxByteLength: maxByteLength(src) } : undefined,
 		);
 	} else {
 		out = new ArrayBuffer(
@@ -146,10 +192,7 @@ function cloneBuffer(src: ArrayBufferLike, copies: Copies): ArrayBufferLike {
 	withPrototype(out, src);
 	buffers.set(src, out);
 	// An untagged buffer is a record when reached directly, so only a tagged one shares this copy.
-	const tag = nativeTag(src);
-	return tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]"
-		? finish(src, out, copies, "all")
-		: out;
+	return tagged ? finish(src, out, copies) : out;
 }
 
 function cloneView(src: ArrayBufferView, copies: Copies): unknown {
@@ -185,107 +228,119 @@ function cloneView(src: ArrayBufferView, copies: Copies): unknown {
 	return finish(src, withPrototype(out, src), copies, "none");
 }
 
-function cloneValue(value: unknown, copies: Copies): unknown {
-	if (value === null || typeof value !== "object") return value;
-	const known = copies.get(value);
+function cloneValue(value: unknown, copies?: Copies): unknown {
+	return typeof value === "object" && value !== null
+		? cloneObject(value, copies)
+		: value;
+}
+
+function cloneObject(src: object, copies?: Copies): unknown {
+	const known = copies?.get(src);
 	if (known !== undefined) return known;
-	const src = value;
-	enterDepth();
-	try {
-		switch (kindOf(src)) {
-			case "plain":
-				return finish(
-					src,
-					Object.create(Object.getPrototypeOf(src) as object | null),
-					copies,
-					"all",
-				);
-			case "array": {
-				const list = src as unknown[];
-				const out = withPrototype([] as unknown[], src);
-				copies.set(src, out);
-				const length = list.length;
-				walkArrayIndices(list, (event) => {
-					if (event.kind === "index")
-						defineValue(
-							out,
-							event.index,
-							cloneValue(list[event.index], copies),
-						);
-				});
-				if (out.length < length)
-					growArray(out, length, Object.keys(out).length);
-				copyKeys(src, out, copies, "non-index");
-				return out;
-			}
-			case "map": {
-				const out = withPrototype(new Map<unknown, unknown>(), src);
-				copies.set(src, out);
-				for (const [key, value] of mapEntries.call(src) as MapIterator<
-					[unknown, unknown]
-				>) {
-					mapSet.call(out, key, cloneValue(value, copies));
-				}
-				copyKeys(src, out, copies, "all");
-				return out;
-			}
-			case "set": {
-				const out = withPrototype(new Set<unknown>(), src);
-				copies.set(src, out);
-				for (const value of setValues.call(src) as SetIterator<unknown>) {
-					setAdd.call(out, cloneValue(value, copies));
-				}
-				copyKeys(src, out, copies, "all");
-				return out;
-			}
-			case "date":
-				return finish(
-					src,
-					withPrototype(new Date(dateTime.call(src)), src),
-					copies,
-					"all",
-				);
-			case "regexp": {
-				const re = src as RegExp;
-				const out = withPrototype(
-					new RegExp(regexpSource(re), regexpFlags(re)),
-					src,
-				);
-				copies.set(src, out);
-				out.lastIndex = cloneValue(re.lastIndex, copies) as number;
-				return finish(src, out, copies, "all");
-			}
-			case "buffer":
-				return cloneBuffer(src as ArrayBuffer | SharedArrayBuffer, copies);
-			case "view":
-				return cloneView(src as ArrayBufferView, copies);
-			case "boxed": {
-				const primitive = unbox(src);
-				const out = withPrototype(Object(primitive) as object, src);
-				// A String wrapper lists one index key per character; only its symbol keys are copied.
-				return finish(
-					src,
-					out,
-					copies,
-					typeof primitive === "string" ? "none" : "all",
-				);
-			}
-			default:
-				return src;
+	const tag = nativeTag(src);
+	if (tag === "[object Array]") return cloneArray(src as unknown[], copies);
+	if (tag === null) return src;
+	if (tag !== "[object Object]") {
+		return cloneNative(src, tag, copies ?? new Map());
+	}
+
+	const proto = Object.getPrototypeOf(src) as object | null;
+	const record = src as Record<string, unknown>;
+	// Spread reads enumerable symbols, so rule them out before reading any values.
+	if (
+		proto !== Object.prototype ||
+		Object.getOwnPropertySymbols(src).length !== 0
+	) {
+		return cloneRecordKeys(record, proto, copies);
+	}
+	const out = { ...record };
+	copies?.set(src, out);
+	for (const key in out) {
+		if (!Object.hasOwn(out, key)) continue;
+		const value = out[key];
+		if (typeof value === "object" && value !== null) {
+			copies ??= rootCopies(src, out);
+			out[key] = cloneObject(value, copies);
 		}
-	} finally {
-		exitDepth();
+	}
+	return out;
+}
+
+function cloneNative(src: object, tag: string, copies: Copies): unknown {
+	switch (tag) {
+		case "[object Map]": {
+			const out = withPrototype(new Map<unknown, unknown>(), src);
+			copies.set(src, out);
+			for (const [key, value] of mapEntries.call(src) as MapIterator<
+				[unknown, unknown]
+			>) {
+				mapSet.call(out, key, cloneValue(value, copies));
+			}
+			copyKeys(src, out, copies);
+			return out;
+		}
+		case "[object Set]": {
+			const out = withPrototype(new Set<unknown>(), src);
+			copies.set(src, out);
+			for (const value of setValues.call(src) as SetIterator<unknown>) {
+				setAdd.call(out, cloneValue(value, copies));
+			}
+			copyKeys(src, out, copies);
+			return out;
+		}
+		case "[object Date]":
+			return finish(
+				src,
+				withPrototype(new Date(dateTime.call(src)), src),
+				copies,
+			);
+		case "[object RegExp]": {
+			const re = src as RegExp;
+			const out = withPrototype(
+				new RegExp(regexpSource(re), regexpFlags(re)),
+				src,
+			);
+			copies.set(src, out);
+			out.lastIndex = cloneValue(re.lastIndex, copies) as number;
+			copyKeys(src, out, copies);
+			return out;
+		}
+		case "[object ArrayBuffer]":
+		case "[object SharedArrayBuffer]":
+			return cloneBuffer(src as ArrayBufferLike, copies, tag);
+		case "[object View]":
+			return cloneView(src as ArrayBufferView, copies);
+		case "[object Number]":
+		case "[object String]":
+		case "[object Boolean]":
+		case "[object BigInt]":
+		case "[object Symbol]": {
+			const primitive = readWrapper(src, tag);
+			const out = withPrototype(Object(primitive) as object, src);
+			// A String wrapper lists one index key per character; only its symbol keys are copied.
+			return finish(
+				src,
+				out,
+				copies,
+				typeof primitive === "string" ? "none" : "all",
+			);
+		}
+		default:
+			return src;
 	}
 }
 
 /**
- * Returns a deep copy of `value`. Plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed
- * arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`, and boxed primitives are copied with
- * their prototype (so subclasses stay subclasses) and their own enumerable symbol keys. All of
- * these except typed arrays, `DataView`, and `String` wrappers also keep their own enumerable
- * string keys. Arrays copy own enumerable indices and keep other positions as holes. `Map` keys
- * keep their identity, while values are copied. Subclass copies receive only the prototype: the constructor does not run, so the copy has
- * none of its private fields. A resizable or growable buffer remains so, and a detached buffer
+ * Returns a deep copy of `value` with its prototype. Plain objects copy only own enumerable
+ * string keys. Arrays copy only indexed values, including inherited and non-enumerable ones.
+ * Missing positions become own `undefined` elements. Arrays longer than 1,048,576 copy only
+ * own indices, so holes can remain.
+ *
+ * `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`
+ * and boxed primitives keep own enumerable symbol keys. All of these except typed arrays,
+ * `DataView` and `String` wrappers also keep own enumerable string keys. `Map` keys keep their
+ * identity while values are copied. Subclass constructors do not run, so copies lack private
+ * fields. A resizable or growable buffer remains so, and a detached buffer
  * copies as an empty buffer. Views are fixed-length snapshots of their readable offsets and
  * lengths, including views that originally tracked buffer growth. View lengths are bounded by the
  * copied buffer length. Views with inaccessible offsets, or offsets past the copied buffer,
@@ -294,11 +349,11 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * Other objects, including ordinary class instances, functions, errors and promises, are kept
  * by reference to preserve their identity and any private state. Objects are copied once, so shared
  * references and cycles stay shared and cyclic, and views over the same buffer share a
- * single copied buffer.
+ * single copied buffer. Nesting is limited by the runtime's call stack. Getter order is
+ * unspecified, and getters that mutate the graph during copying are unsupported.
  * @param value The value to copy.
  * @returns The copy.
- * @throws {RangeError} if nesting exceeds 1000 levels.
- * @throws {TypeError} for a typed array kind with no constructor in this runtime.
+ * @throws {TypeError} for an unknown typed array kind.
  * @example
  * ```ts
  * const src = { when: new Date(0), tags: new Set(["a"]), list: [{ id: 1 }] };
@@ -308,5 +363,5 @@ function cloneValue(value: unknown, copies: Copies): unknown {
  * ```
  */
 export function cloneDeep<T>(value: T): T {
-	return guardDepth(() => cloneValue(value, new Map())) as T;
+	return cloneValue(value) as T;
 }

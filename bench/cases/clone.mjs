@@ -296,6 +296,12 @@ function fixtureValue(seed, variant) {
 	return (seed ^ Math.imul(variant + 1, 0x9e3779b1)) >>> 0;
 }
 
+function expectedClone(fixture, original) {
+	if (fixture === "enumerable-symbol") return { id: original.id };
+	if (fixture === "holey-array") return Array.from(original);
+	return original;
+}
+
 function assertIndependentSharedStorage(buffer, source, copies, message) {
 	const bytes = new Uint8Array(buffer);
 	const first = bytes[0];
@@ -531,8 +537,9 @@ export function makeCase(entry, { cloneDeep }) {
 			const seen = new WeakSet();
 			for (const [variant, input] of inputs.entries()) {
 				const message = `${id}, seed ${seed}, variant ${variant}`;
-				const expected = build(seed, variant);
-				const source = assertGraph(input, expected, message);
+				const original = build(seed, variant);
+				const source = assertGraph(input, original, message);
+				const expected = expectedClone(fixture, original);
 				const copies = new Set();
 				for (let call = 0; call < 3; call++) {
 					const result = this.run(input);
@@ -542,7 +549,7 @@ export function makeCase(entry, { cloneDeep }) {
 						opaqueRoot: fixture === "tagged-foreign-record",
 					});
 					if (call === 2) assertMutable(graph.nodes, message);
-					assertGraph(input, expected, message, { original: source });
+					assertGraph(input, original, message, { original: source });
 					for (const node of graph.nodes) {
 						assert.ok(!seen.has(node), `${message}: reused result`);
 						seen.add(node);

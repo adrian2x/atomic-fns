@@ -28,8 +28,10 @@ rules.
 
 For security fixes, 2.2 raises the runtime minimums to Node `>=26.15.0`,
 Deno 2.9.9 or later and Bun 1.4.5 or later. This ends support for Node 24. Browser pages and workers
-need Baseline Newly available features through December 15, 2026. Shared memory requires cross-origin
-isolation. In browsers, `digest()` requires a secure context.
+need Baseline Newly available features through December 15, 2026. Browsers require cross-origin
+isolation to expose the `SharedArrayBuffer` global and to share memory between a page and its workers.
+`cloneDeep` can copy a local shared WebAssembly buffer without isolation.
+In browsers, `digest()` requires a secure context.
 
 The package uses no Node APIs. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
 [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
@@ -163,9 +165,13 @@ replace an own `constructor` function with an object. `defaults` and `defaultsDe
 `constructor` and `prototype` as own data properties, but skip `__proto__` unless the target has a
 null prototype. `defaultsDeep` never descends into inherited values.
 
-`cloneDeep` copies plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`,
-buffers and boxed primitives, preserving their prototypes and own enumerable symbol keys. Class
-instances, functions, errors and promises are kept by reference.
+`cloneDeep` copies only own enumerable string keys on plain objects and only indices on arrays.
+It reads inherited and non-enumerable indices and fills missing positions with `undefined`.
+When array length exceeds 1,048,576, it copies only own indices, so holes can remain.
+
+It also copies `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`, buffers and boxed
+primitives, including their own enumerable symbol keys. Copies keep their prototypes.
+`Map` keys, other class instances, functions, errors and promises keep their identity.
 
 `cloneDeep` copies typed arrays and `DataView` instances as fixed-length snapshots, even over
 resizable or growable buffers. It preserves the view's offset and length when readable and within
@@ -183,9 +189,11 @@ copy.updated === draft.updated; // false
 copy.tags.has("billing"); // true
 ```
 
-`cloneDeep` preserves cycles and shared references. `merge` and `defaultsDeep` also preserve cycles,
-but when a source plain object or array is shared, each key gets its own copy. Walking deeper than
-1000 levels throws `RangeError`.
+`cloneDeep` preserves cycles and shared references. The runtime's call stack limits nesting depth.
+Getter order is unspecified. Getters that mutate the graph during copying are unsupported.
+
+`merge` and `defaultsDeep` also preserve cycles, but when a source plain object or array is shared,
+each key gets its own copy. Both throw `RangeError` past 1000 levels.
 
 `isMatch` checks a partial shape; `matches` builds a predicate from one. `flattenObject`, `invert`,
 `mapKeys` and `mapValues` reshape objects.
