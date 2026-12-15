@@ -91,8 +91,8 @@ and `makeCase(entry, apiObject)` for supplying an equivalent API.
   their expected peak live size. Both sides use the smaller cap. A logical
   batch may span several windows. The engine sums the measured windows,
   excluding preparation, cleanup and worker traffic. Tiny windows increase
-  clock overhead. A case that cannot calibrate within 4,096 windows or
-  4,194,304 operations reports a calibration failure.
+  clock overhead. A batch can use up to 4,096 windows and 4,194,304
+  operations within the wall-time budget.
 - Required `validate(seed)` runs on each worker's loaded adapter before
   calibration. Both workers get the same three distinct seeds. Use
   `this.prepare` to produce equivalent inputs and `this.run` to exercise
@@ -111,23 +111,91 @@ traversal, or batch of 512 lookups. Decimal batch cases also report the whole
 call, with `operationsPerCall` in the case metadata describing its member
 operations where applicable.
 
-The engine calibrates both sides to at least 5 ms, using matching operation
-counts. Warmup checks the latest two five-batch medians in ns/op after at
-least 10 batches and 100 ms of measured work per contender. It stops when
-both differ by at most 5%, or reaches the 50-batch cap. At the cap,
-`warmup.stable` records `false` for drift and `null` for insufficient
-warmup on each side. Insufficient warmup invalidates the run.
-After recalibration it records 31 adjacent pairs in alternating AB/BA order.
-The low bit of the seed chooses the first order. Timing seeds stay fixed
-when the number of warmup or calibration batches changes.
+Calibration targets 5 ms of active time per side at a shared operation
+count. It includes preparation and `after` in worker wall time and grows
+by at most fourfold per step. When reaching 5 ms projects beyond 30 ms of
+wall time, the proportional growth estimate targets 25 ms. Within the
+current window, a probe can add more calls by treating setup as fixed and
+estimating how many calls fit in the remaining time before 30 ms. The
+smallest count above one with a confirmed wall median over 30 ms is an
+exclusive upper bound. After ten warmup pairs the runner drops any cold
+bound, recalibrates and continues warming up. Three probes at the same
+count confirm any decision to shrink or stop. A calibration step with a
+zero duration must grow to a measurable count. Warmup and timing require
+positive batch durations. The runner stops before
+starting another window if a batch has spent over 250 ms in a worker.
+The request deadline covers any single window, including cleanup.
+
+Nominal warmup requires 10 pairs and 100 ms of active time per side. Capped
+warmup requires 10 pairs, 32 operations per side and 100 ms of summed
+worker wall time across the two sides. A cap must come from an operation
+or window limit, or setup or asymmetric active cost that prevents reaching
+5 ms within the wall budget. Both modes check the latest two five-pair
+medians in ns/op and stop when the warmup minimums are met and both sides
+differ by at most 5%, or after 50 pairs. The runner recalibrates before timing
+and checks warmup against the final mode. Insufficient warmup invalidates
+the run. Drift is reported independently of sufficiency.
+
+Timing records 31 adjacent pairs in alternating AB/BA order with the same
+operation count in both sides of every pair. The low bit of the seed
+chooses the first order. Timing seeds stay fixed when the number of warmup
+or calibration batches changes. Each worker measures its clock with empty
+timing brackets. With a positive empty-bracket median, median active time
+per window below three times that worker's empty median invalidates the
+comparison. The raw timing includes clock and loop overhead, which matter
+most with small windows.
 
 Save one JSON line per result in the caller's output directory. Each result
 includes the case, commit, seed, versions, CPU and runtime, seeds validated
-by both workers, raw warmup, calibration and
-timing samples, medians, quartiles, IQR and paired candidate/baseline ratios.
-The 95% interval uses 10,000 seeded bootstrap resamples of the paired ratios.
-Keep every timing sample from valid runs. An invalid result carries its
-failure phase, side and seed when applicable, error name and message, and
+by both workers and the following fields in report schema 2.
+
+- `policy` gives the numeric limits and thresholds. `window` is the shared
+  capacity and `batchLimit` records its combined operation/window cap as
+  `{ ops, reason }`. `clockNs` has the two empty bracket medians.
+- `calibration.beforeWarmup`, `calibration.afterWarmup`, `warmup.batches`
+  and `pairs` hold raw `{ seed, order, candidate, baseline }` pairs.
+  Each side has `{ ns, ops, wallNs, windows }`. The last pair in a failed
+  phase can be partial.
+- `calibration.initial` and `calibration.final` give the selected plans
+  with `ops`, `nextOps`, `mode`, `reasons`, per-side `medians` of `ns`
+  and `wallNs`, plus `projectedWallNs` and `projectedActiveNs`. The
+  projections scale the larger wall and active medians, respectively,
+  by `ceil(ops * 5 ms / fasterActiveMedian) / ops`.
+  `mode` is `nominal` or `capped`. The structural cap reasons are
+  `window-limit` and `operation-limit`. A wall-budget cap is `asymmetry`
+  when the projected active time alone exceeds 30 ms at that target
+  count, and `setup` otherwise. When calibration has an observed upper
+  bound, `wallUpperBound` records its `{ ops, wallNs }`, using the larger
+  of the two per-side wall medians from the three confirmation probes.
+- `warmup` has `mode`, per-side `totals` of `ns`, `wallNs` and `ops`,
+  `pairedWallNs`, and `unmet` with the criteria that fell short. The
+  aggregates include every complete warmup pair, including on failure.
+  Each side's `drift` contains `beforeNsPerOp`, `afterNsPerOp` and `fraction`.
+  `stable` records each side's drift test. Drift and stability are null
+  until there are ten pairs.
+- `timing.candidateNsPerOp` and `timing.baselineNsPerOp` contain
+  `median`, `q1`, `q3` and `iqr`. `timing.ratio` adds `samples` and
+  `ci95` to those fields for paired candidate/baseline ratios. The interval
+  uses 10,000 seeded bootstrap resamples. `timing.resolution` reports
+  `clockNs`, `medianNsPerWindow`, `multiple`, `belowFloorPairs` and
+  `maxClockShare` for each side. `multiple` is the active-window median
+  divided by the empty-bracket median, or null if the empty median is
+  zero. `maxClockShare` divides the empty median by the smallest active
+  time per window across that side's pairs. With shares `a` (candidate)
+  and `b` (baseline), `timing.clockSensitivity.low` is the raw lower
+  confidence bound times `max(0, 1 - a)`, and `high` is the raw upper
+  confidence bound divided by `1 - b`, or null for `b >= 1`. This varies
+  only the contribution of the observed empty clock brackets. It tests
+  the ratio for the end-to-end timed fixture, which includes loop work,
+  adapter dispatch, input reads, output writes and any cost common to
+  both sides. Common cost can pull the measured ratio toward one.
+- `allocationBatch` gives the `seed`, `ops` and `window` used for both
+  contenders. `allocations` contains each side's `operation`, `empty` and
+  `calibration` samples.
+
+Keep every timing sample from valid runs. A report has `status: "ok"` or
+`"invalid"`. An invalid result carries `failure.phase`, `failure.side` and
+`failure.seed` when applicable, `failure.name`, `failure.message` and
 samples collected so far. Every worker request has its own deadline,
 including adapter loading, validation and batches. On failure, the runner
 requests termination of both workers and returns without waiting for blocked
@@ -141,13 +209,20 @@ objects collected by both minor and major GC. It reports raw window counts
 of sampled events, V8's estimated bytes and both quantities per operation.
 The empty loop uses the same sync or async mode, and calibration allocates a
 256-slot dense array per operation. These are separate readings with no
-subtraction. Sample counts are statistical observations. External memory and
-retained heap require separate measurements.
+subtraction. The pass limits operations using the final calibration's
+observed cost and a 15 ms estimate for unsampled work per side. The
+inspector adds overhead and each sample batch records its actual worker
+wall time. Sample counts are statistical observations. External memory
+and retained heap require separate measurements.
 
 The comparison driver rotates reference order, records missing or
 incomparable coverage, and confirms winning references and borderline or
 noisy results in two fresh process pairs. Use the same policy and pass
 complete pairs from valid `report.pairs` arrays to `summarizePairs(pairs, seed)`
-to recompute the timing statistics and seeded interval. Apply 1.05 against 2.1
-and 1.10 against the fastest matching reference per shape, with unresolved
-intervals marked inconclusive.
+to recompute the timing statistics and seeded interval. Use full runs for
+ranking. Apply 1.05 against 2.1 and 1.10 against the fastest matching
+reference per shape in both modes. Keep invalid reports out of the
+rankings. For a passing result, require a stable warmup and a non-null
+`timing.clockSensitivity.high` at or below the threshold for the measured
+fixture. Keep above-threshold estimates visible as regression signals and mark
+unresolved results as inconclusive pending confirmation.
