@@ -1,5 +1,8 @@
 # `atomic-fns`
 
+[![npm version](https://img.shields.io/npm/v/atomic-fns)](https://www.npmjs.com/package/atomic-fns)
+[![JSR version](https://jsr.io/badges/@atomic-stack/atomic-fns)](https://jsr.io/@atomic-stack/atomic-fns)
+
 `atomic-fns` is a utility library for collections, objects, exact decimals and jobs that take more
 than one native call. It has no runtime dependencies. The helpers use familiar lodash names with
 JavaScript's own rules for callbacks, equality and errors. Type and range checks throw native
@@ -828,6 +831,13 @@ new Currency(5, "USD").format("en-US", { currencyDisplay: "name" }); // "5.00 US
 
 `toString` and `toJSON` return a string such as `'12.5 USD'`. In Node, Deno and Bun, `console.log`
 shows `Currency { 12.5 USD }`. As with `Decimal`, `valueOf` throws.
+
+## Contributing
+
+[Start contributing](https://github.com/adrian2x/atomic-fns/blob/main/CONTRIBUTING.md) with a bug
+report, an example or a fix. See the [security policy](https://github.com/adrian2x/atomic-fns/blob/main/SECURITY.md)
+for private reports. Coding agents can [work on the repo](https://github.com/adrian2x/atomic-fns/blob/main/AGENTS.md)
+or [find examples for using the library](https://raw.githubusercontent.com/adrian2x/atomic-fns/main/llms.txt).
 
 ## Development
 
