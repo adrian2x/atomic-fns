@@ -8,4 +8,4 @@ contact_links:
     about: Discuss a new API or change before opening a feature request.
   - name: Report a security vulnerability
     url: https://github.com/adrian2x/atomic-fns/security/policy
-    about: Read how to report privately. Keep vulnerability details out of public issues.
+    about: Read how to report privately.

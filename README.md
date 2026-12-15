@@ -834,8 +834,7 @@ shows `Currency { 12.5 USD }`. As with `Decimal`, `valueOf` throws.
 
 ## Contributing
 
-[Start contributing](https://github.com/adrian2x/atomic-fns/blob/main/CONTRIBUTING.md) with a bug
-report, an example or a fix. See the [security policy](https://github.com/adrian2x/atomic-fns/blob/main/SECURITY.md)
+[Start contributing](https://github.com/adrian2x/atomic-fns/blob/main/CONTRIBUTING.md). See the [security policy](https://github.com/adrian2x/atomic-fns/blob/main/SECURITY.md)
 for private reports. Coding agents can [work on the repo](https://github.com/adrian2x/atomic-fns/blob/main/AGENTS.md)
 or [find examples for using the library](https://raw.githubusercontent.com/adrian2x/atomic-fns/main/llms.txt).
 

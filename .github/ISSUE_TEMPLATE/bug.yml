@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This issue will be public. For a suspected vulnerability, follow the
+        For a suspected vulnerability, follow the
         [security policy](https://github.com/adrian2x/atomic-fns/security/policy).
   - type: input
     id: package
@@ -24,20 +24,18 @@ body:
     id: reproduction
     attributes:
       label: Minimal reproduction
-      description: Paste the smallest failing example, including the import and how to run it. A playground link works too.
+      description: Paste the smallest failing example, including the import and how to run it.
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: Actual result
-      description: What value, error or inferred type did you get?
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected result
-      description: What value, error or type should a regression test check for?
     validations:
       required: true

@@ -1,17 +1,15 @@
 name: Feature or API proposal
-description: Show where a new helper or a change to an existing one would help.
+description: Show where a new helper or change to an existing one is needed.
 body:
   - type: markdown
     attributes:
       value: |
-        Please discuss the idea here before building it. The
         [design guide](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md)
-        explains how we decide what belongs in the library.
   - type: textarea
     id: use-case
     attributes:
       label: Real call site
-      description: What are you trying to do? Show the code you write today.
+      description: Show the code you write today.
     validations:
       required: true
   - type: textarea
@@ -25,13 +23,12 @@ body:
     id: proposal
     attributes:
       label: Proposed API and types
-      description: Show how you would call it and what input and return types you expect.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: Give an example input and the exact output or error a test should expect. Include any important edge cases.
+      description: Give an example input and the exact output or error a test should expect.
     validations:
       required: true

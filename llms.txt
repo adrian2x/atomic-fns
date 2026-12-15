@@ -1,6 +1,6 @@
 # atomic-fns
 
-> Dependency-free TypeScript utilities for collections, object paths, exact decimals and async work. README links follow main and may include unreleased changes.
+> README links follow main and may include unreleased changes.
 
 ## Install and import
 
@@ -14,8 +14,8 @@
 
 ## Examples by task
 
-- [Group tickets by status](https://github.com/adrian2x/atomic-fns/blob/main/README.md#iterate-group-and-sort): Compare the groups from `groupBy` with the totals from `countBy`.
-- [Read and write nested values](https://github.com/adrian2x/atomic-fns/blob/main/README.md#read-and-write-object-paths): Choose a path representation for object keys and array indices.
-- [Keep keys ordered](https://github.com/adrian2x/atomic-fns/blob/main/README.md#ordered-maps-and-sets): Look up the next key at or above a bound in a `SortedMap`.
-- [Calculate exact sums](https://github.com/adrian2x/atomic-fns/blob/main/README.md#exact-arithmetic): Construct a `Decimal` from a string and add another decimal amount.
-- [Retry async work](https://github.com/adrian2x/atomic-fns/blob/main/README.md#wait-time-out-and-retry): See how to limit retry attempts and wait between calls.
+- [Group tickets by status](https://github.com/adrian2x/atomic-fns/blob/main/README.md#iterate-group-and-sort)
+- [Read and write nested values](https://github.com/adrian2x/atomic-fns/blob/main/README.md#read-and-write-object-paths)
+- [Keep keys ordered](https://github.com/adrian2x/atomic-fns/blob/main/README.md#ordered-maps-and-sets)
+- [Calculate exact sums](https://github.com/adrian2x/atomic-fns/blob/main/README.md#exact-arithmetic)
+- [Retry async work](https://github.com/adrian2x/atomic-fns/blob/main/README.md#wait-time-out-and-retry)
