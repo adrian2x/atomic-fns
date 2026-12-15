@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { assertPredicate } from "../predicate-state.mjs";
 
 const sizes = Object.entries({ empty: 0, small: 8, medium: 128, large: 4096 });
 const POOL_SIZE = 32;
@@ -55,6 +56,10 @@ export const cases = [
 	...sizes.flatMap(([shape, length]) => codecRows(shape, length)),
 	row("fromHex", "mixed-case", { length: 8 }),
 	row("toBase64", "complete", { length: 3, byteOffset: 0 }),
+	row("isNil", "mixed"),
+	row("isError", "dom-exception"),
+	row("isError", "aggregate-error"),
+	row("isError", "mixed-caught"),
 ];
 
 function wordAt(seed, index) {
@@ -73,8 +78,8 @@ function pooled({ seed, offset, count }, make) {
 	});
 }
 
-function validationBatch(seed) {
-	return { seed, offset: 13, count: 8 };
+function validationBatch(seed, count = 8) {
+	return { seed, offset: 13, count };
 }
 
 function windowSize(bytesPerCall) {
@@ -147,11 +152,94 @@ function codecCase(entry, operation) {
 	};
 }
 
+function caught(raise) {
+	try {
+		raise();
+	} catch (error) {
+		return error;
+	}
+	assert.fail("Expected fixture to throw");
+}
+
+const errorSamples = [
+	[() => caught(() => JSON.parse("{")), true],
+	[() => caught(() => new Array(-1)), true],
+	[() => caught(() => Object.keys(null)), true],
+	[() => caught(() => AbortSignal.abort().throwIfAborted()), true],
+	[
+		(word) =>
+			caught(() => AbortSignal.abort({ status: word }).throwIfAborted()),
+		false,
+	],
+	[
+		(word) =>
+			caught(() => AbortSignal.abort(`request-${word}`).throwIfAborted()),
+		false,
+	],
+];
+
+const nilSamples = [
+	[() => null, true],
+	[() => undefined, true],
+	[() => false, false],
+	[() => 0, false],
+	[() => -0, false],
+	[() => NaN, false],
+	[(word) => word, false],
+	[() => "", false],
+	[(word) => `request-${word}`, false],
+	[() => 0n, false],
+	[() => Symbol.for("request"), false],
+	[() => ({}), false],
+	[() => [], false],
+	[(word) => () => word, false],
+];
+
+function predicateCase(operation, samples) {
+	const variants = Math.max(8, samples.length);
+	const sampleAt = (seed, slot) =>
+		samples[(wordAt(seed, 0) + slot) % samples.length];
+	return {
+		prepare({ seed, offset, count }) {
+			const pool = Array.from({ length: variants }, (_, slot) => {
+				const [make] = sampleAt(seed, slot);
+				return make(wordAt(seed, slot));
+			});
+			return Array.from(
+				{ length: count },
+				(_, i) => pool[(offset + i) % variants],
+			);
+		},
+		run: operation,
+		validate(seed) {
+			const batch = validationBatch(seed, variants);
+			for (const [i, input] of this.prepare(batch).entries()) {
+				const sample = sampleAt(seed, (batch.offset + i) % variants);
+				const message = `seed ${seed}, index ${i}`;
+				assertPredicate(this, input, sample[1], message, undefined, 2);
+			}
+		},
+	};
+}
+
+function errorCase({ shape }, isError) {
+	if (shape === "mixed-caught") return predicateCase(isError, errorSamples);
+	const make =
+		shape === "dom-exception"
+			? (word) => new DOMException(`Request ${word} aborted`, "AbortError")
+			: (word) => new AggregateError([new Error(`Request ${word} failed`)]);
+	return predicateCase(isError, [[make, true]]);
+}
+
 export function makeCase(entry, apiObject) {
 	const operation = apiObject[entry.api];
 	if (typeof operation !== "function")
 		throw new TypeError(`Missing benchmark API ${entry.api}`);
 	switch (entry.api) {
+		case "isNil":
+			return predicateCase(operation, nilSamples);
+		case "isError":
+			return errorCase(entry, operation);
 		case "fromHex":
 		case "toHex":
 		case "fromBase64":
