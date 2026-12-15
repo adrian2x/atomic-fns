@@ -171,10 +171,15 @@ their length even when a path requests `"length"`. They keep holes, including ho
 elements. List named or symbol array properties explicitly to omit them, or use a nested path to
 omit a field within one of those properties.
 
-`pick` and `omit` return exact `Pick` and `Omit` types under two conditions: the input is a
-non-null, non-array object with no string, numeric or symbol index signature, and you pass a literal
-tuple of individual top-level keys without `.`, `[` or `]`. Union keys and non-tuple lists of those
-keys give partial results; other calls return `Partial<T>`.
+`pick` and `omit` type copied properties as optional because they can be missing. Known flat
+paths narrow the result of `pick` to the possible keys. A single flat path or a fixed readonly list
+of flat paths lets `omit` exclude known keys from the result type. Mutable and dynamic path lists
+can leave any key in place. Check nested properties at each level when a path can reach them.
+Deep selections expose partially copied records and arrays as readonly because they can share
+values with the source. Make a separate copy before writing to them.
+Declared keys such as `constructor` can expose inherited values when their own property is
+absent. For an arbitrary key into a string-indexed result, use `Object.hasOwn` to check for a
+copied property before reading it.
 
 `merge` changes its target, merging plain objects and arrays by key. `defaultsDeep` fills missing
 values recursively. Both read own enumerable string and symbol keys from each source.

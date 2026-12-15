@@ -1,5 +1,5 @@
 import vm from "node:vm";
-import { describe, expect, expectTypeOf, it, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
 	cloneDeep,
 	defaultsDeep,
@@ -546,147 +546,6 @@ describe("unset", () => {
 	});
 });
 
-describe("pick and omit types", () => {
-	it("keeps literal key tuples precise", () => {
-		const sym = Symbol("key");
-		const obj = { foo: 1, bar: "two", [sym]: true };
-		const picked = pick(obj, ["foo"]);
-		const omitted = omit(obj, ["foo"]);
-		const keys = ["bar", sym] as const;
-
-		expectTypeOf(picked).toEqualTypeOf<Pick<typeof obj, "foo">>();
-		expectTypeOf(omitted).toEqualTypeOf<Omit<typeof obj, "foo">>();
-		expectTypeOf<Extract<"bar", keyof typeof picked>>().toBeNever();
-		expectTypeOf<Extract<"foo", keyof typeof omitted>>().toBeNever();
-		expectTypeOf(pick(obj, keys)).toEqualTypeOf<
-			Pick<typeof obj, "bar" | typeof sym>
-		>();
-		expectTypeOf(omit(obj, keys)).toEqualTypeOf<
-			Omit<typeof obj, "bar" | typeof sym>
-		>();
-		expectTypeOf(pick(obj, [])).toEqualTypeOf<Pick<typeof obj, never>>();
-		expectTypeOf(omit(obj, [])).toEqualTypeOf<typeof obj>();
-		const optional: { readonly foo: number; bar?: string; 7: boolean } = {
-			foo: 1,
-			7: true,
-		};
-		expectTypeOf(pick(optional, ["foo", "bar", 7])).toEqualTypeOf<
-			typeof optional
-		>();
-		expectTypeOf(omit(optional, ["foo"])).toEqualTypeOf<
-			Omit<typeof optional, "foo">
-		>();
-	});
-
-	it.each(["foo", "bar"] as const)(
-		"keeps a union tuple key partial: %s",
-		(key) => {
-			const obj = { foo: 1, bar: 2, kept: true };
-			const picked = pick(obj, [key]);
-			const omitted = omit(obj, [key]);
-
-			expectTypeOf(picked).toEqualTypeOf<Partial<typeof obj>>();
-			expectTypeOf(omitted).toEqualTypeOf<Partial<typeof obj>>();
-			expect(picked).toStrictEqual({ [key]: obj[key] });
-			expect(omitted).toStrictEqual(
-				key === "foo" ? { bar: 2, kept: true } : { foo: 1, kept: true },
-			);
-		},
-	);
-
-	it("keeps numeric index signatures partial", () => {
-		const obj: Record<number, string> = {};
-		const picked = pick(obj, [0]);
-		const omitted = omit(obj, [0]);
-
-		expectTypeOf(picked).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omitted).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(obj, [])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, [])).toEqualTypeOf<Partial<typeof obj>>();
-		expect(picked).toStrictEqual({});
-		expect(omitted).toStrictEqual({});
-	});
-
-	it("keeps symbol index signatures partial", () => {
-		const key = Symbol("missing");
-		const obj: Record<symbol, string> = {};
-		const picked = pick(obj, [key]);
-		const omitted = omit(obj, [key]);
-
-		expectTypeOf(picked).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omitted).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(obj, [])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, [])).toEqualTypeOf<Partial<typeof obj>>();
-		expect(picked).toStrictEqual({});
-		expect(omitted).toStrictEqual({});
-	});
-
-	it("keeps non-tuple key lists partial", () => {
-		const obj = { foo: 1, bar: "two", baz: true };
-		const keys: ("foo" | "bar")[] = ["foo"];
-
-		expectTypeOf(pick(obj, keys)).toEqualTypeOf<
-			Partial<Pick<typeof obj, "foo" | "bar">>
-		>();
-		expectTypeOf(omit(obj, keys)).toEqualTypeOf<
-			Partial<Omit<typeof obj, "foo" | "bar">>
-		>();
-	});
-
-	it("keeps paths, nullable inputs, index signatures and arrays permissive", () => {
-		const obj = {
-			foo: 1,
-			bar: "two",
-			nested: { x: 3 },
-			"a.b": 4,
-			"x[y": 5,
-			"z]": 6,
-		};
-		const nullable = obj as typeof obj | null | undefined;
-		const record: Record<string, unknown> = { foo: 1 };
-		const dynamic: string[] = ["foo"];
-		const array = [1, 2];
-		const readonlyArray = [1, 2] as const;
-
-		expectTypeOf(pick(nullable, ["foo"])).toEqualTypeOf<
-			Partial<typeof nullable>
-		>();
-		expectTypeOf(omit(nullable, ["foo"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(record, ["foo"])).toEqualTypeOf<Partial<typeof record>>();
-		expectTypeOf(omit(record, ["foo"])).toEqualTypeOf<Partial<typeof record>>();
-		expectTypeOf(pick(record, [])).toEqualTypeOf<Partial<typeof record>>();
-		expectTypeOf(omit(record, [])).toEqualTypeOf<Partial<typeof record>>();
-		expectTypeOf(pick(obj, ["nested.x"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, ["nested.x"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(obj, ["a.b"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, ["a.b"])).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(() => pick(obj, ["x[y"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => omit(obj, ["x[y"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => pick(obj, ["z]"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(() => omit(obj, ["z]"])).returns.toEqualTypeOf<
-			Partial<typeof obj>
-		>();
-		expectTypeOf(pick(obj, dynamic)).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(omit(obj, dynamic)).toEqualTypeOf<Partial<typeof obj>>();
-		expectTypeOf(pick(array, ["0"])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(omit(array, ["0"])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(pick(array, [])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(omit(array, [])).toEqualTypeOf<Partial<typeof array>>();
-		expectTypeOf(pick(readonlyArray, [])).toEqualTypeOf<
-			Partial<typeof readonlyArray>
-		>();
-		expectTypeOf(omit(readonlyArray, [])).toEqualTypeOf<
-			Partial<typeof readonlyArray>
-		>();
-	});
-});
-
 describe("pick", () => {
 	it.each([
 		{ paths: ["a.b", "a.c"], expected: { a: { b: 1, c: 2 } } },
@@ -925,7 +784,7 @@ describe("omit", () => {
 				throw new Error("called an inherited setter");
 			},
 		};
-		let copy: Partial<typeof source>;
+		let copy: object;
 		Object.defineProperties(Array.prototype, {
 			607: forbidden,
 			608: forbidden,

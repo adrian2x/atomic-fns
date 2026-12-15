@@ -265,12 +265,16 @@ const removedExportProbes = [
 	),
 ].map((probe) => `// @ts-expect-error Removed package API\n${probe}`);
 
+const exactTypes = `
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+declare function exact<Expected>(): <Actual>(value: Actual, ...check: Equal<Actual, Expected> extends true ? [] : [never]) => void;
+`;
+
 const collectionInferenceProbes = `
 import { countBy, orderBy } from '${specifier("./collections")}';
 import { sample } from '${specifier(".")}';
+${exactTypes}
 
-type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
-declare function exact<Expected>(): <Actual>(value: Actual, ...check: Equal<Actual, Expected> extends true ? [] : [never]) => void;
 type Pair = [string, number];
 type MapValue = number | Pair;
 declare const structuralMap: ReadonlyMap<string, number>;
@@ -358,40 +362,158 @@ exact<number[]>()(orderBy(Uint8Array.of(1), [(value, key) => {
 exact<number[]>()(orderBy(Array.from(nativeMap.values()), [(value) => value]));
 `;
 
-const objectPathProbes = `
-import * as rootPaths from '${specifier(".")}';
-import * as objectPaths from '${specifier("./object")}';
+function objectPathProbes(subpath: string): string {
+	return `
+import { get, has, omit, pick, set, unset, type Path, type Paths } from '${specifier(subpath)}';
+${exactTypes}
 
 type ExpectedPath = PropertyKey | readonly PropertyKey[];
 type ExpectedPaths = PropertyKey | readonly ExpectedPath[];
-declare const rootPath: rootPaths.Path;
-declare const objectPath: objectPaths.Path;
-declare const rootPathList: rootPaths.Paths;
-declare const objectPathList: objectPaths.Paths;
-exact<ExpectedPath>()(rootPath);
-exact<ExpectedPath>()(objectPath);
-exact<ExpectedPaths>()(rootPathList);
-exact<ExpectedPaths>()(objectPathList);
+declare const publicPath: Path;
+declare const publicPaths: Paths;
+exact<ExpectedPath>()(publicPath);
+exact<ExpectedPaths>()(publicPaths);
 
 const key = Symbol();
-const record = { 1: "one", [key]: true, list: [{ id: 7 }] };
+const record = { 1: "one", [key]: true, list: [{ id: 7, label: "first" }] };
 const nested = ["list", 0, "id"] as const;
-const keys = [1, key] as const;
-for (const api of [rootPaths, objectPaths]) {
-	for (const path of [1, key, nested] as const) {
-		api.get(record, path);
-		api.set(record, path, 8);
-		api.has(record, path);
-		api.unset(record, path);
-	}
-	for (const paths of [1, key, [1, key, nested]] as const) {
-		exact<Partial<typeof record>>()(api.pick(record, paths));
-		exact<Partial<typeof record>>()(api.omit(record, paths));
-	}
-	exact<Pick<typeof record, 1 | typeof key>>()(api.pick(record, keys));
-	exact<Omit<typeof record, 1 | typeof key>>()(api.omit(record, keys));
+for (const path of [1, key, nested] as const) {
+	exact<unknown>()(get(record, path, "default"));
+	exact<boolean>()(has(record, path));
+	exact<typeof record>()(set(record, path, 8));
+	exact<boolean>()(unset(record, path));
 }
+// @ts-expect-error A boolean is outside Path.
+get(record, true);
+// @ts-expect-error A path segment must be a property key.
+set(record, [false], 8);
+// @ts-expect-error A boxed number is outside Path.
+has(record, new Number(1));
+// @ts-expect-error An object is outside Path.
+unset(record, { key });
+// @ts-expect-error A boolean is outside Paths.
+pick(record, true);
+// @ts-expect-error An object is outside Paths.
+omit(record, [{}]);
+
+type SelectedKeys = Partial<Pick<typeof record, 1 | typeof key>>;
+type RemainingKeys = Partial<Pick<typeof record, "list">>;
+const keys = [1, key] as const;
+exact<SelectedKeys>()(pick(record, keys));
+exact<RemainingKeys>()(omit(record, keys));
+exact<{}>()(pick(record, []));
+exact<Partial<typeof record>>()(omit(record, []));
+for (const paths of [1, "1", [1], ["1"], [[1]], [["1"]]] as const) {
+	exact<{ 1?: string }>()(pick(record, paths));
+	exact<Partial<Omit<typeof record, 1>>>()(omit(record, paths));
+}
+exact<{ [key]?: boolean }>()(pick(record, key));
+exact<Partial<Omit<typeof record, typeof key>>>()(omit(record, [[key]]));
+
+const digits = { "2": true, "1.5": "fraction", "01": 4, "a.b": "literal", a: { b: 3 } };
+exact<{ "2"?: boolean; "1.5"?: string; "a.b"?: string }>()(pick(digits, [2, 1.5, ["a.b"]]));
+exact<{ "01"?: number; a?: { b: number } }>()(omit(digits, [2, ["1.5"], ["a.b"]]));
+exact<number | undefined>()(pick(digits, "a.b").a?.b);
+
+const picked = pick(record, [nested]);
+exact<typeof picked>()(pick(record, "list[0].id"));
+exact<typeof picked>()(pick(record, [1, key, nested]));
+exact<number | undefined>()(picked.list?.[0]?.id);
+type StringSelection = { [index: number]: string | undefined; length?: number };
+type NestedStringSelection = { [index: number]: string | object | undefined; length?: number };
+exact<string | NestedStringSelection | undefined>()(picked.list?.[0]?.label);
+// @ts-expect-error A projected element can lack label.
+picked.list?.[0]?.label.toUpperCase();
+const omitted = omit(record, [["list", 0, "label"]]);
+exact<typeof omitted>()(omit(record, "list[0].label"));
+exact<number | undefined>()(omitted.list?.[0]?.id);
+exact<string | undefined>()(omitted.list?.[0]?.label);
+// @ts-expect-error An omitted element field can be absent.
+omitted.list?.[0]?.label.toUpperCase();
+const ascii = { text: "abc" };
+exact<string | NestedStringSelection | undefined>()(pick(ascii, "text[0]").text);
+exact<string | undefined>()(pick(ascii, "text").text);
+declare const textPath: \`text\${string}\`;
+exact<string | NestedStringSelection | undefined>()(pick(ascii, textPath).text);
+exact<StringSelection>()(pick("abc", 0));
+exact<string | object | undefined>()(pick("abc", "0.length")[0]);
+exact<object>()(pick(123, []));
+exact<object>()(pick(undefined, []));
+
+const pair = { a: 1, b: "two", 3: true };
+declare const eitherKey: readonly ["a"] | readonly ["b"];
+exact<{ a?: number; b?: string }>()(pick(pair, eitherKey));
+exact<Partial<typeof pair>>()(omit(pair, eitherKey));
+declare const alternatives: readonly ["a", 3] | readonly ["b", "3"];
+exact<Partial<typeof pair>>()(pick(pair, alternatives));
+exact<{ a?: number; b?: string }>()(omit(pair, alternatives));
+declare const possibleKeys: readonly ["a" | "b", 3];
+exact<{ a?: number; b?: string }>()(omit(pair, possibleKeys));
+declare const dynamic: ("a" | "b")[];
+exact<{ a?: number; b?: string }>()(pick(pair, dynamic));
+exact<Partial<typeof pair>>()(omit(pair, dynamic));
+declare const mutablePaths: ["a"];
+exact<Partial<typeof pair>>()(omit(pair, mutablePaths));
+declare const mutableSegment: ["text"];
+exact<string | NestedStringSelection | undefined>()(pick(ascii, [mutableSegment]).text);
+
+class PrototypeFields {
+	inherited(): string { return "prototype"; }
+}
+exact<{ inherited?: () => string }>()(pick(new PrototypeFields(), "inherited"));
+const hidden = Object.defineProperty({ keep: true, hidden: 1 }, "hidden", { enumerable: false });
+exact<{ hidden?: number }>()(omit(hidden, "keep"));
+declare const withOptional: { readonly fixed: number; optional?: string; other: boolean };
+exact<{ readonly fixed?: number; optional?: string }>()(pick(withOptional, ["fixed", "optional"]));
+declare const numericIndex: Record<number, string>;
+declare const symbolIndex: Record<symbol, string>;
+declare const dictionary: Record<string, string>;
+declare const dictionaryKey: string;
+exact<string | undefined>()(pick(numericIndex, [0])[0]);
+exact<string | undefined>()(omit(symbolIndex, key)[key]);
+exact<string | undefined>()(omit(dictionary, [])[dictionaryKey]);
+declare const recordWithIndex: Record<\`id-\${number}\`, { label: string }>;
+exact<string | undefined>()(omit(recordWithIndex, ["id-1"])["id-1"]?.label);
+declare const nullableRecord: { nested: { n: number } } | null | undefined;
+exact<number | undefined>()(omit(nullableRecord, ["nested.n"]).nested?.n);
+exact<number | undefined>()(pick(nullableRecord, ["nested.n"]).nested?.n);
+declare const nullableOptional: { a?: number } | undefined;
+declare const unionSource: { a: number } | { b: string };
+exact<{ a?: number }>()(pick(nullableOptional, "a"));
+exact<{ a?: number }>()(pick(unionSource, "a"));
+declare const shadows: { constructor?: number; toString?: boolean };
+type ObjectConstructorFallback = typeof Object.prototype.constructor;
+exact<number | ObjectConstructorFallback | undefined>()(pick(shadows, "constructor").constructor);
+exact<boolean | (() => string) | undefined>()(omit(shadows, []).toString);
+exact<ObjectConstructorFallback | undefined>()(omit(shadows, "constructor").constructor);
+
+const tuple = [1, "second"] as const;
+exact<{ readonly "0"?: 1 }>()(pick(tuple, [0]));
+exact<{ readonly "0"?: 1 }>()(pick(tuple, [["0"]]));
+declare const growing: [number, ...string[]];
+exact<number | string | undefined>()(pick(growing, [0])[0]);
+exact<number | string | undefined>()(pick(growing, ["1"])[1]);
+exact<number | string | undefined>()(pick([...growing], [0])[0]);
+const labeled = Object.assign([1], { map: () => "label" });
+exact<{ map?: typeof labeled.map }>()(pick(labeled, "map"));
+exact<string[]>()(omit([1], []).map(String));
+exact<number | undefined>()(omit([1], [0])[0]);
+const shared = { items: [1], meta: { secret: true } };
+const retained = omit(shared, "meta.secret").items;
+exact<string[] | undefined>()(retained?.map(String));
+// @ts-expect-error Writing undefined would change the original number array.
+retained?.push(undefined);
+// @ts-expect-error A projected character can itself be an object.
+pick("abc", "0[0]")[0]?.toUpperCase();
+declare const nullableArray: number[] | undefined;
+exact<number | undefined>()(omit(nullableArray, [])[0]);
+// @ts-expect-error The result can be an empty plain object.
+omit(nullableArray, []).map(String);
+const opaque = omit({ date: new Date(), fn: (x: number) => x, nested: { n: 1 } }, "nested.n");
+exact<Date | undefined>()(opaque.date);
+exact<((x: number) => number) | undefined>()(opaque.fn);
 `;
+}
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));
 try {
@@ -469,13 +591,22 @@ try {
 		[
 			...lines,
 			...(pkg.name === "atomic-fns"
-				? [...removedExportProbes, collectionInferenceProbes, objectPathProbes]
+				? [...removedExportProbes, collectionInferenceProbes]
 				: []),
 			`export const entries = [${bindings.join(", ")}]`,
 			"",
 		].join("\n"),
 	);
 	const include = ["index.ts"];
+	if (pkg.name === "atomic-fns") {
+		for (const [file, subpath] of [
+			["selection-root.ts", "."],
+			["selection-object.ts", "./object"],
+		]) {
+			writeFileSync(join(app, file), objectPathProbes(subpath));
+			include.push(file);
+		}
+	}
 	for (const [file, options] of Object.entries(projects)) {
 		writeJson(join(app, file), {
 			compilerOptions: {
