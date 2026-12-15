@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
-import { isEqual, isEqualWith, omit } from "../src/object/index.ts";
+import { expect, expectTypeOf, it } from "vitest";
+import { isEqual, isEqualWith } from "../src/object/index.ts";
+import type { EqualityCustomizer } from "../src/object/isEqual.ts";
 import { sparse } from "./sparse.ts";
 
 class Point {
@@ -12,7 +13,12 @@ class Point {
 	}
 }
 
-function ring(length: number): object {
+function args(..._values: unknown[]) {
+	// biome-ignore lint/complexity/noArguments: compare actual arguments objects
+	return arguments;
+}
+
+function ring(length: number) {
 	const first: { next?: unknown } = {};
 	let node = first;
 	for (let i = 1; i < length; i++) node = node.next = {} as { next?: unknown };
@@ -20,394 +26,338 @@ function ring(length: number): object {
 	return first;
 }
 
-function sharedPair() {
-	const value = { leaf: true };
-	return { a: value, b: value };
+const defer = () => undefined;
+
+function compare(
+	rows: [label: string, a: unknown, b: unknown, equal: boolean][],
+) {
+	for (const [label, a, b, equal] of rows) {
+		expect(isEqual(a, b), label).toBe(equal);
+		expect(isEqualWith(a, b, defer), `defer - ${label}`).toBe(equal);
+	}
 }
 
-describe("isEqual", () => {
-	it("compares primitives by SameValueZero", () => {
-		expect(isEqual(NaN, NaN)).toBe(true);
-		expect(isEqual(0, -0)).toBe(true);
-		expect(isEqual("a", "a")).toBe(true);
-		expect(isEqual(1, 1n)).toBe(false);
-		expect(isEqual(1, "1")).toBe(false);
-		expect(isEqual(null, undefined)).toBe(false);
-		expect(isEqual(Symbol.for("a"), Symbol.for("a"))).toBe(true);
-	});
-
-	it("compares plain objects by own enumerable keys, symbols included", () => {
-		const tag = Symbol("tag");
-		expect(isEqual({ a: 1, b: { c: [2] } }, { b: { c: [2] }, a: 1 })).toBe(
-			true,
-		);
-		expect(isEqual({ a: 1 }, { a: 1, b: undefined })).toBe(false);
-		expect(isEqual({ a: undefined }, { b: undefined })).toBe(false);
-		expect(isEqual({ [tag]: 1 }, { [tag]: 1 })).toBe(true);
-		expect(isEqual({ [tag]: 1 }, { [tag]: 2 })).toBe(false);
-		const hidden = Object.defineProperty({ a: 1 }, "b", {
-			value: 2,
-			enumerable: false,
-		});
-		expect(isEqual(hidden, { a: 1 })).toBe(true);
-		const hiddenSymbol = Object.defineProperty({ a: 1 }, tag, {
-			value: 2,
-			enumerable: false,
-		});
-		expect(isEqual(hiddenSymbol, { a: 1 })).toBe(true);
-		expect(isEqual(Object.create(null), {})).toBe(true);
-		expect(isEqual(runInNewContext("({ a: [1] })"), { a: [1] })).toBe(true);
-	});
-
-	it("compares arrays by index, a hole equal to undefined", () => {
-		expect(isEqual([1, [2, 3]], [1, [2, 3]])).toBe(true);
-		expect(isEqual([1, 2], [1, 2, 3])).toBe(false);
-		// biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
-		expect(isEqual([, 1], [undefined, 1])).toBe(true);
-		// biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
-		expect(isEqual([, 1], [2, 1])).toBe(false);
-		// biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
-		expect(isEqual([2, 1], [, 1])).toBe(false);
-		// biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
-		expect(isEqual([1, , 3], [1, 2, 3])).toBe(false);
-		expect(isEqual(Object.assign([1], { extra: true }), [1])).toBe(true);
-		expect(isEqual([], {})).toBe(false);
-		expect(isEqual([1], { 0: 1, length: 1 })).toBe(false);
-	});
-
-	it("compares present elements after shared holes", () => {
-		const make = (last: string) => sparse(3, { 0: "x", 2: last });
-		expect(isEqual(make("y"), make("y"))).toBe(true);
-		expect(isEqual(make("y"), make("z"))).toBe(false);
-	});
-
-	it("compares Maps by key membership, then value", () => {
-		const key = {};
-		expect(isEqual(new Map([[1, { a: 1 }]]), new Map([[1, { a: 1 }]]))).toBe(
-			true,
-		);
-		expect(isEqual(new Map([[NaN, 1]]), new Map([[NaN, 1]]))).toBe(true);
-		expect(isEqual(new Map([[key, 1]]), new Map([[key, 1]]))).toBe(true);
-		expect(isEqual(new Map([[{}, 1]]), new Map([[{}, 1]]))).toBe(false);
-		expect(isEqual(new Map([[1, 1]]), new Map([[1, 2]]))).toBe(false);
-		expect(isEqual(new Map([[1, 1]]), new Map([[2, 1]]))).toBe(false);
-		const pair = new Map([
-			[1, 1],
-			[2, 2],
-		]);
-		expect(isEqual(new Map([[1, 1]]), pair)).toBe(false);
-		expect(
-			isEqual(
-				new Map([
-					[1, 1],
-					[2, 2],
-				]),
-				new Map([
-					[2, 2],
-					[1, 1],
-				]),
-			),
-		).toBe(true);
-	});
-
-	it("compares Sets by membership", () => {
-		const member = {};
-		expect(isEqual(new Set([1, 2]), new Set([2, 1]))).toBe(true);
-		expect(isEqual(new Set([member]), new Set([member]))).toBe(true);
-		expect(isEqual(new Set([{}]), new Set([{}]))).toBe(false);
-		expect(isEqual(new Set([1]), new Set([1, 2]))).toBe(false);
-		expect(isEqual(new Set([0]), new Set([-0]))).toBe(true);
-	});
-
-	it("compares Dates, RegExps, buffers, views and boxes by content", () => {
-		expect(isEqual(new Date(1), new Date(1))).toBe(true);
-		expect(isEqual(new Date(1), new Date(2))).toBe(false);
-		expect(isEqual(new Date(NaN), new Date(NaN))).toBe(true);
-		expect(isEqual(/a/g, /a/i)).toBe(false);
-		expect(isEqual(/a/, /b/)).toBe(false);
-		expect(isEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
-		expect(isEqual(new Uint8Array([1]), new Int8Array([1]))).toBe(false);
-		expect(isEqual(new Uint8Array([1]), new Uint8Array([1, 0]))).toBe(false);
-		expect(
-			isEqual(new Float64Array([0, NaN]), new Float64Array([-0, NaN])),
-		).toBe(true);
-		expect(isEqual(new Float64Array([1]), new Float64Array([1, 2]))).toBe(
-			false,
-		);
-		const [left, right] = [new Float64Array([1, 2]), new Float64Array([9, 9])];
-		expect(isEqual(left, right)).toBe(false);
-		expect(isEqual(new ArrayBuffer(2), new ArrayBuffer(2))).toBe(true);
-		expect(isEqual(new Uint8Array([1]).buffer, new ArrayBuffer(1))).toBe(false);
-		expect(
-			isEqual(
-				new DataView(new Uint8Array([1]).buffer),
-				new DataView(new ArrayBuffer(1)),
-			),
-		).toBe(false);
-		expect(isEqual(Object(1), Object(1))).toBe(true);
-		expect(isEqual(Object(1), Object(2))).toBe(false);
-		expect(isEqual(Object("a"), "a")).toBe(false);
-		expect(isEqual(runInNewContext("new Date(5)"), new Date(5))).toBe(true);
-	});
-
-	describe.each(["g", "y", ""])('RegExp flags "%s"', (flags) => {
-		it.each([
-			{ left: 1000, right: 0, equal: false },
-			{ left: 1000, right: 1000, equal: true },
-			{ left: NaN, right: NaN, equal: true },
-			{ left: NaN, right: 0, equal: false },
-			{ left: 0, right: -0, equal: true },
-		])(
-			"isEqual compares RegExp lastIndex: $left vs $right",
-			({ left, right, equal }) => {
-				const a = new RegExp("foo", flags);
-				const b = new RegExp("foo", flags);
-				a.lastIndex = left;
-				b.lastIndex = right;
-
-				expect(isEqual(a, b)).toBe(equal);
-			},
-		);
-	});
-
-	it("compares every other object by identity", () => {
-		const fn = () => {};
-		expect(isEqual(new Point(1, 2), new Point(1, 2))).toBe(false);
-		const point = new Point(1, 2);
-		expect(isEqual(point, point)).toBe(true);
-		expect(isEqual(fn, fn)).toBe(true);
-		expect(
-			isEqual(
-				() => {},
-				() => {},
-			),
-		).toBe(false);
-		expect(
-			isEqual({ [Symbol.toStringTag]: "X" }, { [Symbol.toStringTag]: "X" }),
-		).toBe(false);
-	});
-
-	it("compares errors by name, message, cause, errors and own enumerable properties", () => {
-		expect(isEqual(new Error("x"), new Error("x"))).toBe(true);
-		expect(isEqual(new Error("x"), new Error("y"))).toBe(false);
-		expect(isEqual(new TypeError("x"), new Error("x"))).toBe(false);
-		expect(
-			isEqual(new Error("x", { cause: [1] }), new Error("x", { cause: [1] })),
-		).toBe(true);
-		expect(
-			isEqual(new Error("x", { cause: 1 }), new Error("x", { cause: 2 })),
-		).toBe(false);
-		expect(isEqual(new Error("x", { cause: undefined }), new Error("x"))).toBe(
-			false,
-		);
-		expect(
-			isEqual(
-				Object.assign(new Error("x"), { code: 1 }),
-				Object.assign(new Error("x"), { code: 1 }),
-			),
-		).toBe(true);
-		expect(
-			isEqual(Object.assign(new Error("x"), { code: 1 }), new Error("x")),
-		).toBe(false);
-		expect(
-			isEqual(new AggregateError([1], "x"), new AggregateError([1], "x")),
-		).toBe(true);
-		expect(
-			isEqual(new AggregateError([1], "x"), new AggregateError([2], "x")),
-		).toBe(false);
-		expect(
-			isEqual(
-				Object.assign(new Error("x"), {
-					line: 1,
-					column: 2,
-					sourceURL: "a.js",
-				}),
-				Object.assign(new Error("x"), {
-					line: 3,
-					column: 4,
-					sourceURL: "b.js",
-				}),
-			),
-		).toBe(true);
-		expect(
-			isEqual(runInNewContext('new RangeError("x")'), new RangeError("x")),
-		).toBe(true);
-		const renamed = new Error("x");
-		renamed.name = "Custom";
-		expect(isEqual(renamed, new Error("x"))).toBe(false);
-		const cyclic = new Error("x");
-		const twin = new Error("x");
-		Object.assign(cyclic, { cause: cyclic });
-		Object.assign(twin, { cause: twin });
-		expect(isEqual(cyclic, twin)).toBe(true);
-	});
-
-	it("compares arguments objects like arrays", () => {
-		const args = function (..._rest: unknown[]) {
-			// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
-			return arguments;
-		};
-		expect(isEqual(args(1, [2]), args(1, [2]))).toBe(true);
-		expect(isEqual(args(1), args(1, 2))).toBe(false);
-		expect(isEqual(args(1), [1])).toBe(false);
-		expect(isEqual(args(1), { 0: 1 })).toBe(false);
-	});
-
-	it("needs one class on both sides", () => {
-		class MyMap<K, V> extends Map<K, V> {}
-		class MyArray<T> extends Array<T> {}
-		expect(isEqual(new MyMap([[1, 1]]), new MyMap([[1, 1]]))).toBe(true);
-		expect(isEqual(new MyMap(), new Map())).toBe(false);
-		expect(isEqual(MyArray.from([1]), [1])).toBe(false);
-	});
-
-	it("ignores enumerable stack values on otherwise equal errors", () => {
-		const [a, b] = [new Error("x"), new Error("x")];
-		Object.defineProperty(a, "stack", { value: "left", enumerable: true });
-		Object.defineProperty(b, "stack", {
-			value: "right",
-			enumerable: true,
-			configurable: true,
-		});
-		expect(isEqual(a, b)).toBe(true);
-	});
-
-	it("compares shared and cyclic structures", () => {
-		const a: unknown[] = [1];
-		a.push(a);
-		const b: unknown[] = [1];
-		b.push(b);
-		expect(isEqual(a, b)).toBe(true);
-		expect(isEqual(ring(2), ring(3))).toBe(true);
-		expect(isEqual(sharedPair(), sharedPair())).toBe(true);
-	});
-});
-
-describe("isEqualWith", () => {
-	const byFields = (a: unknown, b: unknown) =>
-		a instanceof Point && b instanceof Point
-			? a.x === b.x && a.y === b.y
-			: undefined;
-
-	it("lets a customizer decide pairs and fall through with undefined", () => {
-		expect(isEqualWith([new Point(1, 2)], [new Point(1, 2)], byFields)).toBe(
-			true,
-		);
-		expect(
-			isEqualWith({ p: new Point(1, 2) }, { p: new Point(1, 3) }, byFields),
-		).toBe(false);
-		expect(isEqualWith(1, 2, () => true)).toBe(true);
-	});
-
-	it.each([
-		{ value: 1, equal: true },
-		{ value: 2, equal: false },
-	])(
-		"can omit a missing key by deciding the parent pair: $value",
-		({ value, equal }) => {
-			const a = { value: 1, creation: 100 };
-			const b = { value };
-
-			const result = isEqualWith(a, b, (left, right, key) =>
-				key === undefined &&
-				typeof left === "object" &&
-				left !== null &&
-				typeof right === "object" &&
-				right !== null
-					? isEqual(omit(left, ["creation"]), omit(right, ["creation"]))
-					: undefined,
-			);
-
-			expect(result).toBe(equal);
+it("isEqual and isEqualWith compare primitives, records and indexed values", () => {
+	const tag = Symbol("tag");
+	const scalars = [null, undefined, true, "", "𝄞", 1n, tag];
+	const hidden = Object.defineProperties(
+		{ a: 1 },
+		{
+			b: { value: 2 },
+			[tag]: { value: 3 },
 		},
 	);
-
-	it("leaves Set members and Map keys to SameValueZero", () => {
-		const points = (...xs: number[]) => new Set(xs.map((x) => new Point(x, 0)));
-		expect(isEqualWith(points(1), points(1), byFields)).toBe(false);
-		const bySetFields = (a: unknown, b: unknown) =>
-			a instanceof Set && b instanceof Set
-				? a.size === b.size &&
-					[...a].every((p) => [...b].some((q) => byFields(p, q) === true))
-				: undefined;
-		expect(isEqualWith(points(1, 2), points(2, 1), bySetFields)).toBe(true);
-		expect(isEqualWith(points(1), points(2), bySetFields)).toBe(false);
-	});
-
-	it("does not take a customizer to be transitive", () => {
-		const near = (a: unknown, b: unknown) =>
-			typeof a === "number" && typeof b === "number"
-				? Math.abs(a - b) <= 1
-				: undefined;
-		const [a, b, c] = [{ v: 0 }, { v: 1 }, { v: 2 }];
-		expect(isEqualWith(a, b, near)).toBe(true);
-		expect(isEqualWith(a, c, near)).toBe(false);
-		expect(isEqualWith([a, b, a], [b, c, c], near)).toBe(false);
-		const [p, q, r, s] = [{ v: 1 }, { v: 3 }, { v: 2 }, { v: 4 }];
-		expect(isEqualWith([p, q, q, p], [r, r, s, s], near)).toBe(false);
-	});
-
-	it("compares shared and cyclic structures", () => {
-		const fallThrough = () => undefined;
-		const a: unknown[] = [1];
-		a.push(a);
-		const b: unknown[] = [1];
-		b.push(b);
-		expect(isEqualWith(a, b, fallThrough)).toBe(true);
-		expect(isEqualWith(ring(2), ring(3), fallThrough)).toBe(true);
-		expect(isEqualWith(sharedPair(), sharedPair(), fallThrough)).toBe(true);
-	});
-
-	it("passes the key each pair was found under", () => {
-		const seen: unknown[] = [];
-		isEqualWith({ a: [1] }, { a: [1] }, (_a, _b, key) => {
-			seen.push(key);
-			return undefined;
-		});
-		expect(seen).toEqual([undefined, "a", 0]);
-		const mapKeys: unknown[] = [];
-		isEqualWith(new Map([["k", 1]]), new Map([["k", 1]]), (_a, _b, key) => {
-			mapKeys.push(key);
-			return undefined;
-		});
-		expect(mapKeys).toEqual([undefined, "k"]);
-	});
-
-	it("passes sparse indices from either side in order", () => {
-		const seen: unknown[] = [];
-		const a = sparse(3, { 2: 2 });
-		const b = sparse(3, { 1: undefined, 2: 2 });
-		expect(
-			isEqualWith(a, b, (_a, _b, key) => {
-				seen.push(key);
-				return undefined;
-			}),
-		).toBe(true);
-		expect(seen).toEqual([undefined, 1, 2]);
-	});
-
-	it("can call isEqual from the customizer", () => {
-		const nested = (a: unknown, b: unknown) =>
-			a instanceof Point && b instanceof Point
-				? isEqual({ ...a }, { ...b })
-				: undefined;
-		expect(isEqualWith([new Point(1, 2)], [new Point(1, 2)], nested)).toBe(
+	const hole = new Array(1);
+	const gap = (last: number) => sparse(3, { 0: 1, 2: last });
+	class List extends Array<number> {}
+	List.prototype[0] = 1;
+	const inherited = new List(1);
+	const own = List.of(1);
+	expect(Object.hasOwn(inherited, 0)).toBe(false);
+	expect(Object.hasOwn(own, 0)).toBe(true);
+	compare([
+		["NaN", NaN, NaN, true],
+		["signed zero", 0, -0, true],
+		["different infinities", Infinity, -Infinity, false],
+		["nullish", null, undefined, false],
+		["number and bigint", 1, 1n, false],
+		["number and string", 1, "1", false],
+		["boolean and number", false, 0, false],
+		["symbol identity", tag, Symbol("tag"), false],
+		["scalar list", scalars, scalars.slice(), true],
+		["nested example", { a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }, true],
+		["key order", { a: 1, b: 2 }, { b: 2, a: 1 }, true],
+		["symbol key", { [tag]: [NaN] }, { [tag]: [NaN] }, true],
+		["symbol value", { [tag]: 1 }, { [tag]: 2 }, false],
+		["extra key", { a: 1 }, { a: 1, b: undefined }, false],
+		["key presence", { a: undefined }, { b: undefined }, false],
+		["hidden keys", hidden, { a: 1 }, true],
+		["null prototype", Object.create(null), {}, true],
+		[
+			"getter value",
+			{
+				get id() {
+					return 1;
+				},
+			},
+			{ id: 1 },
 			true,
-		);
-	});
+		],
+		["array length", [], [undefined], false],
+		["array order", [1, 2], [2, 1], false],
+		[
+			"nonenumerable index",
+			Object.defineProperty([0], "0", { value: 1, enumerable: false }),
+			[1],
+			true,
+		],
+		["inherited index", inherited, own, true],
+		["hole", hole, [undefined], true],
+		["missing left", hole, [1], false],
+		["missing right", [1], hole, false],
+		["after a gap", gap(2), gap(3), false],
+		["array metadata", Object.assign(gap(2), { extra: true }), gap(2), true],
+		["array-like record", [1], { 0: 1, length: 1 }, false],
+		["arguments", args(1, [2]), args(1, [2]), true],
+		["argument count", args(1), args(1, 2), false],
+		["arguments and array", args(1), [1], false],
+		["arguments and record", args(1), { 0: 1 }, false],
+	]);
+});
 
-	it("propagates a customizer error", () => {
-		const failure = new RangeError("bad value");
-		expect(() =>
-			isEqualWith([1], [1], () => {
-				throw failure;
-			}),
-		).toThrow(failure);
-	});
+it("isEqual and isEqualWith use membership for Map keys and Set members", () => {
+	class Index extends Map<number, number> {}
+	class List extends Array<number> {}
+	const key = {};
+	const left = new Map<unknown, unknown>([
+		[key, { id: 1 }],
+		[NaN, 2],
+	]);
+	const right = new Map<unknown, unknown>([
+		[NaN, 2],
+		[key, { id: 1 }],
+	]);
+	compare([
+		["Map example", new Map([[1, NaN]]), new Map([[1, NaN]]), true],
+		["reversed entries", left, right, true],
+		["distinct keys", new Map([[{}, 1]]), new Map([[{}, 1]]), false],
+		["absent key", new Map([[1, undefined]]), new Map([[2, undefined]]), false],
+		["different value", new Map([[1, 1]]), new Map([[1, 2]]), false],
+		["Map size", new Map(), left, false],
+		["Set order", new Set([0, key, NaN]), new Set([NaN, key, -0]), true],
+		["distinct members", new Set([{}]), new Set([{}]), false],
+		["Set size", new Set([1]), new Set([1, 2]), false],
+		["same subclass", new Index([[1, 1]]), new Index([[1, 1]]), true],
+		["Map subclass", new Index(), new Map(), false],
+		["array subclass", List.from([1]), [1], false],
+	]);
+});
 
-	it("needs a function", () => {
-		expect(() => isEqualWith(1, 1, undefined as never)).toThrow(
-			new TypeError("customizer must be a function"),
-		);
+it("isEqual and isEqualWith compare native values and visible storage", () => {
+	const at = (pattern: RegExp, lastIndex: number) =>
+		Object.assign(pattern, { lastIndex });
+	const bytes = (...values: number[]) => new Uint8Array(values).buffer;
+	const view = new DataView(bytes(0, 1, 2, 3), 1, 2);
+	compare([
+		["time", new Date(1), new Date(2), false],
+		["invalid dates", new Date(NaN), new Date(NaN), true],
+		["source", /a/, /b/, false],
+		["flags", /a/g, /a/i, false],
+		["same position", at(/a/g, 1), at(/a/g, 1), true],
+		["plain lastIndex", at(/a/, 1), /a/, false],
+		["global position", at(/a/g, NaN), /a/g, false],
+		["sticky position", at(/a/y, 1), /a/y, false],
+		["global lastIndex", at(/a/g, NaN), at(/a/g, NaN), true],
+		["sticky lastIndex", at(/a/y, -0), /a/y, true],
+		["boxed number", Object(1), Object(2), false],
+		["boxed NaN", Object(NaN), Object(NaN), true],
+		["boxed boolean", Object(false), Object(false), true],
+		["boxed bigint", Object(1n), Object(2n), false],
+		["boxed symbol", Object(Symbol("a")), Object(Symbol("a")), false],
+		["boxed string", Object("a"), Object("a"), true],
+		["box and primitive", Object("a"), "a", false],
+		["buffer contents", bytes(1, 2), bytes(1, 2), true],
+		["changed byte", bytes(1), bytes(0), false],
+		["view window", view, new DataView(bytes(1, 2)), true],
+		["view contents", view, new DataView(bytes(1, 3)), false],
+		["integer view", new Uint8Array([1, 2]), new Uint8Array([1, 2]), true],
+		["element type", new Uint8Array([1]), new Int8Array([1]), false],
+		["byte length", new Uint8Array([1]), new Uint8Array([1, 0]), false],
+		[
+			"float values",
+			new Float64Array([0, NaN]),
+			new Float64Array([-0, NaN]),
+			true,
+		],
+		["float length", new Float64Array(1), new Float64Array(2), false],
+		[
+			"float mismatch",
+			new Float32Array([1, 2]),
+			new Float32Array([1, 3]),
+			false,
+		],
+	]);
+});
+
+it("isEqual and isEqualWith compare error details and ignore engine locations", () => {
+	const error = (cause: unknown) => new Error("x", { cause });
+	const coded = (code: number) => Object.assign(new Error("x"), { code });
+	const located = Object.defineProperty(
+		Object.assign(new Error("x"), { line: 1, column: 2, sourceURL: "a.js" }),
+		"stack",
+		{ value: "trace", enumerable: true },
+	);
+	const cyclic = () => {
+		const value = new Error("x");
+		return Object.assign(value, { cause: value });
+	};
+	compare([
+		["message", new Error("x"), new Error("y"), false],
+		["class", new TypeError("x"), new Error("x"), false],
+		[
+			"name",
+			Object.defineProperty(new Error("x"), "name", { value: "Custom" }),
+			new Error("x"),
+			false,
+		],
+		["cause", error([1]), error([1]), true],
+		["different cause", error(1), error(2), false],
+		["cause presence", error(undefined), new Error("x"), false],
+		["cyclic cause", cyclic(), cyclic(), true],
+		["aggregate", new AggregateError([1]), new AggregateError([1]), true],
+		[
+			"aggregate members",
+			new AggregateError([1]),
+			new AggregateError([2]),
+			false,
+		],
+		["extra field", coded(1), new Error("x"), false],
+		["field value", coded(1), coded(2), false],
+		["locations", located, new Error("x"), true],
+	]);
+});
+
+it("isEqual and isEqualWith distinguish foreign content from identity", () => {
+	const foreign = runInNewContext(`({
+		record: { a: [1] }, date: new Date(5), error: new RangeError("x"),
+		view: new Uint8Array([1]), map: new Map([[1, 2]]), set: new Set([1]),
+		point: new (class Point { x = 1; y = 2 })(), tagged: { [Symbol.toStringTag]: "Invoice" }
+	})`);
+	const point = new Point(1, 2);
+	const fn = () => 1;
+	const promise = Promise.resolve(1);
+	compare([
+		["foreign record", foreign.record, { a: [1] }, true],
+		["foreign date", foreign.date, new Date(5), true],
+		["foreign error", foreign.error, new RangeError("x"), true],
+		["foreign view", foreign.view, new Uint8Array([1]), true],
+		["foreign Map", foreign.map, new Map([[1, 2]]), true],
+		["foreign Set", foreign.set, new Set([1]), true],
+		["foreign instance", foreign.point, point, false],
+		["foreign identity", foreign.point, foreign.point, true],
+		[
+			"tagged record",
+			foreign.tagged,
+			{ [Symbol.toStringTag]: "Invoice" },
+			false,
+		],
+		["class example", point, new Point(1, 2), false],
+		["shared identities", [point, fn, promise], [point, fn, promise], true],
+		["functions", fn, () => 1, false],
+		["promises", promise, Promise.resolve(1), false],
+		["iterators", [1].values(), [1].values(), false],
+	]);
+});
+
+it("isEqual and isEqualWith compare cyclic and shared values by content", () => {
+	const loop = (value: number) => {
+		const array: unknown[] = [];
+		array.push(array, value);
+		return array;
+	};
+	const a = { id: 1 };
+	const b = { id: 1 };
+	const c = { id: 2 };
+	compare([
+		["cycles of different lengths", ring(2), ring(3), true],
+		["cyclic arrays", loop(1), loop(1), true],
+		["after a back edge", loop(1), loop(2), false],
+		["repeated pair", [a, a], [b, b], true],
+		["separate copies", [a, a], [b, { id: 1 }], true],
+		["shared left", [a, a], [b, c], false],
+		["shared right", [a, c], [b, b], false],
+	]);
+});
+
+it("isEqualWith lets a callback decide a pair before default comparison", () => {
+	const byFields: EqualityCustomizer = (a, b) =>
+		a instanceof Point && b instanceof Point
+			? isEqual({ ...a }, { ...b })
+			: undefined;
+	const ignoreTimestamp: EqualityCustomizer = (_a, _b, key) =>
+		key === "timestamp" ? true : undefined;
+	const near: EqualityCustomizer = (a, b) =>
+		typeof a === "number" && typeof b === "number"
+			? Math.abs(a - b) <= 1
+			: undefined;
+	const vetoSecond: EqualityCustomizer = (x, y, key) =>
+		key === "y" ? false : near(x, y, key);
+	const acceptSet: EqualityCustomizer = (x, y) =>
+		x instanceof Set && y instanceof Set ? true : undefined;
+	const [a, b, c] = [{ v: 0 }, { v: 1 }, { v: 2 }];
+	const p = new Point(1, 2);
+	const q = new Point(1, 2);
+	const rejectMember: EqualityCustomizer = (x) => (x === p ? false : undefined);
+	const rows: [string, unknown, unknown, EqualityCustomizer, boolean][] = [
+		["identity veto", a, a, () => false, false],
+		["fields", [p], [q], byFields, true],
+		["field mismatch", { p }, { p: new Point(1, 3) }, byFields, false],
+		["timestamp", { timestamp: 1 }, { timestamp: 2 }, ignoreTimestamp, true],
+		["missing field", { timestamp: 1 }, {}, ignoreTimestamp, false],
+		["root override", { id: 1, extra: 2 }, { id: 1 }, () => true, true],
+		["Set members", new Set([p]), new Set([q]), byFields, false],
+		["Map keys", new Map([[p, 1]]), new Map([[q, 1]]), byFields, false],
+		["skip members", new Set([p]), new Set([p]), rejectMember, true],
+		["skip keys", new Map([[p, 1]]), new Map([[p, 1]]), rejectMember, true],
+		["Set override", [new Set([p])], [new Set([q])], acceptSet, true],
+		["near neighbors", [a, b], [b, c], near, true],
+		["nontransitive", [a, b, a], [b, c, c], near, false],
+		["repeated pair veto", { x: a, y: a }, { x: b, y: b }, vetoSecond, false],
+	];
+	for (const [label, left, right, customizer, expected] of rows)
+		expect(isEqualWith(left, right, customizer), label).toBe(expected);
+});
+
+it("isEqualWith passes ordered values, keys and present indices from both arrays", () => {
+	const tag = Symbol("tag");
+	const mapKey = {};
+	const first = sparse(6, { 0: 1, 2: 2, 5: 5 });
+	const second = sparse(6, { 0: 1, 3: 3, 4: undefined, 5: 5 });
+	const left = { [tag]: new Map([[mapKey, first]]) };
+	const right = { [tag]: new Map([[mapKey, second]]) };
+	const keys: unknown[] = [];
+	const result = isEqualWith(left, right, (a, b, key) => {
+		keys.push(key);
+		if (key === 2) return a === 2 && b === undefined;
+		if (key === 3) return a === undefined && b === 3;
+		return undefined;
 	});
+	expect(result).toBe(true);
+	expect(keys).toEqual([undefined, tag, mapKey, 0, 2, 3, 4, 5]);
+	expect(keys[2]).toBe(mapKey);
+});
+
+it("isEqualWith offers each shared pair again but visits its children once", () => {
+	const a = { id: 1 };
+	const b = { id: 1 };
+	const keys: unknown[] = [];
+	expect(
+		isEqualWith([a, a], [b, b], (_a, _b, key) => {
+			keys.push(key);
+			return undefined;
+		}),
+	).toBe(true);
+	expect(keys).toEqual([undefined, 0, "id", 1]);
+});
+
+it("isEqualWith rejects non-functions and propagates callback errors", () => {
+	// @ts-expect-error A customizer is required even for equal values.
+	expect(() => isEqualWith(1, 1, undefined)).toThrow(TypeError);
+	const failure = new RangeError("bad value");
+	expect(() =>
+		isEqualWith([1], [1], (_a, _b, key) => {
+			if (key === 0) throw failure;
+			return undefined;
+		}),
+	).toThrow(failure);
+});
+
+it("keeps the equality signatures", () => {
+	expectTypeOf(isEqual).toEqualTypeOf<(a: unknown, b: unknown) => boolean>();
+	expectTypeOf<EqualityCustomizer>().toEqualTypeOf<
+		(a: unknown, b: unknown, key: unknown) => boolean | undefined
+	>();
+	expectTypeOf(isEqualWith).toEqualTypeOf<
+		(a: unknown, b: unknown, customizer: EqualityCustomizer) => boolean
+	>();
 });

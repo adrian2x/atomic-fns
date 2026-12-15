@@ -1,164 +1,209 @@
-import { describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
+import { expect, expectTypeOf, it } from "vitest";
 import { isMatch, matches } from "../src/object/index.ts";
 
-describe("isMatch", () => {
-	it("matches nested plain objects with at least the source keys", () => {
-		expect(isMatch({ a: { b: 1 } }, { a: { b: 1 } })).toBe(true);
-		expect(isMatch({ a: { b: 1, c: 2 } }, { a: { b: 1 } })).toBe(true);
-		expect(isMatch({ a: { b: 2 } }, { a: { b: 1 } })).toBe(false);
-		expect(isMatch({ a: 1 }, { a: { b: 1 } })).toBe(false);
-	});
+function check(
+	rows: [label: string, target: unknown, source: unknown, expected: boolean][],
+) {
+	for (const [label, target, source, expected] of rows) {
+		expect(isMatch(target, source), label).toBe(expected);
+		expect(matches(source)(target), `predicate - ${label}`).toBe(expected);
+	}
+}
 
-	it("matches arrays as subsets, each element serving once", () => {
-		expect(isMatch({ tags: ["a", "b", "c"] }, { tags: ["c", "a"] })).toBe(true);
-		expect(isMatch({ a: [1, { b: 2, c: 3 }] }, { a: [{ b: 2 }] })).toBe(true);
-		expect(isMatch([1, 2], [1, 1])).toBe(false);
-		expect(isMatch([1, 1], [1, 1])).toBe(true);
-		expect(isMatch({ a: { 0: 1 } }, { a: [1] })).toBe(false);
-		expect(isMatch({ a: [] }, { a: {} })).toBe(true);
-	});
+const callable = Object.assign(() => 0, { enabled: true });
 
-	it("matches arrays in any order when element shapes overlap", () => {
-		const wide = { x: 1, y: 2 };
-		const narrow = { x: 1 };
-		expect(isMatch({ a: [wide, narrow] }, { a: [narrow, wide] })).toBe(true);
-		expect(isMatch({ a: [narrow, wide] }, { a: [wide, narrow] })).toBe(true);
-		expect(isMatch({ a: [wide, narrow] }, { a: [wide, wide] })).toBe(false);
-		expect(isMatch(["a", "b"], ["b", "a"])).toBe(true);
-	});
-
-	it("allows two independent matches for empty object patterns", () => {
-		expect(isMatch([{}, {}], [{}, {}])).toBe(true);
-		expect(isMatch([{}], [{}, {}])).toBe(false);
-	});
-
-	it("treats a hole as no element on either side", () => {
-		// biome-ignore lint/suspicious/noSparseArray: the hole is what is under test
-		expect(isMatch({ a: [, 1] }, { a: [undefined, 1] })).toBe(false);
-		expect(isMatch({ a: [undefined, 1] }, { a: [undefined, 1] })).toBe(true);
-		// biome-ignore lint/suspicious/noSparseArray: the hole is what is under test
-		expect(isMatch({ a: [1] }, { a: [, 1] })).toBe(true);
-		expect(isMatch({ a: new Array(1) }, { a: [1] })).toBe(false);
-		expect(isMatch({ a: [1] }, { a: new Array(1) })).toBe(true);
-	});
-
-	it("needs an undefined source value to be a present key", () => {
-		expect(isMatch({}, { a: undefined })).toBe(false);
-		expect(isMatch({ a: 1 }, { a: undefined })).toBe(false);
-		expect(isMatch({ a: undefined }, { a: undefined })).toBe(true);
-	});
-
-	it("needs a nested object where the source has one, even an empty one", () => {
-		expect(isMatch({}, { a: {} })).toBe(false);
-		expect(isMatch({ a: null }, { a: {} })).toBe(false);
-		expect(isMatch({ a: [null] }, { a: [{}] })).toBe(false);
-		expect(isMatch({ a: { b: 1 } }, { a: {} })).toBe(true);
-	});
-
-	it("matches enumerable symbol keys of the source", () => {
-		const role = Symbol("role");
-		expect(isMatch({ [role]: "admin" }, { [role]: "admin" })).toBe(true);
-		expect(isMatch({}, { [role]: "admin" })).toBe(false);
-		expect(isMatch({ [role]: "user" }, { [role]: "admin" })).toBe(false);
-	});
-
-	it("compares other source values with isEqual", () => {
-		expect(isMatch({ when: new Date(0) }, { when: new Date(0) })).toBe(true);
-		expect(isMatch({ when: new Date(0) }, { when: new Date(1) })).toBe(false);
-		expect(isMatch({ m: new Map([[1, 2]]) }, { m: new Map([[1, 2]]) })).toBe(
+it("isMatch and matches require the source's own enumerable keys", () => {
+	const role = Symbol("role");
+	const hidden = Object.defineProperty({ id: 1 }, "secret", { value: 2 });
+	const inherited = Object.create({ a: 1, b: undefined });
+	const record = Object.assign(Object.create(null), { id: 1 });
+	check([
+		["nested subset", { a: 1, b: { c: 2, d: 3 } }, { b: { c: 2 } }, true],
+		["nested mismatch", { a: { b: 2 } }, { a: { b: 1 } }, false],
+		["hidden field", { id: 1 }, hidden, true],
+		["null prototype", { id: 1, name: "a" }, record, true],
+		["inherited target", inherited, { a: 1, b: undefined }, true],
+		["symbol", { [role]: "admin", id: 1 }, { [role]: "admin" }, true],
+		["symbol value", { [role]: "user" }, { [role]: "admin" }, false],
+		[
+			"getter",
+			{
+				get id() {
+					return 1;
+				},
+			},
+			{ id: 1 },
 			true,
-		);
-		expect(isMatch({ n: NaN }, { n: NaN })).toBe(true);
-		expect(isMatch(5, 5)).toBe(true);
-	});
-
-	it("reads inherited keys of the target", () => {
-		expect(isMatch(Object.create({ a: 1 }), { a: 1 })).toBe(true);
-	});
-
-	it("boxes a primitive at the top only", () => {
-		expect(isMatch("abc", { length: 3 })).toBe(true);
-		expect(isMatch({ s: "abc" }, { s: { length: 3 } })).toBe(false);
-		expect(isMatch(null, {})).toBe(true);
-		expect(isMatch(null, { a: 1 })).toBe(false);
-	});
-
-	it("assumes a cycle matches and still checks the rest of it", () => {
-		const shape: Record<string, unknown> = {};
-		shape.self = shape;
-		shape.a = 1;
-		const value: Record<string, unknown> = {};
-		value.self = value;
-		value.a = 1;
-		expect(isMatch(value, shape)).toBe(true);
-		const predicate = matches(shape);
-		expect(predicate(value)).toBe(true);
-		value.a = 2;
-		expect(predicate(value)).toBe(false);
-		expect(isMatch(value, shape)).toBe(false);
-	});
-
-	it("matches shared branches with and without a cycle", () => {
-		const shape: Record<string, unknown> = { x: 1 };
-		const value: Record<string, unknown> = { x: 1, y: 2 };
-		const pattern = { a: shape, b: shape };
-		const row = { a: value, b: value };
-		expect(isMatch(row, pattern)).toBe(true);
-		shape.back = pattern;
-		value.back = row;
-		expect(isMatch(row, pattern)).toBe(true);
-	});
-
-	it("does not keep a match that rested on a cycle which then failed", () => {
-		const shape: Record<string, unknown> = { next: undefined, x: 1 };
-		shape.next = { back: shape };
-		const shared: Record<string, unknown> = {};
-		const first = { next: shared, x: 2 };
-		shared.back = first;
-		const second = { next: shared, x: 1 };
-		expect(isMatch({ list: [first, second] }, { list: [shape] })).toBe(false);
-	});
-
-	it("does not keep a match that rested on a cycle further up which then failed", () => {
-		type Node = Record<string, unknown>;
-		const tail: Node = {};
-		const middle: Node = { t: tail };
-		const upper: Node = { y: middle };
-		tail.back = upper;
-		const root: Node = { x: upper, z: { t: tail }, k: 1 };
-		upper.up = root;
-		const tailValue: Node = {};
-		const upperValue: Node = { y: { t: tailValue } };
-		tailValue.back = upperValue;
-		const sharedZ = { t: tailValue };
-		const first: Node = { x: upperValue, z: sharedZ, k: 2 };
-		upperValue.up = first;
-		const otherUpper: Node = {};
-		otherUpper.y = { t: { back: otherUpper } };
-		const second: Node = { x: otherUpper, z: sharedZ, k: 1 };
-		otherUpper.up = second;
-		expect(isMatch({ list: [first, second] }, { list: [root] })).toBe(false);
-	});
+		],
+		[
+			"source getter",
+			{ id: 2 },
+			{
+				get id() {
+					return 1;
+				},
+			},
+			false,
+		],
+		["absent", {}, { a: undefined }, false],
+		["defined", { a: 1 }, { a: undefined }, false],
+		["present", { a: undefined }, { a: undefined }, true],
+		["missing object", {}, { a: {} }, false],
+		["nested null", { a: null }, { a: {} }, false],
+		["empty object on array", { x: [] }, { x: {} }, true],
+		["nested array", { x: [1] }, { x: { 0: 1 } }, true],
+		["nested function", { x: callable }, { x: { enabled: true } }, true],
+		["top-level boxing", "abc", { length: 3 }, true],
+		["nested primitive", { s: "abc" }, { s: { length: 3 } }, false],
+		["empty source", null, {}, true],
+		["null target", null, { a: 1 }, false],
+		["undefined target", undefined, {}, true],
+	]);
 });
 
-describe("matches", () => {
+it("isMatch and matches use distinct array elements in any order and skip holes", () => {
+	const wide = { x: 1, y: 2 };
+	const narrow = { x: 1 };
+	const gap = new Array<number>(2);
+	gap[1] = 1;
+	check([
+		["tags", { tags: ["a", "b", "c"] }, { tags: ["c", "a"] }, true],
+		["function target", { x: callable }, { x: [] }, false],
+		["not an array", { 0: 1, length: 1 }, [1], false],
+		["empty array", [1], [], true],
+		["duplicate values", [1, 2], [1, 1], false],
+		["value counts", [NaN, 1, -0, 1], [1, 1, NaN, 0], true],
+		["target hole", gap, [undefined, 1], false],
+		["source hole", [1], gap, true],
+		["explicit undefined", [undefined, 1], [undefined, 1], true],
+		["mixed elements", [1, wide], [narrow], true],
+		["function candidate", [callable], [{ enabled: true }], true],
+		["null candidate", [null], [{}], false],
+		["two empty shapes", [{}, {}], [{}, {}], true],
+		["too few objects", [{}], [{}, {}], false],
+		["reassign first match", [wide, narrow], [narrow, wide], true],
+		["reverse order", [narrow, wide], [wide, narrow], true],
+		["no candidate reuse", [wide, narrow], [wide, wide], false],
+	]);
+});
+
+it("isMatch and matches require equality for other source values", () => {
+	class Item {
+		id = 1;
+	}
+	const item = new Item();
+	const fn = () => 1;
+	const symbol = Symbol("id");
+	const foreign = runInNewContext("({ record: { id: 1 }, date: new Date(1) })");
+	check([
+		["primitive", 5, 5, true],
+		["NaN", NaN, NaN, true],
+		["signed zero", -0, 0, true],
+		["infinity", Infinity, -Infinity, false],
+		["bigint", 1, 1n, false],
+		["boolean", 0, false, false],
+		["text", "𝄞", "", false],
+		["nullish", null, undefined, false],
+		["symbol", symbol, Symbol("id"), false],
+		["same instance", item, item, true],
+		["distinct instances", new Item(), item, false],
+		["function", fn, () => 1, false],
+		["iterators", [1].values(), [1].values(), false],
+		["promises", Promise.resolve(1), Promise.resolve(1), false],
+		["foreign subset", { id: 1, name: "a" }, foreign.record, true],
+		["foreign date", { d: new Date(1) }, { d: foreign.date }, true],
+		["date mismatch", { d: new Date(0) }, { d: new Date(1) }, false],
+		["regexp", /x/g, /x/i, false],
+		["error", new Error("x"), new Error("y"), false],
+		["Map values", new Map([[1, { x: 1 }]]), new Map([[1, { x: 1 }]]), true],
+		["exact Map", new Map([[1, 2]]), new Map(), false],
+		["exact Set", new Set([1, 2]), new Set([1]), false],
+		["typed array", new Uint8Array([1]), new Uint8Array([2]), false],
+		["buffer", new ArrayBuffer(1), new ArrayBuffer(1), true],
+		[
+			"view",
+			new DataView(new ArrayBuffer(1)),
+			new DataView(new ArrayBuffer(2)),
+			false,
+		],
+	]);
+});
+
+it("isMatch and matches check each partner of a shared or cyclic shape", () => {
+	const shape: Record<string, unknown> = { x: 1 };
+	const value: Record<string, unknown> = { x: 1, y: 2 };
+	const pattern = { a: shape, b: shape };
+	const row = { a: value, b: value };
+	check([
+		["shared", row, pattern, true],
+		["distinct copies", { a: value, b: { x: 1 } }, pattern, true],
+		["different targets", { a: value, b: { x: 2 } }, pattern, false],
+		["different sources", row, { a: shape, b: { x: 2 } }, false],
+	]);
+	shape.back = pattern;
+	value.back = row;
+	check([["shared cycle", row, pattern, true]]);
+});
+
+it("isMatch and matches reject later candidates that refer back to a failed one", () => {
+	function cycle(id: number) {
+		const next: Record<string, unknown> = {};
+		const row = { next, id };
+		next.back = row;
+		return row;
+	}
+	function nested(id: number) {
+		const tail: Record<string, unknown> = {};
+		const branch: Record<string, unknown> = { child: { tail } };
+		tail.back = branch;
+		const row = { branch, link: { tail }, id };
+		branch.parent = row;
+		return row;
+	}
+	const first = cycle(2);
+	const bad = nested(2);
+	const second = nested(1);
+	second.link = bad.link;
+	check([
+		["direct", [first, { next: first.next, id: 1 }], [cycle(1)], false],
+		["nested", [bad, second], [nested(1)], false],
+	]);
+});
+
+it("matches filters by the captured source and rechecks cyclic targets", () => {
 	const users = [
-		{ name: "a", address: { city: "x" } },
-		{ name: "b", address: { city: "y" } },
+		{ name: "a", active: true },
+		{ name: "b", active: false },
 	];
-
-	it("keeps the values that match when passed to filter", () => {
-		expect(users.filter(matches({ address: { city: "y" } }))).toEqual([
-			users[1],
-		]);
-	});
+	expect(users.filter(matches({ active: true }))).toEqual([users[0]]);
+	const people = [
+		{ name: "Alex", address: { city: "Oslo" } },
+		{ name: "Sam", address: { city: "Bergen" } },
+	];
+	expect(people.filter(matches({ address: { city: "Oslo" } }))).toEqual([
+		people[0],
+	]);
+	const source: Record<string, unknown> = {};
+	const target: Record<string, unknown> = {};
+	source.self = source;
+	target.self = target;
+	source.id = 1;
+	target.id = 1;
+	const predicate = matches(source);
+	expect(predicate(target)).toBe(true);
+	target.id = 2;
+	expect(predicate(target)).toBe(false);
+	expect(isMatch(target, source)).toBe(false);
+	source.id = 2;
+	expect(predicate(target)).toBe(true);
 });
 
-it("matches nested object patterns against arrays and functions", () => {
-	const callable = Object.assign(() => 0, { enabled: true });
-	expect(isMatch({ x: [1] }, { x: { 0: 1 } })).toBe(true);
-	expect(isMatch({ x: callable }, { x: { enabled: true } })).toBe(true);
-	expect(isMatch({ x: [callable] }, { x: [{ enabled: true }] })).toBe(true);
-	expect(isMatch({ x: callable }, { x: [] })).toBe(false);
-	expect(isMatch({ x: [1] }, { x: { 1: undefined } })).toBe(false);
+it("keeps the direct and curried match signatures", () => {
+	expectTypeOf(isMatch).toEqualTypeOf<
+		(obj: unknown, source: unknown) => boolean
+	>();
+	expectTypeOf(matches).toEqualTypeOf<
+		(source: unknown) => (obj: unknown) => boolean
+	>();
 });
