@@ -48,7 +48,8 @@ function refuse(key: PropertyKey): TypeError {
  * missing, so a path cannot reach a prototype. An empty path names no property and is treated as
  * missing.
  * @param obj The object to read.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dotted or bracketed string, an array of keys, or a single number or symbol.
+ * A number names one key, `String(path)`.
  * @param defaultValue Returned when nothing is found.
  * @returns The value found, or `defaultValue`.
  * @throws {TypeError} for a malformed path.
@@ -60,7 +61,18 @@ function refuse(key: PropertyKey): TypeError {
  * get({}, "a.b", "none"); // "none"
  * ```
  */
-export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
+export function get(
+	obj: unknown,
+	path: number | symbol,
+	defaultValue?: unknown,
+): unknown;
+/** {@link get} with a string path or an array of keys. */
+export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown;
+export function get(
+	obj: unknown,
+	path: Path | number | symbol,
+	defaultValue?: unknown,
+): unknown {
 	const segments = parsePath(path);
 	if (segments.length === 0) return defaultValue;
 	let cur: unknown = obj;
@@ -79,7 +91,8 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
  * a non-function object does not count. The terminal value is not read. An empty path names no
  * property, so it is never present.
  * @param obj The object to test.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dotted or bracketed string, an array of keys, or a single number or symbol.
+ * A number names one key, `String(path)`.
  * @returns Whether the path is present.
  * @throws {TypeError} for a malformed path.
  * @example
@@ -89,7 +102,10 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
  * has(Object.create({ a: 1 }), "a"); // false: inherited
  * ```
  */
-export function has(obj: unknown, path: Path): boolean {
+export function has(obj: unknown, path: number | symbol): boolean;
+/** {@link has} with a string path or an array of keys. */
+export function has(obj: unknown, path: Path): boolean;
+export function has(obj: unknown, path: Path | number | symbol): boolean {
 	const segments = parsePath(path);
 	if (segments.length === 0) return false;
 	let cur: unknown = obj;
@@ -129,7 +145,8 @@ function write(
  * `prototype` is written as an own data property. An empty path names no property, so `obj` is
  * returned unchanged.
  * @param obj The object to modify. A `null`, `undefined`, or primitive `obj` is returned unchanged.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dotted or bracketed string, an array of keys, or a single number or symbol.
+ * A number names one key, `String(path)`.
  * @param value The value to store.
  * @returns `obj`.
  * @throws {TypeError} when a `__proto__` or non-terminal `constructor` or `prototype` segment is
@@ -143,7 +160,14 @@ function write(
  * set({}, ["list", "0"], "x"); // { list: ["x"] }
  * ```
  */
-export function set<T>(obj: T, path: Path, value: unknown): T {
+export function set<T>(obj: T, path: number | symbol, value: unknown): T;
+/** {@link set} with a string path or an array of keys. */
+export function set<T>(obj: T, path: Path, value: unknown): T;
+export function set<T>(
+	obj: T,
+	path: Path | number | symbol,
+	value: unknown,
+): T {
 	const segments = parsePath(path);
 	if (!isObjectOrFunction(obj) || segments.length === 0) return obj;
 	const last = segments.length - 1;
@@ -175,8 +199,10 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
 
 /**
  * Deletes the property at `path` in `obj`, as lodash's `unset` does.
+ * String indices and `length` cannot be deleted, so `unset` returns `false` for them.
  * @param obj The object to modify.
- * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
+ * @param path A dotted or bracketed string, an array of keys, or a single number or symbol.
+ * A number names one key, `String(path)`.
  * @returns `true` when the property is removed (or was never there); `false` when it could not be
  * deleted, or when the path crosses an inherited step or a `__proto__`, `constructor`, or
  * `prototype` segment that is not an own data property of a plain object or array. An empty path
@@ -187,21 +213,30 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * const obj = { a: { b: 1, c: 2 } };
  * unset(obj, "a.b"); // true
  * obj; // { a: { c: 2 } }
+ * unset("abc", 0); // false
  * ```
  */
-export function unset(obj: unknown, path: Path): boolean {
+export function unset(obj: unknown, path: number | symbol): boolean;
+/** {@link unset} with a string path or an array of keys. */
+export function unset(obj: unknown, path: Path): boolean;
+export function unset(obj: unknown, path: Path | number | symbol): boolean {
 	const segments = parsePath(path);
 	if (segments.length === 0) return true;
 	let cur: unknown = obj;
 	for (let i = 0; i < segments.length - 1; i++) {
-		if (!isObjectOrFunction(cur)) return true;
 		const key = segments[i];
-		if (isUnsafeWrite(cur, key)) return false;
-		if (!Object.hasOwn(cur, key)) return !(key in cur);
+		if (typeof cur === "string") {
+			if (!Object.hasOwn(Object(cur), key)) return true;
+		} else {
+			if (!isObjectOrFunction(cur)) return true;
+			if (isUnsafeWrite(cur, key)) return false;
+			if (!Object.hasOwn(cur, key)) return !(key in cur);
+		}
 		cur = (cur as Record<PropertyKey, unknown>)[key];
 	}
-	if (!isObjectOrFunction(cur)) return true;
 	const key = segments[segments.length - 1];
+	if (typeof cur === "string") return !Object.hasOwn(Object(cur), key);
+	if (!isObjectOrFunction(cur)) return true;
 	if (isUnsafeWrite(cur, key)) return false;
 	return Reflect.deleteProperty(cur, key);
 }

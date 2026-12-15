@@ -146,12 +146,12 @@ function splitString(path: string): string[] {
 /**
  * Returns the segments of `path`. A string splits on `.`, `[0]` index segments, and `['key']` or
  * `["key"]` segments (with `\\` escaping a quote). An array is taken as its keys, with number
- * segments converted to strings.
+ * segments converted to strings. A single number or symbol is one segment.
  * @throws {TypeError} for a malformed string path or a segment that is not a string, number, or
  * symbol.
  * @throws {RangeError} for a string path over 2^20 characters or a huge sparse array.
  */
-export function parsePath(path: Path): PropertyKey[] {
+export function parsePath(path: Path | number | symbol): PropertyKey[] {
 	if (typeof path === "string") {
 		assertPathLength(path);
 		return path.includes("[") || path.includes("]")
@@ -159,8 +159,10 @@ export function parsePath(path: Path): PropertyKey[] {
 			: path.split(".");
 	}
 	if (!Array.isArray(path)) {
+		if (typeof path === "number") return [String(path)];
+		if (typeof path === "symbol") return [path];
 		throw new TypeError(
-			`a path is a string or an array of keys, got ${typeof path}`,
+			`a path is a string, number, symbol, or an array of keys, got ${typeof path}`,
 		);
 	}
 	assertNotHugeSparse(path);
