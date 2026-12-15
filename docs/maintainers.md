@@ -23,4 +23,5 @@ When filtering by area helps, use the label for the affected directory under [sr
 | Numbers                  | `area/decimal`, `area/number`, `area/random`           |
 | Text and identifiers     | `area/encoding`, `area/hash`, `area/id`, `area/string` |
 | Functions and predicates | `area/async`, `area/function`, `area/is`               |
+| Dates                    | `area/date`                                            |
 | Shared internals         | `area/internal`                                        |

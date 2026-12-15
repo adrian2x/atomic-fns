@@ -18,6 +18,11 @@ For bugs, include the package version, runtime, import and smallest example
 that shows the difference between the expected and actual results.
 Report suspected vulnerabilities [privately](SECURITY.md).
 
+For questions about using the library, ask in
+[Q&A](https://github.com/adrian2x/atomic-fns/discussions/categories/q-a). To
+explore an idea before proposing it, start a thread in
+[Ideas](https://github.com/adrian2x/atomic-fns/discussions/categories/ideas).
+
 ## Run a focused test
 
 Clone your fork and use the Node version in [.nvmrc](.nvmrc). Check the

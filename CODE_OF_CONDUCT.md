@@ -5,6 +5,9 @@ including its standards, scope and enforcement guidelines.
 
 ## Reporting misconduct
 
-Send reports privately to **[Owner to add an enforcement contact]**.
+Report it privately to the maintainer through GitHub: use **Report content** on the
+comment, issue or pull request and choose to report it to the repository maintainers.
+For anything else, use GitHub's
+[report abuse form](https://github.com/contact/report-abuse).
 
 Please keep reports and personal details out of public issues and pull requests.

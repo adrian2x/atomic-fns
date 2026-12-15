@@ -17,6 +17,6 @@ problem. Remove credentials and personal data.
 
 ## Supported versions
 
-The latest 2.x minor release line receives security fixes. Support for 1.x is
-undecided. Please report suspected vulnerabilities even if you are unsure which
-versions are affected.
+The latest 2.x minor release line receives security fixes. 1.x is no longer
+supported, so upgrade to the latest 2.x release for fixes. Please report suspected
+vulnerabilities even if you are unsure which versions are affected.
