@@ -929,20 +929,26 @@ decimal(
 	{ decimalArgs: [0, 1], maxBatchSize: WIDE_WINDOW },
 );
 
-decimal(
-	"divide",
-	"phase1-precision-500",
-	(key) => {
-		const n = BigInt((key % 97) + 1);
-		const whole = n / 3n;
-		const places = whole === 0n ? 500 : 500 - String(whole).length;
-		return [
-			[n, 3, { precision: 500 }],
-			exact((n * 10n ** BigInt(places) + 1n) / 3n, places),
-		];
-	},
-	{ precision: 500 },
-);
+function precision500(key) {
+	const n = (key % 97) + 1;
+	const whole = Math.floor(n / 3);
+	const places = whole === 0 ? 500 : 500 - String(whole).length;
+	return [
+		[n, 3, { precision: 500 }],
+		exact((BigInt(n) * 10n ** BigInt(places) + 1n) / 3n, places),
+	];
+}
+
+decimal("divide", "phase1-precision-500", precision500, { precision: 500 });
+define("divide", "phase1-precision-500-formatted", precision500, {
+	workload: "formatted-division",
+	operationsPerCall: 3,
+	precision: 500,
+	invoke:
+		(Decimal) =>
+		([n, divisor, options]) =>
+			new Decimal(n).divide(divisor, options).toString(),
+});
 decimal(
 	"divide",
 	"phase1-precision-10000",

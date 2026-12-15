@@ -1,47 +1,73 @@
 # Paired benchmarks
 
-Run on Node 26.15.0 on an idle host. Run one pair at a time. Each contender
+Run on Node 26.15.0 on an idle host, one pair at a time. Each contender
 loads its adapter in a separate V8 worker, and the runner dispatches batches
-serially. Keep fixtures and adapters importable without starting the driver.
+serially.
+
+## Compare two local builds
+
+Run `npm run build` in each checkout. From the candidate checkout, use its
+fixture for both builds so the inputs and expected outputs match. Save this
+driver as `/tmp/compare-local.mjs`.
 
 ```js
-import { appendFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { measurePair } from "/path/to/atomic-fns/bench/runner.mjs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
-const module = new URL("./fixtures.mjs", import.meta.url);
-const config = { size: 8192 };
-const outputDir = process.argv[2];
-const report = await measurePair(
-	{ module, exportName: "candidate", config },
-	{ module, exportName: "baseline", config },
-	{
-		caseId: "example/size-8192",
-		candidate: { label: "candidate", version: "3.0.0" },
-		baseline: { label: "baseline", version: "2.1.0" },
-		gitSha: process.env.BENCH_SHA,
+const [baselineRoot, mode] = process.argv.slice(2);
+const fileUrl = (...segments) => pathToFileURL(resolve(...segments)).href;
+const fixtureUrl = fileUrl("bench/cases/decimal.mjs");
+const caseId = "decimal/divide/phase1-precision-500";
+const descriptor = (implementationUrl) => ({
+	module: fixtureUrl,
+	exportName: "create",
+	config: { caseId, implementationUrl },
+});
+const candidate = descriptor(fileUrl("dist/index.js"));
+const baseline = descriptor(fileUrl(baselineRoot, "dist/index.js"));
+
+if (mode === "--validate-only") {
+	const { create } = await import(fixtureUrl);
+	for (const { config } of [candidate, baseline]) {
+		const adapter = await create(config);
+		for (const seed of [42, 305419896, 4294967295])
+			await adapter.validate(seed);
+	}
+} else {
+	const { measurePair } = await import(fileUrl("bench/runner.mjs"));
+	const report = await measurePair(candidate, baseline, {
+		caseId,
+		candidate: { label: "candidate", version: process.env.CANDIDATE_SHA },
+		baseline: { label: "baseline", version: process.env.BASELINE_SHA },
+		gitSha: process.env.CANDIDATE_SHA,
 		seed: 42,
-		requestTimeoutMs: 60_000,
-	},
-);
-await mkdir(outputDir, { recursive: true });
-await appendFile(
-	join(outputDir, "results.jsonl"),
-	JSON.stringify(report) + "\n",
-);
+	});
+	console.log(JSON.stringify(report));
+	if (report.status !== "ok") process.exitCode = 1;
+}
 ```
 
-Pass the output directory as the first argument to the driver and set
-`BENCH_SHA` to the commit under test. `caseId`, `gitSha`, and both `label`
+```sh
+baseline=/absolute/path/to/baseline-checkout
+node /tmp/compare-local.mjs "$baseline" --validate-only
+CANDIDATE_SHA="$(git rev-parse HEAD)" BASELINE_SHA="$(git -C "$baseline" rev-parse HEAD)" \
+	node /tmp/compare-local.mjs "$baseline" >> /tmp/atomic-fns-results.jsonl
+```
+
+`--validate-only` checks both builds with three seeds without timing.
+Choose another fixture and case ID from its exported `cases` array to change
+the workload. `caseId`, `gitSha`, and both `label`
 and `version` fields are required nonempty strings. `seed` is an unsigned
 32-bit integer. `quick` defaults to `false`. `requestTimeoutMs` is an
 integer from 1 to 2,147,483,647 and defaults to 60,000.
 
+## Fixture contract
+
 Each descriptor takes an absolute `module` URL (a URL or string),
 `exportName` naming a factory, and optional structured-cloneable `config`.
-The worker calls `factory(config)` once and awaits its adapter. For example,
-pass fixture sizes or an implementation URL's `.href` in config, then use
-`import(config.implementationUrl)` in the factory.
+The worker calls `factory(config)` once and awaits its adapter. Each fixture
+exports `cases`, `create({ caseId, implementationUrl })` for loading a build,
+and `makeCase(entry, apiObject)` for supplying an equivalent API.
 
 - `prepare({ seed, offset, count })` returns an indexable batch of exactly
   `count` inputs. Each input must depend only on the batch seed and its
@@ -77,45 +103,13 @@ pass fixture sizes or an implementation URL's `.href` in config, then use
   and effects can be inspected in the worker without serializing outputs.
   Use separate case IDs for narrower contracts.
 
-## Scratch example
-
-Save this as `fixtures.mjs` beside a scratch driver. Each call asynchronously
-removes the last value from a freshly prepared large array with a known end.
-
-```js
-import assert from "node:assert/strict";
-import { setImmediate } from "node:timers/promises";
-
-function fixture({ size }, removeLast) {
-	return {
-		maxBatchSize: 4,
-		async: true,
-		prepare: ({ seed, offset, count }) =>
-			Array.from({ length: count }, (_, i) =>
-				new Array(size).fill((seed + offset + i) >>> 0),
-			),
-		async run(input) {
-			await setImmediate();
-			return removeLast(input);
-		},
-		async validate(seed) {
-			const [input] = await this.prepare({ seed, offset: 0, count: 1 });
-			assert.equal(await this.run(input), seed);
-			assert.equal(input.length, size - 1);
-		},
-	};
-}
-
-export const candidate = (config) => fixture(config, (input) => input.pop());
-export const baseline = (config) =>
-	fixture(config, (input) => {
-		const value = input[input.length - 1];
-		input.length -= 1;
-		return value;
-	});
-```
-
 ## Results
+
+Time and allocation per operation are reported per `run` call. For historical
+growth cases, that means the whole build (up to one million inserts), full
+traversal, or batch of 512 lookups. Decimal batch cases also report the whole
+call, with `operationsPerCall` in the case metadata describing its member
+operations where applicable.
 
 The engine calibrates both sides to at least 5 ms, using matching operation
 counts. Warmup checks the latest two five-batch medians in ns/op after at
