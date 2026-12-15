@@ -112,6 +112,7 @@ function codecCase(entry, operation) {
 				);
 	return {
 		maxBatchSize: windowSize(128 + length * 6),
+		...(decode && { minBatchNs: 15_000_000 }),
 		prepare(batch) {
 			return pooled(batch, (word) => {
 				const bytes = byteView(length, byteOffset ?? 0, word);

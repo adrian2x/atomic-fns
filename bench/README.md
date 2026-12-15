@@ -8,7 +8,7 @@ serially.
 
 This example collects raw data only. It does not rank builds or enforce
 performance thresholds. A run with `status: "ok"` exits zero even if the
-candidate regresses or warmup stability is inconclusive.
+candidate regresses.
 
 Run `npm run build` in each checkout. From the candidate checkout, use its
 fixture for both builds so the inputs and expected outputs match. Save this
@@ -101,6 +101,11 @@ and `makeCase(entry, apiObject)` for supplying an equivalent API.
   excluding preparation, cleanup and worker traffic. Tiny windows increase
   clock overhead. A batch can use up to 4,096 windows and 4,194,304
   operations within the wall-time budget.
+- Optional `minBatchNs` sets the active-time target per batch. Only
+  `5_000_000` (the default) and `15_000_000` are valid. Both sides use the
+  larger request. Declare it in the shared fixture by workload, independent
+  of the contender, pass and timing results. Every `fromHex` and `fromBase64`
+  case requests 15 ms to spread GC costs over more decode operations.
 - Required `validate(seed)` runs on each worker's loaded adapter before
   calibration. Both workers get the same three distinct seeds. Use
   `this.prepare` to produce equivalent inputs and `this.run` to exercise
@@ -115,9 +120,9 @@ and `makeCase(entry, apiObject)` for supplying an equivalent API.
 
 Time and allocation per operation are reported per `run` call.
 
-Calibration targets 5 ms of active time per side at a shared operation
-count. It includes preparation and `after` in worker wall time and grows
-by at most fourfold per step. When reaching 5 ms projects beyond 30 ms of
+Calibration targets 5 or 15 ms of active time per side at a shared
+operation count. It includes preparation and `after` in worker wall time
+and grows by at most fourfold per step. When the target projects beyond 30 ms of
 wall time, the proportional growth estimate targets 25 ms. Within the
 current window, a probe can add more calls by treating setup as fixed and
 estimating how many calls fit in the remaining time before 30 ms. The
@@ -138,14 +143,19 @@ Nominal warmup requires 10 pairs and 100 ms of active time per side. Capped
 warmup requires 10 pairs, 32 operations per side and 100 ms of summed
 worker wall time across the two sides. A cap must come from an operation
 or window limit, or setup or asymmetric active cost that prevents reaching
-5 ms within the wall budget. Both modes check stability over the last ten
-consecutive warmup pairs at the same operation count. On each side the two
-five-pair medians in ns/op must differ by at most 5%. The runner recalibrates
+the active-time target within the wall budget. The runner first checks the
+batch plan after five pairs. Starting at pair ten, both modes check stability
+after every complete pair. The last ten consecutive pairs must all use the
+final operation count. On each side the two adjacent five-pair medians in
+ns/op must differ by at most 5%. The runner recalibrates
 before timing and checks the minimums against the final mode. If the count
-changes, warmup continues at the new count within the same 50-pair limit.
-Missing the cumulative minimums invalidates the run. With fewer than ten
-matching pairs at the limit, stability is inconclusive and the result
-cannot pass.
+changes, warmup continues at the new count within the same 250-pair limit.
+At the limit, any unmet minimum or stability requirement invalidates the
+run before timing. The report sets `failure.phase` to `"warmup"` and lists
+the reasons from `warmup.unmet` after `Insufficient warmup: ` in `failure.message`.
+
+A five-pair check interval can miss stable windows between checks, especially
+when allocating decoders alternate between faster and slower batches.
 
 Timing records 31 adjacent pairs in alternating AB/BA order with the same
 operation count in both sides of every pair. The low bit of the seed
@@ -160,7 +170,10 @@ Save one JSON line per result in the caller's output directory. Each result
 includes the case, commit, seed, versions, CPU and runtime, seeds validated
 by both workers and the following fields in report schema 2.
 
-- `policy` gives the numeric limits and thresholds. `window` is the shared
+- `policy.minBatchNs` records the shared active-time target in nanoseconds.
+  `policy.warmupPlanEvery` gives the batch planning interval (five pairs)
+  and `policy.warmupCheckEvery` gives the stability check interval (one
+  pair) starting at `policy.minWarmupBatches`. `window` is the shared
   capacity and `batchLimit` records its combined operation/window cap as
   `{ ops, reason }`. `clockNs` has the two empty bracket medians.
 - `calibration.beforeWarmup`, `calibration.afterWarmup`, `warmup.batches`
@@ -171,7 +184,7 @@ by both workers and the following fields in report schema 2.
   with `ops`, `nextOps`, `mode`, `reasons`, per-side `medians` of `ns`
   and `wallNs`, plus `projectedWallNs` and `projectedActiveNs`. The
   projections scale the larger wall and active medians, respectively,
-  by `ceil(ops * 5 ms / fasterActiveMedian) / ops`.
+  by `ceil(ops * policy.minBatchNs / fasterActiveMedian) / ops`.
   `mode` is `nominal` or `capped`. The structural cap reasons are
   `window-limit` and `operation-limit`. A wall-budget cap is `asymmetry`
   when the projected active time alone exceeds 30 ms at that target
@@ -184,6 +197,8 @@ by both workers and the following fields in report schema 2.
   Each side's `drift` contains `beforeNsPerOp`, `afterNsPerOp` and `fraction`.
   `stable` records each side's drift test. Drift and stability are null
   unless the last ten warmup pairs all use the selected operation count.
+  `unmet` lists each side whose stability is `false` or `null` as
+  `candidate.stable`, `baseline.stable` or both.
 - `timing.candidateNsPerOp` and `timing.baselineNsPerOp` contain
   `median`, `q1`, `q3` and `iqr`. `timing.ratio` adds `samples` and
   `ci95` to those fields for paired candidate/baseline ratios. The interval

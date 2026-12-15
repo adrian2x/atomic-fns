@@ -55,6 +55,24 @@ it.each([
 	expect(toHex(text)).toBe(hex);
 });
 
+it.each([
+	["hex", toHex],
+	["base64", toBase64],
+] as const)(
+	"matches Buffer across changing UTF-8 input sizes for %s",
+	(format, encode) => {
+		for (const text of [
+			"é😀\ud800",
+			"界😀\udfff".repeat(128),
+			"界".repeat(16_384),
+			"\ud800".padStart(16_385, "界"),
+			"\udfff".padStart(32, "é"),
+		]) {
+			expect(encode(text)).toBe(Buffer.from(text).toString(format));
+		}
+	},
+);
+
 const bytes = new Uint8Array([0, 255]);
 const padded = new Uint8Array([1, 2, 0, 255, 3]);
 const shared = new Uint8Array(new SharedArrayBuffer(5));

@@ -8,7 +8,8 @@ import { parentPort, Worker, workerData } from "node:worker_threads";
 const DEFAULT_WINDOW = 4096;
 const MAX_BATCH_OPS = 2 ** 22;
 const MAX_WINDOWS = 4096;
-const MIN_BATCH_NS = 5_000_000;
+const DEFAULT_MIN_BATCH_NS = 5_000_000;
+const LONG_MIN_BATCH_NS = 15_000_000;
 const TARGET_WALL_NS = 25_000_000;
 const MAX_TARGET_WALL_NS = 30_000_000;
 const BATCH_WALL_GUARD_NS = 250_000_000;
@@ -18,8 +19,8 @@ const WALL_COUNT_TOLERANCE = 1.1;
 const CALIBRATION_REPEATS = 3;
 const MAX_CALIBRATION_STEPS = 64;
 const MIN_WARMUP_BATCHES = 10;
-const MAX_WARMUP_BATCHES = 50;
-const WARMUP_CHECK_EVERY = 5;
+const MAX_WARMUP_BATCHES = 250;
+const WARMUP_PLAN_EVERY = 5;
 const MIN_WARMUP_NS = 100_000_000;
 const MIN_CAPPED_WARMUP_WALL_NS = 100_000_000;
 const MIN_CAPPED_WARMUP_OPS = 32;
@@ -101,6 +102,10 @@ async function load({ module, exportName, config }) {
 	if (!Number.isSafeInteger(capacity) || capacity < 1) {
 		throw new RangeError("maxBatchSize must be a positive safe integer");
 	}
+	const { minBatchNs = DEFAULT_MIN_BATCH_NS } = adapter;
+	if (minBatchNs !== DEFAULT_MIN_BATCH_NS && minBatchNs !== LONG_MIN_BATCH_NS) {
+		throw new RangeError("minBatchNs must be 5000000 or 15000000");
+	}
 	if (
 		typeof adapter.prepare !== "function" ||
 		typeof adapter.run !== "function" ||
@@ -114,7 +119,7 @@ async function load({ module, exportName, config }) {
 	if (adapter.after !== undefined && typeof adapter.after !== "function") {
 		throw new TypeError("Adapter after must be a function");
 	}
-	return { adapter, capacity };
+	return { adapter, capacity, minBatchNs };
 }
 
 function runSync(adapter, inputs, outputs) {
@@ -272,9 +277,10 @@ function serve(spec) {
 	parentPort.on("message", async ({ action, batch, quick, seed }) => {
 		try {
 			loaded ??= await load(spec);
-			const { adapter, capacity } = loaded;
+			const { adapter, capacity, minBatchNs } = loaded;
 			let value;
-			if (action === "capacity") value = { capacity, clockNs: measureClock() };
+			if (action === "capacity")
+				value = { capacity, minBatchNs, clockNs: measureClock() };
 			else if (action === "validate") await adapter.validate(seed);
 			else if (action === "time") value = await timeBatch(adapter, batch);
 			else value = await sampleAllocations(adapter, batch, quick);
@@ -344,7 +350,14 @@ function metadata({ label, version }) {
 	return { label, version };
 }
 
-function batchPlan(pairs, window, batchLimit, wallUpperBound, lowerOps) {
+function batchPlan(
+	pairs,
+	window,
+	batchLimit,
+	minBatchNs,
+	wallUpperBound,
+	lowerOps,
+) {
 	const { ops: limit, reason: limitReason } = batchLimit;
 	const ops = pairs[0].candidate.ops;
 	const medians = Object.fromEntries(
@@ -365,7 +378,7 @@ function batchPlan(pairs, window, batchLimit, wallUpperBound, lowerOps) {
 	const slowestNs = Math.max(medians.candidate.ns, medians.baseline.ns);
 	const wallNs = Math.max(medians.candidate.wallNs, medians.baseline.wallNs);
 	const scaleToMinimum =
-		fastestNs > 0 ? Math.ceil((ops * MIN_BATCH_NS) / fastestNs) / ops : null;
+		fastestNs > 0 ? Math.ceil((ops * minBatchNs) / fastestNs) / ops : null;
 	const projectedWallNs =
 		scaleToMinimum === null ? null : wallNs * scaleToMinimum;
 	const projectedActiveNs =
@@ -391,7 +404,7 @@ function batchPlan(pairs, window, batchLimit, wallUpperBound, lowerOps) {
 		) {
 			wallUpperBound = { ops, wallNs };
 		}
-	} else if (fastestNs < MIN_BATCH_NS) {
+	} else if (fastestNs < minBatchNs) {
 		const growthCeiling = wallUpperBound
 			? Math.floor((ops + wallUpperBound.ops) / 2)
 			: limit;
@@ -478,15 +491,12 @@ function warmupEvidence(batches, mode, ops) {
 			drift[side] = { beforeNsPerOp, afterNsPerOp, fraction };
 			stable[side] = fraction <= MAX_WARMUP_DRIFT;
 		}
+		if (stable[side] !== true) unmet.push(`${side}.stable`);
 	}
 	if (mode === "capped" && pairedWallNs < MIN_CAPPED_WARMUP_WALL_NS) {
 		unmet.push("pairedWallNs");
 	}
 	return { mode, stable, drift, totals, pairedWallNs, unmet };
-}
-
-function warmupReady({ unmet, stable }) {
-	return unmet.length === 0 && SIDES.every((side) => stable[side]);
 }
 
 function timingResolution(pairs, side, clockNs) {
@@ -566,7 +576,7 @@ export async function measurePair(candidate, baseline, options) {
 			logicalCpus: cores.length,
 		},
 		policy: {
-			minBatchNs: MIN_BATCH_NS,
+			minBatchNs: DEFAULT_MIN_BATCH_NS,
 			targetWallNs: TARGET_WALL_NS,
 			maxTargetWallNs: MAX_TARGET_WALL_NS,
 			batchWallGuardNs: BATCH_WALL_GUARD_NS,
@@ -582,7 +592,8 @@ export async function measurePair(candidate, baseline, options) {
 			minCappedWarmupOps: MIN_CAPPED_WARMUP_OPS,
 			minWarmupBatches: MIN_WARMUP_BATCHES,
 			maxWarmupBatches: MAX_WARMUP_BATCHES,
-			warmupCheckEvery: WARMUP_CHECK_EVERY,
+			warmupPlanEvery: WARMUP_PLAN_EVERY,
+			warmupCheckEvery: 1,
 			maxWarmupDrift: MAX_WARMUP_DRIFT,
 			clockProbes: CLOCK_PROBES,
 			minClockMultiple: MIN_CLOCK_MULTIPLE,
@@ -617,8 +628,11 @@ export async function measurePair(candidate, baseline, options) {
 			const side = SIDES[index];
 			activeSide = side;
 			workers.push(startWorker(spec));
-			const { capacity, clockNs } = await ask(index, { action: "capacity" });
+			const { capacity, minBatchNs, clockNs } = await ask(index, {
+				action: "capacity",
+			});
 			capacities.push(capacity);
+			report.policy.minBatchNs = Math.max(report.policy.minBatchNs, minBatchNs);
 			clocks[side] = clockNs;
 		}
 		const window = Math.min(...capacities, MAX_BATCH_OPS);
@@ -658,6 +672,7 @@ export async function measurePair(candidate, baseline, options) {
 				probes,
 				window,
 				batchLimit,
+				report.policy.minBatchNs,
 				wallUpperBound,
 				lowerOps,
 			);
@@ -701,14 +716,18 @@ export async function measurePair(candidate, baseline, options) {
 
 		phase = "warmup";
 		const { batches } = report.warmup;
-		let final;
+		let plan = before;
 		while (batches.length < MAX_WARMUP_BATCHES) {
 			await takePair(ops, batches, warmupSeed);
-			if (batches.length % WARMUP_CHECK_EVERY !== 0) continue;
-			const plan = planBatch(batches.slice(-CALIBRATION_REPEATS));
+			if (batches.length % WARMUP_PLAN_EVERY === 0) {
+				// Recalibration can change the count between planning checks.
+				const probes = batches.slice(-CALIBRATION_REPEATS);
+				if (probes.every((pair) => pair.candidate.ops === ops))
+					plan = planBatch(probes);
+			} else if (batches.length < MIN_WARMUP_BATCHES) continue;
 			const progress = warmupEvidence(batches, plan.mode, ops);
 			Object.assign(report.warmup, progress);
-			const ready = plan.nextOps === ops && warmupReady(progress);
+			const ready = plan.nextOps === ops && progress.unmet.length === 0;
 			ops = plan.nextOps;
 			const recheckBound =
 				batches.length === MIN_WARMUP_BATCHES && wallUpperBound !== undefined;
@@ -716,13 +735,13 @@ export async function measurePair(candidate, baseline, options) {
 				continue;
 			if (recheckBound) wallUpperBound = undefined;
 			phase = "post-warmup calibration";
-			final = await calibrate(ops, report.calibration.afterWarmup);
-			report.calibration.final = final;
-			ops = final.ops;
-			const warmup = warmupEvidence(batches, final.mode, ops);
+			plan = await calibrate(ops, report.calibration.afterWarmup);
+			report.calibration.final = plan;
+			ops = plan.ops;
+			const warmup = warmupEvidence(batches, plan.mode, ops);
 			Object.assign(report.warmup, warmup);
 			phase = "warmup";
-			if (!recheckBound && warmupReady(warmup)) break;
+			if (!recheckBound && warmup.unmet.length === 0) break;
 		}
 		if (report.warmup.unmet.length > 0) {
 			activeSeed = undefined;
@@ -761,6 +780,7 @@ export async function measurePair(candidate, baseline, options) {
 		}
 
 		const allocationWindow = Math.min(window, 4096);
+		const { final } = report.calibration;
 		const wallNs = Math.max(
 			final.medians.candidate.wallNs,
 			final.medians.baseline.wallNs,
