@@ -1,152 +1,157 @@
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import { hash, hashString, stableStringify } from "../src/hash/index.ts";
 import { isEqual } from "../src/object/isEqual.ts";
 
-// biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
-const sparseArray = [, 1];
+const sparse: number[] = [];
+sparse[1] = 1;
+const shared = { a: 1 };
+const cycle: Record<string, unknown> = {};
+cycle.next = cycle;
 
-/** FNV-1a over the bytes `TextEncoder` writes, as an oracle independent of `hashString`. */
-const fnv1aOfUtf8 = (str: string): number =>
-	new TextEncoder()
-		.encode(str)
-		.reduce((h, byte) => Math.imul(h ^ byte, 0x01000193), 0x811c9dc5) >>> 0;
+class Point {
+	x = 1;
+}
 
-describe("hashString", () => {
-	it("is FNV-1a over UTF-8 bytes", () => {
-		expect(hashString("")).toBe(0x811c9dc5);
-		expect(hashString("a")).toBe(0xe40c292c);
-		expect(hashString("foobar")).toBe(0xbf9cf968);
-		for (const str of [
-			"\u00e9",
-			"\u0100",
-			"\u20ac",
-			"\u{1f600}",
-			"a\ud800b",
-			"\udc00",
-			"x\ud83d",
-		]) {
-			expect(hashString(str)).toBe(fnv1aOfUtf8(str));
-		}
-	});
+const foreign = runInNewContext(`({
+	record: { a: [1, { b: 2 }] }, date: new Date(5), regexp: /a/g,
+	map: new Map([[2, { a: 2 }], [1, { a: NaN }]]), set: new Set(["a", 1]),
+	bytes: new Uint8Array([1, 2]), buffer: new ArrayBuffer(4),
+	boxed: Object(1), raw: JSON.rawJSON("1e+002")
+})`);
 
-	it("needs a string", () => {
-		expect(() => hashString(1 as never)).toThrow(TypeError);
-	});
+it("hashString computes FNV-1a over UTF-8 with lone surrogates replaced", () => {
+	expectTypeOf(hashString).toEqualTypeOf<(str: string) => number>();
+	const vectors: [string, number][] = [
+		["", 2166136261],
+		["a", 3826002220],
+		["foobar", 0xbf9cf968],
+		["é", 0x1e9de8c1],
+		["Ā", 0x779015e9],
+		["€", 0x298f832b],
+		["😀", 0x33a29608],
+		["a\ud800b", 0x763177ed],
+		["\udc00", 0x03479c4a],
+		["x\ud83d", 0x978ebda8],
+	];
+	for (const [text, fnv] of vectors) expect(hashString(text)).toBe(fnv);
+	// @ts-expect-error JavaScript callers can pass a non-string.
+	expect(() => hashString(1)).toThrow(TypeError);
 });
 
-const argumentsOf = function (..._rest: unknown[]) {
-	// biome-ignore lint/complexity/noArguments: the arguments object is the value under test
+function args(..._values: unknown[]) {
+	// biome-ignore lint/complexity/noArguments: arguments is a supported input
 	return arguments;
-};
+}
 
-describe("hash", () => {
-	function expectUnsignedHash(value: unknown): void {
-		const h = hash(value);
-		expect(Number.isInteger(h) && h >= 0 && h < 2 ** 32).toBe(true);
-	}
+it("hash gives equivalent values the same uint32 and respects identity", () => {
+	expectTypeOf(hash).toEqualTypeOf<(value: unknown) => number>();
+	const seven = (value: unknown) => [[[[[[[value]]]]]]];
+	const cutoff = [shared, seven(shared)];
+	// Identity-independent outputs from atomic-fns 2.1.0.
+	const vectors: [unknown, number][] = [
+		[{ a: [1, 2], b: "x" }, 0x298e27c4],
+		[new Map([["a", 42]]), 0xa411d418],
+		[new Set(["a", 1]), 0x1e392748],
+		[new Uint8Array([0, 127, 255]), 0x66e3fb99],
+		[[shared, shared], 0x7e69c2e9],
+		[[shared, [shared]], 0xcfce552d],
+		[cutoff, 0xff4d55de],
+		[cycle, 0x14178d4d],
+	];
+	for (const [value, expected] of vectors) expect(hash(value)).toBe(expected);
 
-	const shared = { a: 1 };
-	const pairs: [unknown, unknown][] = [
+	const key = Symbol("k");
+	const pair: Record<string, unknown> = {};
+	pair.next = { next: pair };
+	const map = new Map<number, unknown>();
+	map.set(1, map);
+	const error = new Error("x");
+	error.cause = error;
+	const recursive = args(0);
+	recursive[0] = recursive;
+	const located = new Error("x");
+	Object.assign(located, { line: 1, column: 2, sourceURL: "a.js" });
+	Object.defineProperty(located, "stack", { value: "other", enumerable: true });
+	let called = false;
+	const method = () => {
+		called = true;
+	};
+	const methods = { toJSON: method, valueOf: method, equals: method };
+	const one = new Uint8Array([1]);
+	const two = new Uint8Array([2]);
+	const coded = (code: number) => Object.assign(new TypeError("x"), { code });
+	class List extends Array<number> {}
+	List.prototype[0] = 1;
+	const equivalent: [unknown, unknown][] = [
 		[0, -0],
 		[NaN, Number.NaN],
 		["a", "a"],
 		[
-			{ a: 1, b: [1, 2] },
-			{ b: [1, 2], a: 1 },
+			{ a: [1, 2], b: "x" },
+			{ b: "x", a: [1, 2] },
 		],
-		[Object.create(null), {}],
-		[sparseArray, [undefined, 1]],
+		[foreign.record, { a: [1, { b: 2 }] }],
+		[Object.assign(Object.create(null), shared), shared],
+		[{ [Symbol.for("k")]: 1 }, { [Symbol.for("k")]: 1 }],
+		[methods, { ...methods }],
+		[sparse, [undefined, 1]],
+		[Object.defineProperty([], 0, { value: 1 }), [1]],
+		[new List(1), List.of(1)],
 		[
 			[shared, shared],
 			[{ a: 1 }, { a: 1 }],
 		],
+		[cutoff, [{ a: 1 }, seven({ a: 1 })]],
+		[new Map([[1, NaN]]), new Map([[1, NaN]])],
 		[
 			new Map([
 				[1, { a: NaN }],
 				[2, { a: 2 }],
 			]),
-			new Map([
-				[2, { a: 2 }],
-				[1, { a: NaN }],
-			]),
+			foreign.map,
 		],
-		[new Set([1, "a"]), new Set(["a", 1])],
-		[new Date(5), runInNewContext("new Date(5)")],
+		[new Map([[shared, 1]]), new Map([[shared, 1]])],
+		[new Set([1, "a"]), foreign.set],
+		[new Set([shared]), new Set([shared])],
+		[new Date(5), foreign.date],
 		[new Date(NaN), new Date(NaN)],
-		[/a/g, /a/g],
-		[new Uint8Array([1, 2]), new Uint8Array([1, 2])],
+		[/a/g, foreign.regexp],
+		[new Uint8Array([1, 2]), foreign.bytes],
 		[new Float32Array([0, NaN]), new Float32Array([-0, NaN])],
-		[new ArrayBuffer(4), new ArrayBuffer(4)],
-		[
-			new DataView(new Uint8Array([5, 6]).buffer, 1),
-			new DataView(new Uint8Array([6]).buffer),
-		],
-		[Object(1), Object(1)],
-		[{ [Symbol.for("k")]: 1 }, { [Symbol.for("k")]: 1 }],
-		[runInNewContext("({ a: [1, { b: 2 }] })"), { a: [1, { b: 2 }] }],
+		[new ArrayBuffer(4), foreign.buffer],
+		[new DataView(foreign.bytes.buffer, 1), new DataView(two.buffer)],
+		[Object(1), foreign.boxed],
+		[Object("a"), Object("a")],
+		[Object(false), Object(false)],
+		[Object(1n), Object(1n)],
+		[Object(key), Object(key)],
+		[located, new Error("x")],
 		[new Error("x", { cause: [1] }), new Error("x", { cause: [1] })],
-		[
-			Object.assign(new TypeError("x"), { code: 1 }),
-			Object.assign(new TypeError("x"), { code: 1 }),
-		],
-		[argumentsOf(1, [2]), argumentsOf(1, [2])],
+		[coded(1), coded(1)],
+		[args(1, [2]), args(1, [2])],
+		[cycle, pair],
+		[map, map],
+		[error, error],
+		[recursive, recursive],
 	];
+	function unsignedHash(value: unknown): number {
+		const result = hash(value);
+		expect(result).toBe(result >>> 0);
+		return result;
+	}
+	for (const [a, b] of equivalent) {
+		expect(isEqual(a, b)).toBe(true);
+		expect(hash(b)).toBe(unsignedHash(a));
+	}
+	expect(called).toBe(false);
 
-	it("agrees with isEqual", () => {
-		for (const [a, b] of pairs) {
-			expect(isEqual(a, b)).toBe(true);
-			expect(hash(a)).toBe(hash(b));
-		}
-	});
+	// At level eight, primitives still count but objects contribute only their kind.
+	const atLimit = (value: unknown) => [seven(value)];
+	expect(hash(atLimit({ n: 1 }))).toBe(hash(atLimit({ n: 2 })));
 
-	it("ignores error stacks and runtime location metadata", () => {
-		const error = Object.assign(new Error("x"), {
-			line: 1,
-			column: 2,
-			sourceURL: "a.js",
-		});
-		Object.defineProperty(error, "stack", {
-			value: "different",
-			enumerable: true,
-		});
-		const plain = new Error("x");
-		expect(isEqual(error, plain)).toBe(true);
-		expect(hash(error)).toBe(hash(plain));
-	});
-
-	it("tells common differences apart", () => {
-		const key = Symbol("k");
-		const differing: [unknown, unknown][] = [
-			[new Set([1]), new Set([2])],
-			[new Map([[1, 1]]), new Map([[1, 2]])],
-			[new Map([[1, 1]]), new Map([[2, 1]])],
-			[new Date(1), new Date(2)],
-			[/a/, /b/],
-			[/a/, /a/g],
-			[/cat/dgi, /cat/gi],
-			[new Uint8Array([1]), new Uint8Array([2])],
-			[new Uint8Array([1]), new Int8Array([1])],
-			[new Float64Array([1]), new Float64Array([2])],
-			[new Uint8Array([1]).buffer, new Uint8Array([2]).buffer],
-			[
-				new DataView(new Uint8Array([1]).buffer),
-				new DataView(new Uint8Array([2]).buffer),
-			],
-			[Object(1), Object(2)],
-			[{ [key]: 1 }, { [key]: 2 }],
-			[new Error("x"), new TypeError("x")],
-			[new Error("x"), new Error("y")],
-			[new Error("x", { cause: 1 }), new Error("x")],
-			[
-				Object.assign(new Error("x"), { code: 1 }),
-				Object.assign(new Error("x"), { code: 2 }),
-			],
-			[argumentsOf(1), argumentsOf(2)],
-		];
-		for (const [a, b] of differing) expect(hash(a)).not.toBe(hash(b));
-
-		const distinct = [
+	const distinct: unknown[][] = [
+		[
 			1,
 			2,
 			"1",
@@ -166,124 +171,90 @@ describe("hash", () => {
 			{ a: 2 },
 			[1, 2],
 			[2, 1],
-		];
-		const hashes = new Set(distinct.map(hash));
-		expect(hashes.size).toBe(distinct.length);
-	});
-
-	it("hashes class instances, functions and local symbols by identity", () => {
-		class Point {}
-		for (const make of [() => new Point(), () => () => 1, () => Symbol("s")]) {
-			const value = make();
-			expect(hash(value)).toBe(hash(value));
-			expect(hash(value)).not.toBe(hash(make()));
-		}
-	});
-
-	it("hashes Map keys or Set members that are objects by identity", () => {
-		const key = {};
-		expect(hash(new Map([[key, 1]]))).toBe(hash(new Map([[key, 1]])));
-		expect(hash(new Set([key]))).toBe(hash(new Set([key])));
-		expect(hash(new Map([[{}, 1]]))).not.toBe(hash(new Map([[{}, 1]])));
-		expect(hash(new Set([{}]))).not.toBe(hash(new Set([{}])));
-	});
-
-	it("agrees with isEqual on cycles of different lengths", () => {
-		const self: { next?: unknown } = {};
-		self.next = self;
-		const pair: { next?: unknown } = {};
-		pair.next = { next: pair };
-		expect(isEqual(self, pair)).toBe(true);
-		expect(hash(self)).toBe(hash(pair));
-	});
-
-	it("returns an unsigned 32-bit integer even for cycles", () => {
-		const map = new Map<number, unknown>();
-		map.set(1, map);
-		const error = new Error("x");
-		error.cause = error;
-		const args = argumentsOf(0);
-		args[0] = args;
-		for (const value of [1, "a", { a: 1 }, [1, 2], map, error, args]) {
-			expectUnsignedHash(value);
-		}
-	});
-
-	it("does not call user methods", () => {
-		const method = vi.fn();
-		hash({ toJSON: method, valueOf: method, equals: method });
-		expect(method).not.toHaveBeenCalled();
-	});
+		],
+		[atLimit(1), atLimit(2), atLimit([]), atLimit({})],
+		[{ [key]: 1 }, { [key]: 2 }],
+		[new Set([1]), new Set([2])],
+		[new Map([[1, 1]]), new Map([[1, 2]])],
+		[new Map([[1, 1]]), new Map([[2, 1]])],
+		[new Date(1), new Date(2)],
+		[/a/, /b/, /a/g, /cat/dgi, /cat/gi],
+		[one, two, new Int8Array([1])],
+		[new Float64Array([1]), new Float64Array([2])],
+		[one.buffer, two.buffer],
+		[new DataView(one.buffer), new DataView(two.buffer)],
+		[Object(1), Object(2)],
+		[Object("a"), Object("b")],
+		[Object(false), Object(true)],
+		[Object(1n), Object(2n)],
+		[Object(key), Object(Symbol("k"))],
+		[new Error("x"), new TypeError("x"), new Error("y")],
+		[new Error("x"), new Error("x", { cause: 1 })],
+		[coded(1), coded(2)],
+		[args(1), args(2)],
+	];
+	for (const group of distinct) {
+		expect(new Set(group.map(unsignedHash)).size).toBe(group.length);
+	}
+	for (const make of [
+		() => new Point(),
+		() => () => 1,
+		() => Symbol("s"),
+		() => Promise.resolve(1),
+		() => [1].values(),
+		() => new Map([[{}, 1]]),
+		() => new Set([{}]),
+	]) {
+		const value = make();
+		expect(hash(value)).toBe(hash(value));
+		expect(hash(value)).not.toBe(hash(make()));
+	}
 });
 
-describe("stableStringify", () => {
-	it("sorts keys at every level", () => {
-		expect(stableStringify({ b: 1, a: [true, { d: 2, c: 3 }] })).toBe(
-			'{"a":[true,{"c":3,"d":2}],"b":1}',
-		);
-	});
-
-	it("uses JSON values, omissions and array placeholders", () => {
-		const cases: [unknown, string | undefined][] = [
-			[undefined, undefined],
-			[() => {}, undefined],
-			[Symbol("s"), undefined],
-			['é"\n', '"é\\"\\n"'],
-			[new Date(0), '"1970-01-01T00:00:00.000Z"'],
-			[
-				[Object("s"), Object(1), Object(false), Object(Symbol("s"))],
-				'["s",1,false,{}]',
-			],
-			[
-				{ skip: undefined, fn: () => {}, nil: null, inf: Infinity },
-				'{"inf":null,"nil":null}',
-			],
-			[[undefined, () => {}, Symbol("x"), NaN], "[null,null,null,null]"],
-			[sparseArray, "[null,1]"],
-			[new Map([[1, 2]]), "{}"],
-			[Object.assign(() => {}, { toJSON: () => "f" }), '"f"'],
-			[
-				{ nested: { toJSON: () => ({ z: 1, y: 2 }) } },
-				'{"nested":{"y":2,"z":1}}',
-			],
-		];
-		for (const [value, expected] of cases) {
-			expect(stableStringify(value)).toBe(expected);
-		}
-	});
-
-	it("calls toJSON on the value with its root, property or array key", () => {
-		const value = {
-			n: 1,
-			toJSON(key: string) {
-				return `${key}:${this.n}`;
-			},
-		};
-		expect(stableStringify(value)).toBe('":1"');
-		expect(stableStringify({ a: value, b: [value] })).toBe(
-			'{"a":"a:1","b":["0:1"]}',
-		);
-	});
-
-	it("preserves raw JSON at the root and after toJSON", () => {
-		const raw = runInNewContext('JSON.rawJSON("1e+002")');
-		expect(stableStringify(raw)).toBe("1e+002");
-		expect(stableStringify({ z: raw, a: [{ toJSON: () => raw }] })).toBe(
-			'{"a":[1e+002],"z":1e+002}',
-		);
-		expect(stableStringify({ rawJSON: "1e+002" })).toBe('{"rawJSON":"1e+002"}');
-	});
-
-	it("throws TypeError on cycles and bigints", () => {
-		const cyclic: Record<string, unknown> = {};
-		cyclic.self = cyclic;
-		for (const value of [cyclic, { n: 1n }, Object(1n)]) {
-			expect(() => stableStringify(value)).toThrow(TypeError);
-		}
-	});
-
-	it("writes an object shared by two branches twice", () => {
-		const shared = { a: 1 };
-		expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
-	});
+it("stableStringify sorts keys recursively and follows JSON semantics", () => {
+	expectTypeOf(stableStringify).toEqualTypeOf<
+		(value: unknown) => string | undefined
+	>();
+	const hook = {
+		n: 1,
+		toJSON(key: string) {
+			return [key, this.n];
+		},
+	};
+	const { raw } = foreign;
+	const cases: [unknown, string | undefined][] = [
+		[{ b: 1, a: [true, { d: 2, c: 3 }] }, '{"a":[true,{"c":3,"d":2}],"b":1}'],
+		[Object.assign(Object.create(null), { 2: 1, 10: 2 }), '{"10":2,"2":1}'],
+		[undefined, undefined],
+		[() => {}, undefined],
+		[Symbol("s"), undefined],
+		['é😀"\n', '"é😀\\"\\n"'],
+		[{ "\ud800": "\udc00" }, '{"\\ud800":"\\udc00"}'],
+		[[false, "", -0, NaN, Infinity, null], '[false,"",0,null,null,null]'],
+		[
+			{ a: undefined, b: null, c: Symbol(), d: Infinity, e: () => {} },
+			'{"b":null,"d":null}',
+		],
+		[[undefined, () => {}, Symbol()], "[null,null,null]"],
+		[sparse, "[null,1]"],
+		[[shared, shared], '[{"a":1},{"a":1}]'],
+		[
+			[Object("s"), Object(1), Object(false), Object(Symbol())],
+			'["s",1,false,{}]',
+		],
+		[new Date(0), '"1970-01-01T00:00:00.000Z"'],
+		[[foreign.map, foreign.set, /a/, new Point()], '[{},{},{},{"x":1}]'],
+		[foreign.bytes, '{"0":1,"1":2}'],
+		[hook, '["",1]'],
+		[{ a: hook, b: [hook] }, '{"a":["a",1],"b":[["0",1]]}'],
+		[Object.assign(() => {}, { toJSON: () => "f" }), '"f"'],
+		[{ a: { toJSON: () => ({ z: 1, y: 2 }) } }, '{"a":{"y":2,"z":1}}'],
+		[raw, "1e+002"],
+		[{ z: raw, a: [{ toJSON: () => raw }] }, '{"a":[1e+002],"z":1e+002}'],
+		[{ rawJSON: "1e+002" }, '{"rawJSON":"1e+002"}'],
+	];
+	for (const [value, text] of cases) expect(stableStringify(value)).toBe(text);
+	for (const value of [cycle, 1n, { n: 1n }, Object(1n)]) {
+		expect(() => stableStringify(value)).toThrow(TypeError);
+	}
 });
