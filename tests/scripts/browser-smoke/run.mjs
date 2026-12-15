@@ -52,6 +52,18 @@ async function smokePage(page, url, path, isolated) {
 			if (crossOriginIsolated !== isolated)
 				throw new Error("Unexpected page isolation state");
 			await import(path);
+			const { isError } = await import("/dist/index.js");
+			const frame = document.createElement("iframe");
+			document.body.append(frame);
+			try {
+				const exception = new frame.contentWindow.DOMException();
+				if (exception instanceof Object)
+					throw new Error("Expected a foreign DOMException");
+				if (isError(exception) !== true)
+					throw new Error("Expected isError(foreign DOMException) to be true");
+			} finally {
+				frame.remove();
+			}
 		},
 		{ path, isolated },
 	);

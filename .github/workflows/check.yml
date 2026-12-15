@@ -93,6 +93,7 @@ jobs:
             dpkg --compare-versions "$version" ge 2.9.9
           }
           deno run tests/scripts/runtime-smoke.mjs
+          deno run tests/scripts/runtime-smoke-error-oracle.mjs
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: ${{ matrix.tier == 'minimum' && '1.4.5' || 'latest' }}
