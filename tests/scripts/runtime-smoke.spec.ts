@@ -10,9 +10,7 @@ test("the CI Deno smoke step gates the workflow", () => {
 	const step = workflow.match(
 		/^ {6}- name: Verify Deno .+\n(?: {8}[^\n]*\n)+/m,
 	)?.[0];
-	expect(step).toContain(
-		"node_modules/.bin/deno run tests/scripts/runtime-smoke.mjs",
-	);
+	expect(step).toContain("node_modules/.bin/deno task smoke");
 	expect(step).not.toContain("continue-on-error:");
 });
 

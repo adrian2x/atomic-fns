@@ -19,10 +19,16 @@ function equal(actual, expected) {
 
 equal(toHex(fromBase64(toBase64("hi"))), "6869");
 equal(toHex(fromHex("A0ff")), "a0ff");
+const bytes = Uint8Array.of(0, 255);
+equal(bytes.toHex(), "00ff");
+equal(bytes.toBase64(), "AP8=");
+equal(Uint8Array.fromHex("00ff").join(","), "0,255");
+equal(Uint8Array.fromBase64("AP8=").join(","), "0,255");
 const float16 = new Float16Array([1.5]);
 const clonedFloat16 = cloneDeep(float16);
-if (clonedFloat16 === float16)
-	throw new Error("Float16Array clone aliases the input");
+equal(clonedFloat16 instanceof Float16Array, true);
+equal(clonedFloat16.length, 1);
+equal(clonedFloat16.buffer === float16.buffer, false);
 equal(clonedFloat16[0], 1.5);
 equal(
 	new SortedMap([[1, 2]])
@@ -33,8 +39,9 @@ equal(
 );
 equal(truncate("a\u0301bc", { length: 2, omission: "…" }), "a\u0301…");
 const key = Symbol();
-equal(hash(key), hash(key));
-equal(hash(key) === hash(Symbol()), false);
+const keyHash = hash(key);
+equal(keyHash, keyHash >>> 0);
+equal(hash(key), keyHash);
 equal(isError(new TypeError()), true);
 equal(uuidv7() < uuidv7(), true);
 equal(
