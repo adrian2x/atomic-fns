@@ -1,4 +1,5 @@
 import { isPlainObject } from "../is/isPlainObject.ts";
+import { sameValueZero } from "../internal/compare.ts";
 import { enumerableKeys } from "../internal/keys.ts";
 import { walkArray } from "../internal/sparse.ts";
 import { enterDepth, exitDepth, guardDepth } from "../internal/walk.ts";
@@ -16,9 +17,12 @@ const STEPS_ERROR = `matching took more than ${String(MAX_MATCH_STEPS)} steps`;
  */
 const MAX_REMEMBERED_PAIRS = 2 ** 20;
 
+/** Each target maps to an open depth, a tentative match or a final answer. */
+type Partners = WeakMap<object, number | Tentative | boolean>;
+
 /** A pair found to match while depending on an open pair, which may still fail to match. */
 interface Tentative {
-	readonly shape: object;
+	readonly partners: Partners;
 	readonly target: object;
 	/** Depth of the shallowest open pair that the answer depends on. */
 	low: number;
@@ -33,15 +37,11 @@ interface Tentative {
  * of shared references or cycles.
  */
 interface MatchState {
-	/**
-	 * Pairs on the current path, by source shape and then target, with the depth at which each opened.
-	 */
-	readonly open: Map<object, Map<object, number>>;
-	/** Final and tentative answers, by source shape and then target. */
-	readonly answers: WeakMap<object, WeakMap<object, boolean | Tentative>>;
+	/** Pairs by source shape and then target. */
+	readonly pairs: WeakMap<object, Partners>;
 	/** Tentative answers, in the order they were found. */
 	readonly tentative: Tentative[];
-	/** How many answers {@link answers} holds. */
+	/** Number of tentative and final answers, excluding open pairs. */
 	remembered: number;
 	/** Depth of the innermost open pair. */
 	depth: number;
@@ -50,30 +50,46 @@ interface MatchState {
 	steps: number;
 }
 
-type MatchLevel = "top" | "nested";
+// Only a descent can revisit the root. Register it before matching the first child.
+function startState(shape: object, target: unknown, steps: number): MatchState {
+	const pairs = new WeakMap<object, Partners>();
+	let depth = 0;
+	if (isObjectOrFunction(target)) {
+		const partners: Partners = new WeakMap();
+		depth = 1;
+		partners.set(target, depth);
+		pairs.set(shape, partners);
+	}
+	return {
+		pairs,
+		tentative: [],
+		remembered: 0,
+		depth,
+		low: Number.POSITIVE_INFINITY,
+		steps,
+	};
+}
+
+function addSteps(steps: number, count = 1): number {
+	const total = steps + count;
+	if (total > MAX_MATCH_STEPS) throw new RangeError(STEPS_ERROR);
+	return total;
+}
 
 function step(state: MatchState, count = 1): void {
-	state.steps += count;
-	if (state.steps > MAX_MATCH_STEPS) throw new RangeError(STEPS_ERROR);
+	state.steps = addSteps(state.steps, count);
 }
 
 function isObject(value: unknown): value is object {
 	return typeof value === "object" && value !== null;
 }
 
-function remember(
-	state: MatchState,
-	shape: object,
-	target: object,
-	answer: boolean | Tentative,
-): boolean {
-	if (state.remembered >= MAX_REMEMBERED_PAIRS) return false;
-	let answers = state.answers.get(shape);
-	if (answers === undefined)
-		state.answers.set(shape, (answers = new WeakMap()));
-	answers.set(target, answer);
-	state.remembered++;
-	return true;
+// An undefined answer means the pattern needs a subset walk.
+function matchLeaf(target: unknown, source: unknown): boolean | undefined {
+	if (!isObjectOrFunction(source)) return sameValueZero(target, source);
+	if (Array.isArray(source)) return Array.isArray(target) ? undefined : false;
+	if (!isPlainObject(source)) return isEqual(target, source);
+	return undefined;
 }
 
 /**
@@ -81,7 +97,7 @@ function remember(
  */
 function settle(
 	state: MatchState,
-	shape: object,
+	partners: Partners,
 	target: object,
 	ok: boolean,
 	depth: number,
@@ -89,43 +105,51 @@ function settle(
 	low: number,
 ): void {
 	const { tentative } = state;
-	if (!ok || low >= depth) {
+	const pending = ok && low < depth;
+	if (pending) {
+		step(state, tentative.length - mark);
+		for (let i = mark; i < tentative.length; i++) tentative[i].low = low;
+		state.low = Math.min(state.low, low);
+	} else if (tentative.length > mark) {
 		for (let i = mark; i < tentative.length; i++) {
 			const entry = tentative[i];
-			const answers = state.answers.get(entry.shape);
 			if (ok) {
-				answers?.set(entry.target, true);
+				entry.partners.set(entry.target, true);
 			} else {
-				answers?.delete(entry.target);
+				entry.partners.delete(entry.target);
 				state.remembered--;
 			}
 		}
 		tentative.length = mark;
-		remember(state, shape, target, ok);
+	}
+	if (state.remembered >= MAX_REMEMBERED_PAIRS) {
+		partners.delete(target);
 		return;
 	}
-	step(state, tentative.length - mark);
-	for (let i = mark; i < tentative.length; i++) tentative[i].low = low;
-	state.low = Math.min(state.low, low);
-	const entry: Tentative = { shape, target, low };
-	if (remember(state, shape, target, entry)) tentative.push(entry);
+	let answer: boolean | Tentative = ok;
+	if (pending) {
+		answer = { partners, target, low };
+		tentative.push(answer);
+	}
+	partners.set(target, answer);
+	state.remembered++;
 }
 
 /** Match a plain-object or array shape against an object target. */
 function matchPair(target: object, shape: object, state: MatchState): boolean {
-	const known = state.answers.get(shape)?.get(target);
-	if (known !== undefined) {
-		if (typeof known === "boolean") return known;
-		state.low = Math.min(state.low, known.low);
-		return true;
+	let partners = state.pairs.get(shape);
+	if (partners === undefined) {
+		partners = new WeakMap();
+		state.pairs.set(shape, partners);
+	} else {
+		const known = partners.get(target);
+		if (known !== undefined) {
+			if (typeof known === "boolean") return known;
+			const low = typeof known === "number" ? known : known.low;
+			state.low = Math.min(state.low, low);
+			return true;
+		}
 	}
-	let partners = state.open.get(shape);
-	const openAt = partners?.get(target);
-	if (openAt !== undefined) {
-		state.low = Math.min(state.low, openAt);
-		return true;
-	}
-	if (partners === undefined) state.open.set(shape, (partners = new Map()));
 	const depth = ++state.depth;
 	const outerLow = state.low;
 	const mark = state.tentative.length;
@@ -139,12 +163,11 @@ function matchPair(target: object, shape: object, state: MatchState): boolean {
 			: matchObject(target, shape as Record<PropertyKey, unknown>, state);
 	} finally {
 		exitDepth();
-		partners.delete(target);
 		state.depth--;
 	}
 	const low = state.low;
 	state.low = outerLow;
-	settle(state, shape, target, ok, depth, mark, low);
+	settle(state, partners, target, ok, depth, mark, low);
 	return ok;
 }
 
@@ -160,7 +183,7 @@ function canPlaceAll(
 	const owner: number[] = new Array<number>(candidates.length).fill(-1);
 	const seenBy: number[] = new Array<number>(candidates.length).fill(-1);
 	const fits = (shapeIndex: number, candidateIndex: number): boolean =>
-		matchValue(candidates[candidateIndex], wanted[shapeIndex], state, "nested");
+		matchCandidate(candidates[candidateIndex], wanted[shapeIndex], state);
 	const unplaced: number[] = [];
 	// First fit, where every candidate before `firstFree` is taken; augmenting paths repair the rest.
 	let firstFree = 0;
@@ -214,17 +237,27 @@ function canPlaceAll(
 	return true;
 }
 
+function matchCandidate(
+	target: object,
+	shape: object,
+	state: MatchState,
+): boolean {
+	step(state);
+	return matchLeaf(target, shape) ?? matchPair(target, shape, state);
+}
+
 function matchArray(
 	target: unknown[],
 	source: unknown[],
-	state: MatchState,
+	state?: MatchState,
 ): boolean {
+	let steps = state?.steps ?? 1;
 	const wantedValues = new Map<unknown, number>();
 	const wantedShapes: object[] = [];
 	let unmet = 0;
 	walkArray(source, (event) => {
 		if (event.kind !== "value") return;
-		step(state);
+		steps = addSteps(steps);
 		if (isObject(event.value)) {
 			wantedShapes.push(event.value);
 		} else {
@@ -235,7 +268,7 @@ function matchArray(
 	const candidates: object[] = [];
 	walkArray(target, (event) => {
 		if (event.kind !== "value") return;
-		step(state);
+		steps = addSteps(steps);
 		const count = wantedValues.get(event.value);
 		if (count !== undefined && count > 0) {
 			wantedValues.set(event.value, count - 1);
@@ -244,50 +277,42 @@ function matchArray(
 			candidates.push(event.value);
 		}
 	});
+	if (state) state.steps = steps;
 	if (unmet > 0 || wantedShapes.length > candidates.length) return false;
+	if (wantedShapes.length === 0) return true;
+	const session = state ?? startState(source, target, steps);
 	if (wantedShapes.length === 1 && candidates.length === 1)
-		return matchValue(candidates[0], wantedShapes[0], state, "nested");
-	return canPlaceAll(candidates, wantedShapes, state);
+		return matchCandidate(candidates[0], wantedShapes[0], session);
+	return canPlaceAll(candidates, wantedShapes, session);
 }
 
 function matchObject(
 	target: unknown,
 	source: Record<PropertyKey, unknown>,
-	state: MatchState,
+	parentState?: MatchState,
 ): boolean {
 	const keys = enumerableKeys(source);
 	if (target === null || target === undefined) return keys.length === 0;
 	const base = Object(target) as Record<PropertyKey, unknown>;
+	let state = parentState;
+	let steps = 1;
 	for (const key of keys) {
 		const wanted = source[key];
+		if (state) step(state);
+		else steps = addSteps(steps);
 		if (wanted === undefined) {
 			if (!(key in base) || base[key] !== undefined) return false;
-		} else if (!matchValue(base[key], wanted, state, "nested")) {
-			return false;
+			continue;
 		}
+		const value = base[key];
+		const answer = matchLeaf(value, wanted);
+		if (answer === false) return false;
+		if (answer === true) continue;
+		if (!isObjectOrFunction(value)) return false;
+		state ??= startState(source, target, steps);
+		if (!matchPair(value, wanted as object, state)) return false;
 	}
 	return true;
-}
-
-function matchValue(
-	target: unknown,
-	source: unknown,
-	state: MatchState,
-	level: MatchLevel,
-): boolean {
-	step(state);
-	const isArray = Array.isArray(source);
-	if (!isArray && !isPlainObject(source)) return isEqual(target, source);
-	if (isArray && !Array.isArray(target)) return false;
-	if (isObjectOrFunction(target))
-		return matchPair(target, source as object, state);
-	if (level === "nested") return false;
-	enterDepth();
-	try {
-		return matchObject(target, source as Record<PropertyKey, unknown>, state);
-	} finally {
-		exitDepth();
-	}
 }
 
 /**
@@ -303,6 +328,7 @@ function matchValue(
  * with no keys.
  *
  * Cycles are assumed to match, and each pair of objects is answered once.
+ * Each source property visited counts as one step toward the work limit.
  * @param obj The value to test.
  * @param source The partial shape to look for.
  * @returns Whether `obj` matches.
@@ -317,16 +343,16 @@ function matchValue(
  */
 export function isMatch(obj: unknown, source: unknown): boolean {
 	return guardDepth(() => {
-		const state: MatchState = {
-			open: new Map(),
-			answers: new WeakMap(),
-			tentative: [],
-			remembered: 0,
-			depth: 0,
-			low: Number.POSITIVE_INFINITY,
-			steps: 0,
-		};
-		return matchValue(obj, source, state, "top");
+		const answer = matchLeaf(obj, source);
+		if (answer !== undefined) return answer;
+		enterDepth();
+		try {
+			return Array.isArray(source)
+				? matchArray(obj as unknown[], source)
+				: matchObject(obj, source as Record<PropertyKey, unknown>);
+		} finally {
+			exitDepth();
+		}
 	});
 }
 
