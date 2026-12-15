@@ -157,12 +157,25 @@ it("isEqual and isEqualWith compare native values and visible storage", () => {
 		["boxed string", Object("a"), Object("a"), true],
 		["box and primitive", Object("a"), "a", false],
 		["buffer contents", bytes(1, 2), bytes(1, 2), true],
+		["buffer length", bytes(1), bytes(1, 0), false],
 		["changed byte", bytes(1), bytes(0), false],
 		["view window", view, new DataView(bytes(1, 2)), true],
 		["view contents", view, new DataView(bytes(1, 3)), false],
 		["integer view", new Uint8Array([1, 2]), new Uint8Array([1, 2]), true],
 		["element type", new Uint8Array([1]), new Int8Array([1]), false],
 		["byte length", new Uint8Array([1]), new Uint8Array([1, 0]), false],
+		[
+			"signed bigint window",
+			new BigInt64Array([0n, -1n]).subarray(1),
+			new BigInt64Array([-1n]),
+			true,
+		],
+		[
+			"unsigned bigint mismatch",
+			new BigUint64Array([2n ** 63n]),
+			new BigUint64Array([2n ** 63n + 1n]),
+			false,
+		],
 		[
 			"float values",
 			new Float64Array([0, NaN]),
@@ -258,6 +271,7 @@ it("isEqual and isEqualWith compare cyclic and shared values by content", () => 
 	const a = { id: 1 };
 	const b = { id: 1 };
 	const c = { id: 2 };
+	const [d, e, f, g] = [{ id: 1 }, { id: 1 }, { id: 1 }, { id: 1 }];
 	compare([
 		["cycles of different lengths", ring(2), ring(3), true],
 		["cyclic arrays", loop(1), loop(1), true],
@@ -266,6 +280,8 @@ it("isEqual and isEqualWith compare cyclic and shared values by content", () => 
 		["separate copies", [a, a], [b, { id: 1 }], true],
 		["shared left", [a, a], [b, c], false],
 		["shared right", [a, c], [b, b], false],
+		["joined groups", [a, d, f, a, d, a], [b, e, g, d, f, g], true],
+		["different groups", [a, c, a], [b, { id: 2 }, c], false],
 	]);
 });
 
@@ -327,6 +343,113 @@ it("isEqualWith passes ordered values, keys and present indices from both arrays
 	expect(keys[2]).toBe(mapKey);
 });
 
+it("isEqualWith calls a strict customizer without a receiver at every level", () => {
+	const calls: unknown[] = [];
+	const record = () => ({ values: new Uint8Array([1]) });
+	isEqualWith(record(), record(), function (this: unknown, _a, _b, key) {
+		calls.push([key, this]);
+		return undefined;
+	});
+	expect(calls).toEqual([
+		[undefined, undefined],
+		["values", undefined],
+		[0, undefined],
+	]);
+});
+
+it("isEqualWith lets the customizer accept typed array elements by numeric index", () => {
+	const left = {
+		ids: new Uint16Array([0, 257, 513]).subarray(1),
+		rates: new Float32Array([1.5, -0.5, NaN, -0]),
+		counts: new BigInt64Array([1n, -2n]),
+	};
+	const right = {
+		ids: new Uint16Array([257, 514]),
+		rates: new Float32Array([1.5, 0.5, NaN, 0]),
+		counts: new BigInt64Array([1n, 3n]),
+	};
+	const elements: unknown[] = [];
+	const result = isEqualWith(left, right, (a, b, key) => {
+		if (typeof key === "number") elements.push([key, a, b]);
+		return key === 1 ? true : undefined;
+	});
+	expect(result).toBe(true);
+	expect(elements).toEqual([
+		[0, 257, 257],
+		[1, 513, 514],
+		[0, 1.5, 1.5],
+		[1, -0.5, 0.5],
+		[2, NaN, NaN],
+		[3, -0, 0],
+		[0, 1n, 1n],
+		[1, -2n, 3n],
+	]);
+});
+
+it("isEqualWith falls through at the next typed array mismatch", () => {
+	const left = new BigUint64Array([1n, 2n, 3n]);
+	const right = new BigUint64Array([4n, 5n, 6n]);
+	const keys: unknown[] = [];
+	const result = isEqualWith(left, right, (_a, _b, key) => {
+		keys.push(key);
+		return key === 0 ? true : undefined;
+	});
+	expect(result).toBe(false);
+	expect(keys).toEqual([undefined, 0, 1]);
+});
+
+it("isEqualWith stops at a veto even for equal elements in distinct views of one buffer", () => {
+	const values = new Uint8Array([1, 2]);
+	const keys: unknown[] = [];
+	const result = isEqualWith(values, values.subarray(), (_a, _b, key) => {
+		keys.push(key);
+		return key === 0 ? false : undefined;
+	});
+	expect(result).toBe(false);
+	expect(keys).toEqual([undefined, 0]);
+});
+
+it("isEqualWith skips elements for identical or incompatible views and byte storage", () => {
+	const bytes = new Uint8Array([1]);
+	const rows: [string, unknown, unknown, boolean][] = [
+		["identity", bytes, bytes, true],
+		["length", bytes, new Uint8Array([1, 2]), false],
+		["kind", bytes, new Int8Array([1]), false],
+		[
+			"different kind, same prototype",
+			bytes,
+			Reflect.construct(Int8Array, [[1]], Uint8Array),
+			false,
+		],
+		[
+			"DataView",
+			new DataView(bytes.buffer),
+			new DataView(new ArrayBuffer(1)),
+			false,
+		],
+		["buffer", bytes.buffer, new ArrayBuffer(1), false],
+	];
+	for (const [label, left, right, expected] of rows) {
+		const keys: unknown[] = [];
+		const result = isEqualWith(left, right, (_a, _b, key) => {
+			keys.push(key);
+			return undefined;
+		});
+		expect(result, label).toBe(expected);
+		expect(keys, label).toEqual([undefined]);
+	}
+});
+
+it("isEqualWith stops at the first return to the root pair", () => {
+	const keys: unknown[] = [];
+	const result = isEqualWith(ring(1), ring(1), (_a, _b, key) => {
+		keys.push(key);
+		return undefined;
+	});
+	expect(result).toBe(true);
+	expect(keys).toEqual([undefined, "next"]);
+});
+
 it("isEqualWith offers each shared pair again but visits its children once", () => {
 	const a = { id: 1 };
 	const b = { id: 1 };
@@ -338,6 +461,23 @@ it("isEqualWith offers each shared pair again but visits its children once", () 
 		}),
 	).toBe(true);
 	expect(keys).toEqual([undefined, 0, "id", 1]);
+});
+
+it("isEqualWith remembers each partner of a shared value", () => {
+	const a = { id: 1 };
+	const [b, c, d] = [{ id: 0 }, { id: 1 }, { id: 2 }];
+	const visits: unknown[] = [];
+	const result = isEqualWith(
+		[a, a, a, a, a, a],
+		[b, c, d, d, c, b],
+		(left, right, key) => {
+			if (key !== "id") return undefined;
+			visits.push(right);
+			return Math.abs(Number(left) - Number(right)) <= 1;
+		},
+	);
+	expect(result).toBe(true);
+	expect(visits).toEqual([0, 1, 2]);
 });
 
 it("isEqualWith rejects non-functions and propagates callback errors", () => {

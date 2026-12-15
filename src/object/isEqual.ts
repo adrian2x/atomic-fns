@@ -22,7 +22,6 @@ import {
 	bytesOf,
 	type ContentKind,
 	contentKindOf,
-	isFloatView,
 	sameClass,
 	unbox,
 } from "../internal/kind.ts";
@@ -71,25 +70,29 @@ class EqualClasses implements Assumptions {
 	readonly #parent: number[] = [];
 
 	assumed(a: object, b: object): boolean {
-		const [rx, ry] = [this.#root(this.#id(a)), this.#root(this.#id(b))];
-		if (rx === ry) return true;
-		this.#parent[rx] = ry;
-		return false;
-	}
-
-	#id(value: object): number {
-		let id = this.#ids.get(value);
-		if (id === undefined) {
-			if (this.#ids.size >= MAX_TRACKED) {
+		const x = this.#ids.get(a);
+		const y = this.#ids.get(b);
+		if (x === undefined || y === undefined) {
+			// Identity was checked first, so two missing entries mean two new objects.
+			const added = x === y ? 2 : 1;
+			if (this.#ids.size + added > MAX_TRACKED) {
 				throw new RangeError(
 					`comparing more than ${String(MAX_TRACKED)} objects`,
 				);
 			}
-			id = this.#parent.length;
-			this.#ids.set(value, id);
-			this.#parent.push(id);
+			// New objects can join the same class immediately, without finding its root.
+			const id = x ?? y ?? this.#parent.length;
+			if (id === this.#parent.length) this.#parent.push(id);
+			if (x === undefined) this.#ids.set(a, id);
+			if (y === undefined) this.#ids.set(b, id);
+			return false;
 		}
-		return id;
+		if (x === y) return true;
+		const rx = this.#root(x);
+		const ry = this.#root(y);
+		if (rx === ry) return true;
+		this.#parent[rx] = ry;
+		return false;
 	}
 
 	#root(id: number): number {
@@ -110,51 +113,89 @@ class EqualClasses implements Assumptions {
  * it again.
  */
 class EqualPairs implements Assumptions {
-	readonly #partners = new Map<object, Set<object>>();
+	readonly #first = new Map<object, object>();
+	#others: Map<object, Set<object>> | undefined;
 	#size = 0;
 
 	assumed(a: object, b: object): boolean {
-		const partners = this.#partners.get(a);
-		if (partners?.has(b)) return true;
+		const first = this.#first.get(a);
+		const others = first === undefined ? undefined : this.#others?.get(a);
+		if (first === b || others?.has(b)) return true;
 		if (this.#size >= MAX_TRACKED) {
 			throw new RangeError(`comparing more than ${String(MAX_TRACKED)} pairs`);
 		}
 		this.#size++;
-		if (partners === undefined) this.#partners.set(a, new Set([b]));
-		else partners.add(b);
+		if (first === undefined) this.#first.set(a, b);
+		else if (others !== undefined) others.add(b);
+		else {
+			this.#others ??= new Map();
+			this.#others.set(a, new Set([b]));
+		}
 		return false;
 	}
 }
 
 class Session {
 	readonly customizer: EqualityCustomizer | undefined;
-	readonly #assumptions: Assumptions;
+	readonly #left: object;
+	readonly #right: object;
+	#assumptions: Assumptions | undefined;
 
-	constructor(customizer?: EqualityCustomizer) {
+	constructor(a: object, b: object, customizer?: EqualityCustomizer) {
+		this.#left = a;
+		this.#right = b;
 		this.customizer = customizer;
-		this.#assumptions =
-			customizer === undefined ? new EqualClasses() : new EqualPairs();
 	}
 
 	assumed(a: object, b: object): boolean {
+		// Flat comparisons never need a table. Seed it before checking the first
+		// nested pair, which might already point back to the root.
+		if (this.#assumptions === undefined) {
+			this.#assumptions =
+				this.customizer === undefined ? new EqualClasses() : new EqualPairs();
+			this.#assumptions.assumed(this.#left, this.#right);
+		}
 		return this.#assumptions.assumed(a, b);
 	}
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	const length = a.length;
+	if (length !== b.length) return false;
+	for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false;
 	return true;
 }
 
-function viewsEqual(a: ArrayBufferView, b: ArrayBufferView): boolean {
-	if (typedArrayName(a) !== typedArrayName(b)) return false;
-	if (!isFloatView(a)) return bytesEqual(bytesOf(a), bytesOf(b));
-	const other = b as Float64Array;
+type TypedView = ArrayBufferView & {
+	readonly [index: number]: number | bigint;
+};
+
+function viewsEqual(
+	a: ArrayBufferView,
+	b: ArrayBufferView,
+	session: Session,
+): boolean {
+	const name = typedArrayName(a);
+	if (name !== typedArrayName(b)) return false;
+	// Compare bigint storage directly unless the callback needs the values.
+	if (
+		name === undefined ||
+		(session.customizer === undefined &&
+			(name === "BigInt64Array" || name === "BigUint64Array"))
+	)
+		return bytesEqual(bytesOf(a), bytesOf(b));
 	const length = typedArrayElementCount(a);
-	if (length !== typedArrayElementCount(other)) return false;
+	if (length !== typedArrayElementCount(b)) return false;
+	const left = a as TypedView;
+	const right = b as TypedView;
+	if (session.customizer !== undefined) {
+		for (let i = 0; i < length; i++) {
+			if (!equalValues(left[i], right[i], i, session)) return false;
+		}
+		return true;
+	}
 	for (let i = 0; i < length; i++)
-		if (!sameValueZero(a[i], other[i])) return false;
+		if (!sameValueZero(left[i], right[i])) return false;
 	return true;
 }
 
@@ -164,21 +205,21 @@ function recordsEqual(
 	session: Session,
 	ignored?: ReadonlySet<PropertyKey>,
 ): boolean {
-	const keysOf = (value: object) => {
-		const keys = enumerableKeys(value);
-		return ignored === undefined
-			? keys
-			: keys.filter((key) => !ignored.has(key));
-	};
-	const keys = keysOf(a);
-	if (keys.length !== keysOf(b).length) return false;
-	const [x, y] = [
-		a as Record<PropertyKey, unknown>,
-		b as Record<PropertyKey, unknown>,
-	];
-	return keys.every(
-		(key) => isEnumerable(b, key) && equalValues(x[key], y[key], key, session),
-	);
+	let keys = enumerableKeys(a);
+	let other = enumerableKeys(b);
+	if (ignored !== undefined) {
+		keys = keys.filter((key) => !ignored.has(key));
+		other = other.filter((key) => !ignored.has(key));
+	}
+	if (keys.length !== other.length) return false;
+	const x = a as Record<PropertyKey, unknown>;
+	const y = b as Record<PropertyKey, unknown>;
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
+		if (key !== other[i] && !isEnumerable(b, key)) return false;
+		if (!equalValues(x[key], y[key], key, session)) return false;
+	}
+	return true;
 }
 
 function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
@@ -186,7 +227,10 @@ function arraysEqual(a: unknown[], b: unknown[], session: Session): boolean {
 	if (length !== b.length) return false;
 	let i = 0;
 	for (; i < length && hasArrayIndex(a, i) && hasArrayIndex(b, i); i++) {
-		if (!equalValues(a[i], b[i], i, session)) return false;
+		const left = a[i];
+		const right = b[i];
+		if (session.customizer === undefined && left === right) continue;
+		if (!equalValues(left, right, i, session)) return false;
 	}
 	return (
 		i === length ||
@@ -265,7 +309,7 @@ function contentEqual(
 		case "buffer":
 			return bytesEqual(bytesOf(a as ArrayBuffer), bytesOf(b as ArrayBuffer));
 		case "view":
-			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView);
+			return viewsEqual(a as ArrayBufferView, b as ArrayBufferView, session);
 		case "array":
 		case "arguments":
 			return arraysEqual(a as unknown[], b as unknown[], session);
@@ -288,10 +332,11 @@ function equalValues(
 	a: unknown,
 	b: unknown,
 	key: unknown,
-	session: Session,
+	session?: Session,
+	customizer = session?.customizer,
 ): boolean {
-	if (session.customizer !== undefined) {
-		const answer = session.customizer(a, b, key);
+	if (customizer !== undefined) {
+		const answer = customizer(a, b, key);
 		if (answer !== undefined) return Boolean(answer);
 	}
 	if (sameValueZero(a, b)) return true;
@@ -305,10 +350,11 @@ function equalValues(
 	const kind = contentKindOf(a);
 	if (kind === "other" || kind !== contentKindOf(b) || !sameClass(a, b))
 		return false;
-	if (session.assumed(a, b)) return true;
+	if (session?.assumed(a, b)) return true;
+	const current = session ?? new Session(a, b, customizer);
 	enterDepth();
 	try {
-		return contentEqual(a, b, kind, session);
+		return contentEqual(a, b, kind, current);
 	} finally {
 		exitDepth();
 	}
@@ -331,7 +377,7 @@ function equalValues(
  * types.
  *
  * Cycles and shared objects are compared once each. Nesting past 1000 levels, or more than 2^24
- * objects in one comparison, throws `RangeError`.
+ * objects in one comparison, throws `RangeError`. Mutating inputs during comparison is unsupported.
  * @param a Any value.
  * @param b Any value.
  * @returns Whether `a` and `b` are structurally equal.
@@ -350,16 +396,18 @@ function equalValues(
  * ```
  */
 export function isEqual(a: unknown, b: unknown): boolean {
-	return guardDepth(() => equalValues(a, b, undefined, new Session()));
+	if (sameValueZero(a, b)) return true;
+	return guardDepth(() => equalValues(a, b, undefined));
 }
 
 /**
- * Like {@link isEqual}, with a `customizer` that may decide any pair first. The customizer receives
- * the two values passed in, then each nested pair along with the key it was found under. Returning
- * `true` or `false` decides that pair, while returning `undefined` falls back to `isEqual`'s rules.
- * Use this to compare class instances by their fields, or values of a type like `Decimal` by its
- * own `equals`. Set members and Map keys still match by SameValueZero and never reach the
- * customizer; to compare those by content, decide the Set or Map pair itself.
+ * Calls `customizer(a, b, key)` without a receiver before comparing each pair. The root key is
+ * `undefined`. Return a boolean to decide the pair or `undefined` to use {@link isEqual}'s rules.
+ * For distinct typed arrays of the same class, kind and length, the callback receives pairs of
+ * `number` or `bigint` values with numeric indices in order. Decide `DataView` and `ArrayBuffer`
+ * pairs as a whole. Set members and Map keys match by SameValueZero and are never visited as
+ * pairs. The callback receives the Map key when comparing the corresponding values.
+ * Mutating inputs during comparison is unsupported.
  *
  * The customizer need not be transitive (a tolerance such as `Math.abs(a - b) <= 1` works), so each
  * walked object pair is tracked individually rather than grouped into a class. A shared pair is
@@ -392,7 +440,5 @@ export function isEqualWith(
 ): boolean {
 	if (typeof customizer !== "function")
 		throw new TypeError("customizer must be a function");
-	return guardDepth(() =>
-		equalValues(a, b, undefined, new Session(customizer)),
-	);
+	return guardDepth(() => equalValues(a, b, undefined, undefined, customizer));
 }

@@ -283,7 +283,13 @@ Array equality and hashing use the same indexed values. A hole equals `undefined
 
 A `Map` compares key membership and then values; a `Set` compares membership. Both match keys or
 members with SameValueZero, so object keys and members match by identity. Other class instances also
-compare by identity. Use `isEqualWith` to supply a comparison rule for those values.
+compare by identity.
+
+`isEqualWith` calls `customizer(a, b, key)` without a receiver. Return a boolean to decide the
+pair or `undefined` to use `isEqual`'s rules. For distinct typed arrays of the same class, kind
+and length, the callback receives pairs of `number` or `bigint` values with numeric indices in
+order. Decide `DataView` and `ArrayBuffer` pairs as a whole. The callback never compares `Set`
+members or `Map` keys. It receives the `Map` key when comparing the corresponding values.
 
 ```ts
 import { isEqual, isEqualWith } from "atomic-fns/object";
@@ -307,6 +313,7 @@ isEqualWith([new Point(1, 2)], [new Point(1, 2)], (a, b) =>
 ```
 
 `isEqual` compares each cycle once. Nesting past 1000 levels throws `RangeError`.
+Neither `isEqual` nor `isEqualWith` supports mutating inputs during comparison.
 
 ### Hashes and stable JSON
 
