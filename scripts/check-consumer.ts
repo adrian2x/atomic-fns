@@ -364,15 +364,20 @@ exact<number[]>()(orderBy(Array.from(nativeMap.values()), [(value) => value]));
 
 function objectPathProbes(subpath: string): string {
 	return `
-import { get, has, omit, pick, set, unset, type Path, type Paths } from '${specifier(subpath)}';
+import { flattenObject, get, has, omit, pick, set, unset, type FlattenOptions, type Path, type Paths } from '${specifier(subpath)}';
 ${exactTypes}
 
 type ExpectedPath = PropertyKey | readonly PropertyKey[];
 type ExpectedPaths = PropertyKey | readonly ExpectedPath[];
 declare const publicPath: Path;
 declare const publicPaths: Paths;
+declare const flattenOptions: FlattenOptions;
 exact<ExpectedPath>()(publicPath);
 exact<ExpectedPaths>()(publicPaths);
+exact<{ delimiter?: string }>()(flattenOptions);
+exact<Record<string, unknown>>()(flattenObject({ vehicle: { model: "sedan" } }, { delimiter: "/" }));
+// @ts-expect-error A delimiter must be a string.
+flattenObject({}, { delimiter: 1 });
 
 const key = Symbol();
 const record = { 1: "one", [key]: true, list: [{ id: 7, label: "first" }] };

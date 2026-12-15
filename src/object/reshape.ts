@@ -40,11 +40,11 @@ interface Frame {
  * @param obj A plain object or array.
  * @param options Options; `delimiter` defaults to `'.'`.
  * @returns A new plain object.
- * @throws {TypeError} when `delimiter` is not a non-empty string or `obj` is not a plain object or
- * array; on a cycle; when a key is empty or contains the delimiter, `[`, or `]` (since its path
- * would read as another); when a default-delimited segment is inaccessible to {@link get};
- * or when two paths flatten to the same key (a multi-character delimiter
- * can join different keys identically), which is the same unrepresentable-key case.
+ * @throws {TypeError} Throws when `delimiter` is not a non-empty string, `obj` is not a plain object
+ * or array, or the input contains a cycle. A key is unrepresentable when it is empty, contains the
+ * delimiter or brackets (`[` or `]`), or is inaccessible to {@link get} even with a custom delimiter.
+ * A multi-character delimiter can join different paths into the same key, which is also
+ * unrepresentable.
  * @throws {RangeError} when nesting exceeds 1000 levels, when repeated shared objects exceed 250000
  * units of work, when a default-delimited path exceeds 2^20 characters, or when total output key
  * length exceeds 2^27 characters.
@@ -58,7 +58,7 @@ export function flattenObject(
 	obj: object,
 	options: FlattenOptions = {},
 ): Record<string, unknown> {
-	const delimiter = options.delimiter ?? ".";
+	const { delimiter = "." } = options;
 	if (typeof delimiter !== "string" || delimiter === "") {
 		throw new TypeError("delimiter must be a non-empty string");
 	}
@@ -110,7 +110,7 @@ export function flattenObject(
 						key.includes(delimiter) ||
 						key.includes("[") ||
 						key.includes("]") ||
-						(delimiter === "." && reachesPrototype(frame.obj, key)))
+						reachesPrototype(frame.obj, key))
 				) {
 					throw new TypeError(
 						`flattenObject cannot represent the key ${truncateForError(key)}`,

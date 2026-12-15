@@ -1,1108 +1,660 @@
-import vm from "node:vm";
-import { describe, expect, it, test } from "vitest";
+import { execFileSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
+import { expect, expectTypeOf, it } from "vitest";
 import {
-	cloneDeep,
-	defaultsDeep,
+	type FlattenOptions,
 	flattenObject,
 	get,
 	has,
-	isEqualWith,
-	isMatch,
-	merge,
 	omit,
+	type Path,
+	type Paths,
 	pick,
 	set,
 	unset,
 } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
-const context = vm.createContext();
+const symbol = Symbol("title");
 
-it("pick uses an array when any selected child is an index", () => {
-	const src = { xs: Object.assign([1], { extra: 2 }) };
-	for (const paths of [
-		["xs.extra", "xs[0]"],
-		["xs[0]", "xs.extra"],
-	]) {
-		const copy = pick(src, paths);
-		expect(Array.isArray(copy.xs)).toBe(true);
-		expect(copy.xs?.[0]).toBe(1);
-		expect(copy.xs?.extra).toBe(2);
+it("uses the same literal keys and string grammar across path operations", () => {
+	const rows: { key: PropertyKey; path: Path }[] = [
+		{ key: 0, path: -0 },
+		{ key: "1.5", path: 1.5 },
+		{ key: "NaN", path: NaN },
+		{ key: "Infinity", path: Infinity },
+		{ key: symbol, path: symbol },
+		{ key: "first.last", path: ["first.last"] },
+		{ key: "first.last", path: "['first.last']" },
+		{ key: "first'last", path: "['first\\'last']" },
+		{ key: "🪁", path: '["🪁"]' },
+		{ key: "", path: "" },
+	];
+	for (const { key, path } of rows) {
+		const source = { [key]: "draft", active: true };
+		const paths = Array.isArray(path) ? [path] : (path as PropertyKey);
+		expect(get(source, path)).toBe("draft");
+		expect(has(source, path)).toBe(true);
+		expect(pick(source, paths)).toStrictEqual({ [key]: "draft" });
+		expect(omit(source, paths)).toStrictEqual({ active: true });
+		expect(source).toStrictEqual({ [key]: "draft", active: true });
+		expect(set(source, path, "ready")).toBe(source);
+		expect(source).toStrictEqual({ [key]: "ready", active: true });
+		expect(unset(source, path)).toBe(true);
+		expect(source).toStrictEqual({ active: true });
 	}
-	expect(Array.isArray(pick(src, ["xs.extra", "xs[4]"]).xs)).toBe(false);
+	const source = { orders: [[{ item: "tea" }]] };
+	expect(get(source, "orders[0][0].item")).toBe("tea");
+	expect(get(source, ["orders", 0, 0, "item"])).toBe("tea");
+	expect(get(source, [])).toBeUndefined();
+	expect(has(source, [])).toBe(false);
+	expect(set(source, [], "coffee")).toBe(source);
+	expect(unset(source, [])).toBe(true);
+	expect(pick(source, [[]])).toStrictEqual({});
+	expect(omit(source, [[]])).toStrictEqual(source);
+	expect(source.orders[0][0].item).toBe("tea");
+
+	expectTypeOf<Path>().toEqualTypeOf<PropertyKey | readonly PropertyKey[]>();
+	expectTypeOf<Paths>().toEqualTypeOf<PropertyKey | readonly Path[]>();
 });
 
-it("flattenObject rejects prototype-reaching accessors without reading them", () => {
-	const src = Object.defineProperty({}, "constructor", {
-		enumerable: true,
+it("reads path arrays and selection lists by index", () => {
+	const source = { title: "Record", items: [{ id: 7, label: "first" }] };
+	const path = Object.assign(["items", 0, "id"] as const, {
+		[Symbol.iterator]: () => [].values(),
+	});
+	const paths = Object.assign(["title", path] as const, {
+		[Symbol.iterator]: () => [].values(),
+	});
+	expect(get(source, path)).toBe(7);
+	expect(pick(source, paths)).toStrictEqual({
+		title: "Record",
+		items: [{ id: 7 }],
+	});
+	expect(omit(source, paths)).toStrictEqual({ items: [{ label: "first" }] });
+});
+
+it("rejects malformed, sparse and oversized paths before selecting or changing values", () => {
+	let reads = 0;
+	const source = {
+		get name() {
+			reads++;
+			return "Ada";
+		},
+	};
+	for (const path of [
+		"items[sku]",
+		"items[01]",
+		"items[0]name",
+		"items]",
+		"items['sku]",
+	]) {
+		expect(() => get(source, path)).toThrow(TypeError);
+		expect(() => has(source, path)).toThrow(TypeError);
+		expect(() => set(source, path, 1)).toThrow(TypeError);
+		expect(() => unset(source, path)).toThrow(TypeError);
+		expect(() => pick(source, ["name", path])).toThrow(TypeError);
+		expect(() => omit(source, ["unused", path])).toThrow(TypeError);
+	}
+	const hole = new Array<string>(1);
+	const huge = new Array<string>(2 ** 25);
+	expect(() => get(source, hole)).toThrow(TypeError);
+	expect(() => get(source, huge)).toThrow(RangeError);
+	expect(() => get(source, "a".repeat(2 ** 20 + 1))).toThrow(RangeError);
+	for (const select of [pick, omit]) {
+		expect(() => select(source, hole)).toThrow(TypeError);
+		expect(() => select(source, huge)).toThrow(RangeError);
+	}
+	expect(reads).toBe(0);
+});
+
+it("gets inherited and own values, using a fallback only for undefined or missing values", () => {
+	class Label {
+		get text() {
+			return "sample";
+		}
+	}
+	const cases = [
+		[new Label(), "text", "sample"],
+		[Object.assign(Object.create(null), { value: false }), "value", false],
+		[{ value: null }, "value", null],
+		[{ value: undefined }, "value", "missing"],
+		[{ value: null }, "value.name", "missing"],
+		[undefined, "name", "missing"],
+		[null, "name", "missing"],
+		["🪁", "length", 2],
+		[new Map([["color", "blue"]]), "size", 1],
+		[new Set(["blue"]), "size", 1],
+		[Uint8Array.of(9), 0, 9],
+		[sparse(2, { 1: "blue" }), 0, "missing"],
+	] as const;
+	for (const [source, path, expected] of cases)
+		expect(get(source, path, "missing")).toBe(expected);
+	expectTypeOf(get({}, "x", "missing")).toBeUnknown();
+});
+
+it("checks presence at each own step without reading the terminal value", () => {
+	let reads = 0;
+	const source = {
+		get item() {
+			return {
+				get label() {
+					reads++;
+					return undefined;
+				},
+			};
+		},
+	};
+	const cases = [
+		[source, "item.label", true],
+		[{ item: Object.create({ label: "inherited" }) }, "item.label", false],
+		[["draft"], 0, true],
+		[sparse(2, { 1: undefined }), 1, true],
+		[sparse(2, { 1: undefined }), 0, false],
+		["", "length", true],
+		[null, "item", false],
+	] as const;
+	for (const [value, path, expected] of cases)
+		expect(has(value, path)).toBe(expected);
+	expect(reads).toBe(0);
+});
+
+it("allows own data keys while guarding prototype-reaching paths", () => {
+	class Shape {
+		draw() {
+			return "circle";
+		}
+	}
+	const source = { shape: Shape, item: {} };
+	for (const path of [
+		"item.__proto__",
+		"item.constructor",
+		"shape.prototype",
+	]) {
+		expect(get(source, path, "missing")).toBe("missing");
+		expect(has(source, path)).toBe(false);
+		expect(pick(source, path)).toStrictEqual({});
+		expect(unset(source, path)).toBe(false);
+	}
+	const data = {
+		["__proto__"]: { label: "draft" },
+		constructor: "Shape",
+		prototype: "circle",
+	};
+	for (const path of ["__proto__", "constructor", "prototype"]) {
+		expect(get(data, path)).toBe(Reflect.get(data, path));
+		expect(has(data, path)).toBe(true);
+		const copy = pick(data, path);
+		expect(copy).toStrictEqual({ [path]: Reflect.get(data, path) });
+		expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+	}
+	set(data, "__proto__.label", "ready");
+	expect(data.__proto__.label).toBe("ready");
+	expect(unset(data, "__proto__.label")).toBe(true);
+	expect(data.__proto__).toStrictEqual({});
+	let reads = 0;
+	const fields = {
+		get constructor() {
+			reads++;
+			return "Shape";
+		},
+	};
+	expect(get(fields, "constructor")).toBeUndefined();
+	expect(has(fields, "constructor")).toBe(false);
+	expect(pick(fields, "constructor")).toStrictEqual({});
+	expect(unset(fields, "constructor")).toBe(false);
+	expect(reads).toBe(0);
+	const copy = omit(data, "constructor");
+	expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+	expect(Object.hasOwn(copy, "__proto__")).toBe(true);
+});
+
+it("sets in place, builds missing containers and uses ordinary setters", () => {
+	const source = { stock: 5 };
+	expect(set(source, "stock[0].name", "tea")).toBe(source);
+	expect(source).toStrictEqual({ stock: [{ name: "tea" }] });
+	expect(set({}, "shop.address.city", "León")).toStrictEqual({
+		shop: { address: { city: "León" } },
+	});
+	let stored = "";
+	const settings = {
+		set locale(value: string) {
+			stored = value;
+		},
+	};
+	expect(set(settings, "locale", "es")).toBe(settings);
+	expect(stored).toBe("es");
+	for (const primitive of [null, undefined, true, Infinity, 4n, symbol, "text"])
+		expect(set(primitive, "name", 1)).toBe(primitive);
+	expectTypeOf(set(settings, "locale", "es")).toEqualTypeOf<typeof settings>();
+});
+
+it("sets terminal constructor and prototype as own data and rejects unsafe writes", () => {
+	const source = { item: {} };
+	for (const key of ["constructor", "prototype"]) {
+		const path = `item.${key}`;
+		expect(set(source, path, "label")).toBe(source);
+		expect(Object.hasOwn(source.item, key)).toBe(true);
+	}
+	expect(source.item).toStrictEqual({
+		constructor: "label",
+		prototype: "label",
+	});
+	const fixed = Object.defineProperty({}, "constructor", { value: "fixed" });
+	const writable = Object.defineProperty({}, "constructor", {
+		value: "old",
+		writable: true,
+	});
+	set(writable, "constructor", "label");
+	expect(Object.getOwnPropertyDescriptor(writable, "constructor")).toEqual({
+		value: "label",
+		writable: true,
+		enumerable: false,
+		configurable: false,
+	});
+	const accessor = {
+		get prototype() {
+			return "accessor";
+		},
+	};
+	const inherited = { theme: { color: "red" } };
+	const derived = Object.create(inherited) as typeof inherited;
+	for (const [target, path] of [
+		[{}, "__proto__"],
+		[{}, "item.constructor.name"],
+		[{}, "item.prototype.name"],
+		[fixed, "constructor"],
+		[accessor, "prototype"],
+		[derived, "theme.color"],
+	] as const) {
+		expect(() => set(target, path, "blue")).toThrow(TypeError);
+	}
+	expect(fixed.constructor).toBe("fixed");
+	expect(inherited.theme.color).toBe("red");
+});
+
+it("allows appending and shrinking arrays while refusing writes past the end", () => {
+	const items = ["tea"];
+	expect(set(items, 1, "coffee")).toBe(items);
+	expect(items).toStrictEqual(["tea", "coffee"]);
+	const source = {};
+	expect(() => set(source, "items[3]", "milk")).toThrow(RangeError);
+	expect(source).toStrictEqual({});
+	expect(() => set(items, 3, "milk")).toThrow(RangeError);
+	expect(() => set(items, "length", 3)).toThrow(RangeError);
+	let coerced = false;
+	expect(() =>
+		set(items, "length", {
+			valueOf() {
+				coerced = true;
+				return 1;
+			},
+		}),
+	).toThrow(RangeError);
+	expect(coerced).toBe(false);
+	expect(items).toStrictEqual(["tea", "coffee"]);
+	expect(set(items, "length", 1)).toStrictEqual(["tea"]);
+});
+
+it("unsets an own property without compacting arrays and reports blocked deletes", () => {
+	const source = { items: ["tea", "milk"], text: "tea" };
+	expect(unset(source, "items[0]")).toBe(true);
+	expect(source.items).toStrictEqual(sparse(2, { 1: "milk" }));
+	const inherited = { settings: { theme: "light" } };
+	expect(unset(Object.create(inherited), "settings.theme")).toBe(false);
+	expect(inherited.settings.theme).toBe("light");
+	for (const [target, path, deleted] of [
+		[source, "missing.name", true],
+		[null, "name", true],
+		[source, "text[0]", false],
+		["tea", "length", false],
+		["tea", "missing", true],
+		[Object.freeze({ name: "tea" }), "name", false],
+	] as const)
+		expect(unset(target, path)).toBe(deleted);
+	expect(source.text).toBe("tea");
+});
+
+it("picks shared prefixes into new containers and keeps selected leaves by reference", () => {
+	const detail = { id: 1, label: "tea" };
+	const items = new Array<typeof detail>(3);
+	items[1] = detail;
+	const rows = Object.assign(items, { total: 1 });
+	const source = { rows, detail, note: undefined };
+	const expected = {
+		rows: Object.assign(sparse(2, { 1: { id: 1 } }), { total: 1 }),
+		note: undefined,
+	};
+	for (const paths of [
+		["rows.total", "rows[1].id", "rows[0]", "note"],
+		["note", "rows[1].id", "rows.total"],
+	])
+		expect(pick(source, paths)).toStrictEqual(expected);
+	expect(pick(source, ["rows.total", "rows[0]"])).toStrictEqual({
+		rows: { total: 1 },
+	});
+	for (const paths of [
+		["rows[1]", "rows.length"],
+		["rows.length", "rows[1]"],
+	])
+		expect(pick(source, paths)).toStrictEqual({
+			rows: sparse(3, { 1: detail }),
+		});
+	for (const paths of [
+		["detail", "detail.id"],
+		["detail.id", "detail"],
+	])
+		expect(pick(source, paths).detail).toBe(detail);
+	expect(pick({ record: { 0: "tea" } }, "record[0]")).toStrictEqual({
+		record: { 0: "tea" },
+	});
+	expect(pick("tea", 0)).toStrictEqual({ 0: "t" });
+	expect(pick(null, "name")).toStrictEqual({});
+	expect(pick(Object.create({ id: 1 }), "id")).toStrictEqual({});
+	expect(source.rows[1]).toBe(detail);
+	expect(detail).toStrictEqual({ id: 1, label: "tea" });
+
+	expectTypeOf(pick(detail, "id")).toEqualTypeOf<{ id?: number }>();
+	expectTypeOf(pick(source, "rows[1].id").rows?.[1]?.id).toEqualTypeOf<
+		number | undefined
+	>();
+});
+
+it("omits without compacting holes or changing shared data, and copies enumerable metadata", () => {
+	const tag = Symbol("tag");
+	const dropped = Symbol("dropped");
+	const settings = { keep: 1, secret: 2 };
+	const leaf = new Date(0);
+	let omittedReads = 0;
+	const rows = Object.assign(sparse(5, { 1: "remove", 2: undefined }), {
+		note: "keep",
+		"01": settings,
+		[tag]: settings,
+		[dropped]: true,
+	});
+	Object.defineProperties(rows, {
+		1: {
+			get() {
+				omittedReads++;
+				return "remove";
+			},
+		},
+		hidden: { value: "hidden" },
+	});
+	const source = { rows, leaf, note: "root" };
+	const copy = omit(source, [
+		"rows[1]",
+		"rows.length",
+		"rows.note",
+		"missing.name",
+		["rows", dropped],
+		["rows", "01", "secret"],
+		["rows", tag, "secret"],
+	]);
+	expect(omittedReads).toBe(0);
+	expect(copy).toStrictEqual({
+		rows: Object.assign(sparse(5, { 2: undefined }), {
+			"01": { keep: 1 },
+			[tag]: { keep: 1 },
+		}),
+		leaf,
+		note: "root",
+	});
+	expect(copy.rows).not.toBe(rows);
+	expect(copy.leaf).toBe(leaf);
+	expect(Object.hasOwn(rows, 1)).toBe(true);
+	expect(settings).toStrictEqual({ keep: 1, secret: 2 });
+	const dict = Object.assign(Object.create(null) as Record<string, unknown>, {
+		["__proto__"]: settings,
+		drop: 1,
+		[tag]: leaf,
+	});
+	const copiedDict = omit(dict, "drop");
+	expect(Object.getPrototypeOf(copiedDict)).toBeNull();
+	expect(Reflect.ownKeys(copiedDict)).toEqual(["__proto__", tag]);
+	expect(Object.getOwnPropertyDescriptor(copiedDict, "__proto__")?.value).toBe(
+		settings,
+	);
+	expect(Object.getOwnPropertyDescriptor(copiedDict, tag)?.value).toBe(leaf);
+	expect(omit(null, "missing")).toStrictEqual({});
+	expect(omit([], [])).toStrictEqual([]);
+	const foreign = runInNewContext('({ rows: ["drop", "keep"] })') as {
+		rows: string[];
+	};
+	expect(omit(foreign, "rows[0]")).toStrictEqual({
+		rows: sparse(2, { 1: "keep" }),
+	});
+
+	expectTypeOf(omit(settings, "secret")).toEqualTypeOf<{ keep?: number }>();
+	expectTypeOf(omit([1], 0)[0]).toEqualTypeOf<number | undefined>();
+});
+
+it("omits descendants in source order before reading later array elements", () => {
+	const rows = new Array<{ label: string; secret?: string }>(600);
+	rows[0] = {
+		get label() {
+			rows[1] = { label: "updated" };
+			return "first";
+		},
+		secret: "draft",
+	};
+	rows[300] = {
+		get label() {
+			const next = rows[1].label;
+			rows[301] = { label: "replacement", secret: "draft" };
+			Reflect.deleteProperty(rows, 302);
+			return next;
+		},
+		secret: "draft",
+	};
+	rows[301] = { label: "original", secret: "draft" };
+	rows[302] = { label: "removed" };
+	const out = omit(rows, ["[301].secret", "[300].secret", "[0].secret"]);
+	expect(out).toStrictEqual(
+		sparse(600, {
+			0: { label: "first" },
+			1: { label: "updated" },
+			300: { label: "updated" },
+			301: { label: "replacement" },
+		}),
+	);
+	expect(rows[0].secret).toBe("draft");
+	expect(rows[300].secret).toBe("draft");
+	expect(rows[301]).toStrictEqual({ label: "replacement", secret: "draft" });
+});
+
+it("refuses to omit inside opaque objects or copy serialization hooks", () => {
+	class Account {
+		name = "Ada";
+	}
+	class Rows extends Array<number> {}
+	for (const opaque of [
+		new Account(),
+		new Rows(1),
+		new Date(0),
+		new Map(),
+		new Set(),
+		Uint8Array.of(1),
+		new ArrayBuffer(1),
+		/tea/,
+		() => "tea",
+		Promise.resolve("tea"),
+	]) {
+		expect(() => omit(opaque, "name")).toThrow(TypeError);
+		expect(() => omit({ value: opaque }, "value.name")).toThrow(TypeError);
+		expect(omit({ value: opaque }, "other").value).toBe(opaque);
+	}
+
+	let reads = 0;
+	const hook = {
+		get toJSON() {
+			reads++;
+			return () => ({});
+		},
+		secret: "draft",
+	};
+	expect(() => omit({ user: hook }, "user.secret")).toThrow(TypeError);
+	expect(() => omit({ toJSON: () => ({}), secret: "draft" }, "secret")).toThrow(
+		TypeError,
+	);
+	expect(omit({ toJSON: "data", secret: "draft" }, "secret")).toStrictEqual({
+		toJSON: "data",
+	});
+	const lateRecord = {
+		get kept() {
+			Object.defineProperty(this, "toJSON", {
+				get() {
+					reads++;
+					return () => ({});
+				},
+			});
+			return 1;
+		},
+		toJSON: null,
+		secret: "draft",
+	};
+	const lateArray = [{ secret: "draft" }];
+	Object.defineProperty(lateArray, 0, {
 		get() {
-			throw new Error("read inaccessible accessor");
+			Object.assign(lateArray, { toJSON: () => [] });
+			return { secret: "draft" };
 		},
 	});
-	expect(() => flattenObject({ nested: src })).toThrow(TypeError);
-	const data = { constructor: { ["__proto__"]: 1 } };
-	expect(flattenObject(data)).toEqual({
-		"constructor.__proto__": get(data, "constructor.__proto__"),
-	});
+	expect(() => omit(lateRecord, "secret")).toThrow(TypeError);
+	expect(() => omit(lateArray, "[0].secret")).toThrow(TypeError);
+	expect(reads).toBe(0);
 });
 
-it("flattenObject reads a special getter with a custom delimiter", () => {
+it("omits through the depth limit on a small Node stack", () => {
+	const entry = new URL("../src/object/index.ts", import.meta.url).href;
+	const probe = `import assert from "node:assert/strict";
+import { omit } from ${JSON.stringify(entry)};
+for (const shape of ["record", "array", "mixed"]) {
+  const arrayLeaf = shape === "array";
+  const leaf = arrayLeaf ? [1, 2] : { drop: 1, keep: 2 };
+  const path = [arrayLeaf ? 0 : "drop"];
+  let source = leaf;
+  for (let level = 1; level < 1000; level++) {
+    const array = shape === "array" || (shape === "mixed" && level % 2 === 1);
+    source = array ? [source] : { child: source };
+    path.unshift(array ? 0 : "child");
+  }
+  assert.throws(() => omit({ child: source }, [["child", ...path]]), {
+    name: "RangeError", message: "nesting deeper than 1000 levels",
+  });
+  let result = omit(source, [path]);
+  for (const key of path.slice(0, -1)) result = result[key];
+  assert.deepEqual(result, arrayLeaf ? [, 2] : { keep: 2 }, shape);
+  assert.deepEqual(leaf, arrayLeaf ? [1, 2] : { drop: 1, keep: 2 }, shape);
+}`;
+	execFileSync(process.execPath, [
+		"--stack-size=256",
+		"--input-type=module",
+		"--eval",
+		probe,
+	]);
+});
+
+it("flattens records and arrays with the chosen delimiter and keeps opaque leaves", () => {
+	const leaf = new Date(0);
+	const shared = { note: null };
 	const source = {
-		nested: {
+		items: Object.assign(sparse(3, { 1: { name: "tea" }, 2: undefined }), {
+			total: 1,
+		}),
+		empty: [[], {}],
+		leaf,
+		primary: shared,
+		secondary: shared,
+		constructor: "invoice",
+		["__proto__"]: "data",
+	};
+	for (const delimiter of [".", "/"]) {
+		const options: FlattenOptions = delimiter === "." ? {} : { delimiter };
+		const flat = flattenObject(source, options);
+		expect(flat).toStrictEqual({
+			[`items[1]${delimiter}name`]: "tea",
+			"items[2]": undefined,
+			[`items${delimiter}total`]: 1,
+			leaf,
+			[`primary${delimiter}note`]: null,
+			[`secondary${delimiter}note`]: null,
+			constructor: "invoice",
+			["__proto__"]: "data",
+		});
+		expect(Object.getPrototypeOf(flat)).toBe(Object.prototype);
+		expect(flat.leaf).toBe(leaf);
+		if (delimiter === ".") {
+			for (const [key, value] of Object.entries(flat))
+				expect(get(source, key)).toBe(value);
+		}
+	}
+	expect(flattenObject([{ title: "tea" }])).toStrictEqual({
+		"[0].title": "tea",
+	});
+	expect(
+		flattenObject(Object.assign(Object.create(null), { title: "tea" })),
+	).toStrictEqual({ title: "tea" });
+	expectTypeOf(flattenObject(source)).toEqualTypeOf<Record<string, unknown>>();
+});
+
+it("rejects unrepresentable segments with either delimiter", () => {
+	let reads = 0;
+	const accessor = {
+		vehicle: {
 			get constructor() {
-				return 2;
+				reads++;
+				return "sedan";
 			},
 		},
 	};
-	expect(flattenObject(source, { delimiter: "/" })).toEqual({
-		"nested/constructor": 2,
+	for (const delimiter of [".", "/"]) {
+		for (const key of ["", "item[", "item]", `first${delimiter}last`]) {
+			const source = { fields: Object.assign([], { [key]: "draft" }) };
+			expect(() => flattenObject(source, { delimiter })).toThrow(TypeError);
+		}
+		expect(() => flattenObject(accessor, { delimiter })).toThrow(TypeError);
+	}
+	expect(reads).toBe(0);
+	expect(flattenObject({ "first/last": "Ada" })).toStrictEqual({
+		"first/last": "Ada",
 	});
+	expect(
+		flattenObject({ "first.last": "Ada" }, { delimiter: "/" }),
+	).toStrictEqual({ "first.last": "Ada" });
+	expect(() =>
+		flattenObject({ b: { ab: 1 }, ba: { b: 2 } }, { delimiter: "aa" }),
+	).toThrow(TypeError);
+	for (const invalid of [new Date(0), new Map(), Uint8Array.of(1), () => "tea"])
+		expect(() => flattenObject(invalid)).toThrow(TypeError);
+	const cyclic: { self?: object } = {};
+	cyclic.self = cyclic;
+	expect(() => flattenObject(cyclic)).toThrow(TypeError);
 });
 
-it("flattenObject bounds each default path by the reader's limit", () => {
-	const key = "a".repeat(2 ** 20 - 2);
-	const src = { [key]: { x: 1, yz: 2 } };
-	expect(get(src, `${key}.x`)).toBe(1);
-	expect(() => flattenObject(src)).toThrow(RangeError);
-	expect(flattenObject(src, { delimiter: "/" })[`${key}/yz`]).toBe(2);
-});
-
-it("keeps sparse results small regardless of array length or path order", () => {
-	const index = 2 ** 22 - 1;
-	const source: number[] = [];
-	source[index] = 1;
-	const indexPath = `source[${String(index)}]`;
-	const gc = globalThis.gc;
-	if (!gc) throw new Error("this test requires --expose-gc");
-	gc();
-	const before = process.memoryUsage().heapUsed;
-	const copies = [
-		merge<{ source?: number[] }>({}, { source }).source,
-		defaultsDeep<{ source?: number[] }>({}, { source }).source,
-		cloneDeep(source),
-		omit(source, []),
-		pick({ source }, ["source.length", indexPath]).source,
-		pick({ source }, [indexPath, "source.length"]).source,
-	];
-	gc();
-	expect(process.memoryUsage().heapUsed - before).toBeLessThan(8 * 1024 ** 2);
-	for (const copy of copies) {
-		expect(copy?.length).toBe(index + 1);
-		expect(Object.keys(copy ?? {})).toEqual([String(index)]);
-		expect(copy?.[index]).toBe(1);
+it("rejects empty and non-string delimiters from JavaScript", () => {
+	for (const delimiter of ["", null, 1]) {
+		const options = { delimiter } as FlattenOptions;
+		expect(() => flattenObject({}, options)).toThrow(TypeError);
 	}
 });
 
-it("walks 950 nested singleton arrays within the depth limit", () => {
-	let value: unknown = 1;
-	for (let depth = 0; depth < 950; depth++) value = [value];
-	for (const result of [
-		merge([], value),
-		defaultsDeep([], value),
-		cloneDeep(value),
-	]) {
-		let copy = result;
-		for (let depth = 0; depth < 950; depth++) {
-			expect(Array.isArray(copy)).toBe(true);
-			copy = (copy as unknown[])[0];
-		}
-		expect(copy).toBe(1);
+it("bounds flattening depth, repeated work, and output path lengths", () => {
+	let chain: object = { leaf: 1 };
+	for (let i = 0; i < 1000; i++) chain = { next: chain };
+	expect(() => flattenObject(chain)).toThrow(RangeError);
+	for (const leaf of [{}, { leaf: 1 }]) {
+		let shared: object = leaf;
+		for (let i = 0; i < 19; i++) shared = { left: shared, right: shared };
+		expect(() => flattenObject(shared)).toThrow(RangeError);
 	}
-	expect(isMatch(value, value)).toBe(true);
-});
-
-describe("path syntax", () => {
-	it("splits dots, index brackets and quoted brackets", () => {
-		const obj = { a: [{ b: { "c.d": 1, "q'x": 2 } }] };
-		expect(get(obj, "a[0].b")).toEqual({ "c.d": 1, "q'x": 2 });
-		expect(get(obj, "a[0].b['c.d']")).toBe(1);
-		expect(get(obj, 'a[0].b["c.d"]')).toBe(1);
-		expect(get(obj, "a[0].b['q\\'x']")).toBe(2);
-		expect(get({ 0: { 1: "x" } }, "[0][1]")).toBe("x");
-	});
-
-	it("takes an array of keys literally", () => {
-		const sym = Symbol("s");
-		expect(get({ "a.b": 1 }, ["a.b"])).toBe(1);
-		expect(get({ a: [5] }, ["a", 0])).toBe(5);
-		expect(get({ [sym]: 2 }, [sym])).toBe(2);
-	});
-
-	const symbol = Symbol();
-	it.each([
-		{ name: "number", key: 1, property: "1" },
-		{ name: "negative zero", key: -0, property: "0" },
-		{ name: "fraction", key: 1.5, property: "1.5" },
-		{ name: "NaN", key: NaN, property: "NaN" },
-		{ name: "infinity", key: Infinity, property: "Infinity" },
-		{ name: "symbol", key: symbol, property: symbol },
-	])("uses a bare $name as a literal key", ({ key, property }) => {
-		const obj = { [property]: "before", keep: true };
-		expect(get(obj, key)).toBe("before");
-		expect(has(obj, key)).toBe(true);
-		expect(pick(obj, key)).toStrictEqual({ [property]: "before" });
-		expect(omit(obj, key)).toStrictEqual({ keep: true });
-		expect(obj).toStrictEqual({ [property]: "before", keep: true });
-		expect(set(obj, key, "after")).toBe(obj);
-		expect(obj).toStrictEqual({ [property]: "after", keep: true });
-		expect(unset(obj, key)).toBe(true);
-		expect(obj).toStrictEqual({ keep: true });
-	});
-
-	it("reads the indexes of a path list and each path despite custom iterators", () => {
-		const obj = { 1: "one", list: [{ id: 7, label: "first" }] };
-		const path = ["list", 0, "id"] as const;
-		const paths = [1, path] as const;
-		for (const array of [path, paths])
-			Object.defineProperty(array, Symbol.iterator, {
-				value: () => [].values(),
-			});
-		expect(get(obj, path)).toBe(7);
-		expect(pick(obj, paths)).toStrictEqual({ 1: "one", list: [{ id: 7 }] });
-		expect(omit(obj, paths)).toStrictEqual({ list: [{ label: "first" }] });
-	});
-
-	it("reads a number segment as its string, so it indexes an array", () => {
-		expect(set({}, ["list", 0], "x")).toEqual({ list: ["x"] });
-		expect(() => set({}, ["a", 3], 1)).toThrow(RangeError);
-	});
-
-	it("treats an empty path as naming no property", () => {
-		const obj = { undefined: 1 };
-		expect(get(obj, [])).toBeUndefined();
-		expect(get(obj, [], "dflt")).toBe("dflt");
-		expect(has(obj, [])).toBe(false);
-		expect(set(obj, [], 2)).toBe(obj);
-		expect(set([], [], 2)).toEqual([]);
-		expect(unset(obj, [])).toBe(true);
-		expect(obj).toEqual({ undefined: 1 });
-	});
-
-	it("refuses malformed paths and odd segments", () => {
-		for (const path of ["a[b]", "a[0]b", "a]", "a['x]", "a['x'b", "a[01]"]) {
-			expect(() => get({}, path)).toThrow(TypeError);
-		}
-		expect(() => get({}, [true] as never)).toThrow(TypeError);
-	});
-
-	it("bounds the path it reads", () => {
-		expect(() => get({}, "a".repeat(2 ** 20 + 1))).toThrow(RangeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => get({}, holes)).toThrow(RangeError);
-	});
-});
-
-describe("get", () => {
-	it("reads own and inherited values", () => {
-		expect(get({ a: 1 }, "a")).toBe(1);
-		expect(get(Object.create({ a: 1 }), "a")).toBe(1);
-		expect(get("abc", "length")).toBe(3);
-		expect(get(new Map([[1, 2]]), "size")).toBe(1);
-	});
-
-	it("returns the default for a miss or undefined", () => {
-		expect(get({ a: undefined }, "a", "dflt")).toBe("dflt");
-		expect(get({ a: null }, "a", "dflt")).toBeNull();
-		expect(get({ a: null }, "a.b", "dflt")).toBe("dflt");
-		expect(get(null, "a")).toBeUndefined();
-	});
-
-	it("never reaches a prototype through __proto__, constructor or prototype", () => {
-		expect(get({}, "__proto__")).toBeUndefined();
-		expect(get({}, "constructor.prototype")).toBeUndefined();
-		expect(get(class {}, "prototype")).toBeUndefined();
-		expect(get(new (class Point {})(), "constructor")).toBeUndefined();
-	});
-
-	it("reads those keys when they are own data", () => {
-		const parsed = JSON.parse(
-			'{"__proto__": {"x": 1}, "constructor": 2}',
-		) as object;
-		expect(get(parsed, "__proto__.x")).toBe(1);
-		expect(get(parsed, "constructor")).toBe(2);
-	});
-
-	it("lets getter errors through", () => {
-		const obj = {
-			get boom(): number {
-				throw new Error("boom");
-			},
-		};
-		expect(() => get(obj, "boom")).toThrow("boom");
-	});
-});
-
-describe("has", () => {
-	it.each(["x", "a.x"])("never reads the terminal value at %s", (path) => {
-		let reads = 0;
-		const terminal = {
-			get x() {
-				throw new Error("terminal getter");
-			},
-		};
-		const nested = {
-			get a() {
-				reads++;
-				return terminal;
-			},
-		};
-
-		expect(has(path === "x" ? terminal : nested, path)).toBe(true);
-		expect(reads).toBe(path === "x" ? 0 : 1);
-		expect(has(terminal, "absent")).toBe(false);
-	});
-
-	it("checks own properties at every step", () => {
-		expect(has({ a: { b: undefined } }, "a.b")).toBe(true);
-		expect(has({ a: [1] }, "a[0]")).toBe(true);
-		expect(has({ a: [1] }, "a[1]")).toBe(false);
-		expect(has(Object.create({ a: 1 }), "a")).toBe(false);
-		expect(has("abc", "length")).toBe(true);
-		expect(has(null, "a")).toBe(false);
-	});
-
-	it("does not count prototype-reaching segments", () => {
-		expect(has({}, "__proto__")).toBe(false);
-		expect(has(function f() {}, "prototype")).toBe(false);
-		expect(has(JSON.parse('{"__proto__": 1}') as object, "__proto__")).toBe(
-			true,
-		);
-	});
-});
-
-describe("set", () => {
-	it("creates plain objects, and arrays before index segments", () => {
-		expect(set({}, "a.b", 1)).toEqual({ a: { b: 1 } });
-		expect(set({}, "list[0]", "x")).toEqual({ list: ["x"] });
-		expect(set({}, ["list", "0", "id"], 7)).toEqual({ list: [{ id: 7 }] });
-		expect(set({ a: 5 }, "a.b", 1)).toEqual({ a: { b: 1 } });
-	});
-
-	it("assigns, so setters run", () => {
-		const seen: number[] = [];
-		const obj = {
-			set x(v: number) {
-				seen.push(v);
-			},
-		};
-		set(obj, "x", 3);
-		expect(seen).toEqual([3]);
-	});
-
-	it("returns a primitive or nullish root as it is", () => {
-		expect(set(null, "a", 1)).toBeNull();
-		expect(set(5, "a", 1)).toBe(5);
-	});
-
-	it.each([
-		{ path: "constructor", make: () => ({}) },
-		{ path: "prototype", make: () => ({}) },
-		{ path: "a.constructor", make: () => ({}) },
-		{ path: "a.prototype", make: () => ({}) },
-		{ path: "a.prototype", make: () => ({ a: {} }) },
-		{ path: "constructor", make: () => [] },
-		{ path: "prototype", make: () => [] },
-		{ path: "constructor", make: () => Object.create(null) as object },
-		{
-			path: "constructor",
-			make: () => vm.runInContext("({})", context) as object,
-		},
-	])("writes a terminal $path as own data: %#", ({ path, make }) => {
-		const obj = make();
-		const proto = Object.getPrototypeOf(obj);
-		const constructor = Object.getOwnPropertyDescriptor(
-			Object.prototype,
-			"constructor",
-		);
-
-		expect(set(obj, path, 7)).toBe(obj);
-
-		const container = path.startsWith("a.") ? get(obj, "a") : obj;
-		expect(
-			Object.getOwnPropertyDescriptor(
-				container,
-				path.split(".").at(-1) as string,
-			),
-		).toStrictEqual({
-			value: 7,
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
-		expect(Object.getPrototypeOf(obj)).toBe(proto);
-		expect(
-			Object.getOwnPropertyDescriptor(Object.prototype, "constructor"),
-		).toStrictEqual(constructor);
-	});
-
-	it.each(["constructor", "prototype"])(
-		"keeps the attributes of writable own %s data",
-		(key) => {
-			const obj = Object.defineProperty({}, key, { value: 1, writable: true });
-
-			set(obj, key, 7);
-
-			expect(Object.getOwnPropertyDescriptor(obj, key)).toStrictEqual({
-				value: 7,
-				writable: true,
-				enumerable: false,
-				configurable: false,
-			});
-		},
+	const key = "a".repeat(2 ** 20);
+	const source = { [key]: { leaf: 1 } };
+	expect(() => flattenObject(source)).toThrow(RangeError);
+	expect(flattenObject(source, { delimiter: "/" })[`${key}/leaf`]).toBe(1);
+	let longOutput: object = { leaf: 1 };
+	for (let i = 0; i < 128; i++) longOutput = { [key]: longOutput };
+	expect(() => flattenObject(longOutput, { delimiter: "/" })).toThrow(
+		RangeError,
 	);
-
-	test.for([
-		{ path: "__proto__", key: "__proto__", make: () => ({}) },
-		{
-			path: "constructor",
-			key: "constructor",
-			make: () =>
-				Object.defineProperty({}, "constructor", {
-					get: () => 1,
-					configurable: true,
-				}),
-		},
-		{
-			path: "prototype",
-			key: "prototype",
-			make: () =>
-				Object.defineProperty({}, "prototype", {
-					set() {},
-					configurable: true,
-				}),
-		},
-		{
-			path: "constructor",
-			key: "constructor",
-			make: () =>
-				Object.defineProperty({}, "constructor", {
-					value: 1,
-					configurable: true,
-				}),
-		},
-		{
-			path: "prototype",
-			key: "prototype",
-			make: () =>
-				Object.defineProperty({}, "prototype", {
-					value: 1,
-					configurable: true,
-				}),
-		},
-		{ path: "constructor.prototype.x", key: "constructor", make: () => ({}) },
-		{ path: "prototype.x", key: "prototype", make: () => ({}) },
-		{ path: "a.__proto__.x", key: "__proto__", make: () => ({ a: {} }) },
-		{ path: "a.constructor.x", key: "constructor", make: () => ({}) },
-		{ path: "a.prototype.x", key: "prototype", make: () => ({}) },
-	])("refuses unsafe key writes: $path, %#", ({ path, key, make }) => {
-		const obj = make();
-		const descriptors = Object.entries(Object.getOwnPropertyDescriptors(obj));
-
-		expect(() => set(obj, path, 7)).toThrowError(
-			new TypeError(`refusing to write through "${key}"`),
-		);
-
-		expect(Object.entries(Object.getOwnPropertyDescriptors(obj))).toStrictEqual(
-			descriptors,
-		);
-	});
-
-	it("refuses to write toward a prototype", () => {
-		try {
-			expect(() => set({}, ["__proto__", "polluted"], 1)).toThrow(TypeError);
-			expect(() =>
-				set(Object.create({ inherited: {} }), "inherited.x", 1),
-			).toThrow(TypeError);
-			expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-		} finally {
-			Reflect.deleteProperty(Object.prototype, "polluted");
-		}
-		const parsed = JSON.parse('{"__proto__": {}}') as Record<
-			string,
-			Record<string, unknown>
-		>;
-		set(parsed, "__proto__.x", 1);
-		expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value.x).toBe(
-			1,
-		);
-	});
-
-	it("refuses a prototype-reaching last segment", () => {
-		const target = { a: {} as Record<string, unknown> };
-		expect(() => set({}, "a.__proto__", { isAdmin: true })).toThrow(TypeError);
-		expect(() => set(target, "a.__proto__", { isAdmin: true })).toThrow(
-			TypeError,
-		);
-		expect(target.a.isAdmin).toBeUndefined();
-	});
-
-	it("refuses to write through a function's own prototype", () => {
-		class Victim {}
-		expect(() => set({ cls: Victim }, "cls.prototype.isAdmin", true)).toThrow(
-			TypeError,
-		);
-		expect(Object.hasOwn(Victim.prototype, "isAdmin")).toBe(false);
-	});
-
-	it("refuses an index past the end of an array, so a short path allocates nothing big", () => {
-		expect(() => set([], "4294967294", 1)).toThrow(RangeError);
-		expect(() => set({}, "a[3]", 1)).toThrow(RangeError);
-		expect(() => set([1], "length", 10)).toThrow(
-			"array length can only shrink",
-		);
-		let calls = 0;
-		const length = {
-			valueOf: () => {
-				calls++;
-				return 0;
-			},
-		};
-		expect(() => set([1], "length", length)).toThrow(RangeError);
-		expect(calls).toBe(0);
-		expect(set([1, 2], "length", 1)).toEqual([1]);
-		expect(set([1], "1", 2)).toEqual([1, 2]);
-	});
-
-	it("writes and deletes own __proto__ data from another realm", () => {
-		const parsed = vm.runInContext(
-			`JSON.parse('{"__proto__": {}}')`,
-			context,
-		) as Record<string, Record<string, unknown>>;
-		set(parsed, "__proto__.x", 1);
-		expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value.x).toBe(
-			1,
-		);
-		expect(unset(parsed, "__proto__")).toBe(true);
-		expect(Object.hasOwn(parsed, "__proto__")).toBe(false);
-	});
-});
-
-describe("unset", () => {
-	it("deletes the property at the path", () => {
-		const obj = { a: { b: 1, c: 2 } };
-		expect(unset(obj, "a.b")).toBe(true);
-		expect(obj).toEqual({ a: { c: 2 } });
-		expect(unset(obj, "x.y")).toBe(true);
-		expect(unset(null, "a")).toBe(true);
-		expect(unset({ a: 5 }, "a.b.c")).toBe(true);
-	});
-
-	it("reports a property it cannot delete", () => {
-		const frozen = Object.freeze({ a: 1 });
-		expect(unset(frozen, "a")).toBe(false);
-	});
-
-	it.each([
-		{ path: "0", expected: false },
-		{ path: "length", expected: false },
-		{ path: "0.length", expected: false },
-		{ path: "toString.name", expected: false },
-		{ path: "constructor", expected: false },
-		{ path: "missing", expected: true },
-	])("reports string deletion at $path", ({ path, expected }) => {
-		const source = { text: "abc" };
-		expect(unset(source.text, path)).toBe(expected);
-		expect(unset(source, `text.${path}`)).toBe(expected);
-		expect(source.text).toBe("abc");
-	});
-
-	test.for(["__proto__", "constructor", "prototype"])(
-		"refuses %s at every position",
-		(key) => {
-			const target = { a: {} };
-
-			expect(unset(target, [key])).toBe(false);
-			expect(unset(target, [key, "x"])).toBe(false);
-			expect(unset(target, ["a", key])).toBe(false);
-			expect(unset(target, ["a", key, "x"])).toBe(false);
-			expect(target).toStrictEqual({ a: {} });
-		},
-	);
-
-	it("never deletes through a prototype-reaching or inherited step", () => {
-		expect(unset({}, "__proto__.toString")).toBe(false);
-		expect(unset({}, "constructor.prototype.toString")).toBe(false);
-		expect(unset(Object.create({ a: { b: 1 } }), "a.b")).toBe(false);
-		expect(typeof Object.prototype.toString).toBe("function");
-	});
-
-	it("never deletes through a function's own prototype", () => {
-		class Victim {
-			m(): number {
-				return 1;
-			}
-		}
-		expect(unset({ c: Victim }, "c.prototype.m")).toBe(false);
-		expect(typeof Victim.prototype.m).toBe("function");
-	});
-
-	it("refuses a prototype-reaching last segment", () => {
-		class Base {}
-		class Derived extends Base {}
-		expect(unset({ a: Derived.prototype }, "a.constructor")).toBe(false);
-		expect(Object.hasOwn(Derived.prototype, "constructor")).toBe(true);
-		const point = new (class Point {})();
-		expect(unset(point, "constructor")).toBe(false);
-	});
-});
-
-describe("pick", () => {
-	it.each([
-		{ paths: ["a.b", "a.c"], expected: { a: { b: 1, c: 2 } } },
-		{ paths: ["a.b", "a.b", "a.c"], expected: { a: { b: 1, c: 2 } } },
-		{ paths: ["a.absent", "a.c"], expected: { a: { c: 2 } } },
-	])("combines shared paths for $paths", ({ paths, expected }) => {
-		expect(pick({ a: { b: 1, c: 2 } }, paths)).toStrictEqual(expected);
-	});
-
-	it("leaves out paths beneath missing or undefined values", () => {
-		expect(pick({}, ["a.b", "a.c"])).toStrictEqual({});
-		expect(pick({ a: undefined }, ["a.b", "a.c"])).toStrictEqual({});
-		expect(pick({ a: undefined }, ["a.b", "a"])).toStrictEqual({
-			a: undefined,
-		});
-	});
-
-	it("copies the values at the paths into new containers", () => {
-		expect(pick({ a: 1, b: 2, c: 3 }, ["a", "c"])).toEqual({ a: 1, c: 3 });
-		expect(pick({ a: { b: 1, c: 2 } }, "a.b")).toEqual({ a: { b: 1 } });
-		const out = pick({ list: [{ id: 1, x: 2 }] }, ["list[0].id"]);
-		expect(out).toEqual({ list: [{ id: 1 }] });
-		expect(Array.isArray(out.list)).toBe(true);
-		expect(pick({ a: { 0: 1 } }, ["a.0"])).toEqual({ a: { 0: 1 } });
-	});
-
-	it("leaves out missing, inherited and prototype-reaching paths", () => {
-		expect(Object.keys(pick({ a: 1 }, ["a", "b"]))).toEqual(["a"]);
-		expect(pick(Object.create({ a: 1 }), ["a"])).toEqual({});
-		expect(pick({}, ["__proto__", "constructor"])).toEqual({});
-		expect(pick("abc", ["length"])).toEqual({ length: 3 });
-	});
-
-	it("never reads a prototype that is own data of a function", () => {
-		function Fn(): void {}
-		expect(pick(class {}, ["prototype"])).toEqual({});
-		expect(pick({ f: Fn }, "f.prototype")).toEqual({});
-	});
-
-	it("keeps __proto__ as an own data key", () => {
-		const parsed = JSON.parse(
-			'{"__proto__": {"admin": true}, "a": 1}',
-		) as object;
-		const out = pick(parsed, ["__proto__", "a"]);
-		expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
-		expect(Object.keys(out)).toEqual(["__proto__", "a"]);
-	});
-
-	it("keeps the source values by reference", () => {
-		const inner = { b: 1, c: 2 };
-		const src = { a: inner };
-		const out = pick(src, ["a", "a.b"]) as typeof src;
-		expect(out.a).toBe(inner);
-		const reversed = pick(src, ["a.b", "a"]) as typeof src;
-		expect(reversed.a).toBe(inner);
-		expect(inner).toStrictEqual({ b: 1, c: 2 });
-	});
-
-	it("takes single keys and key arrays in its list", () => {
-		const sym = Symbol("s");
-		expect(pick({ [sym]: 1, "x.y": 2 }, [sym, ["x.y"]])).toEqual({
-			[sym]: 1,
-			"x.y": 2,
-		});
-	});
-
-	it("refuses a hole or a huge sparse list of paths", () => {
-		expect(() =>
-			pick({ a: 1 }, sparse(3, { 0: "a", 2: "a" }) as never),
-		).toThrow(TypeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => pick({}, holes)).toThrow(RangeError);
-	});
-});
-
-describe("omit", () => {
-	it.each([false, true])(
-		"never reads an omitted array element: nested=%s",
-		(nested) => {
-			const xs = [1, 2];
-			let reads = 0;
-			Object.defineProperties(xs, {
-				0: {
-					get() {
-						reads++;
-						return 1;
-					},
-				},
-				1: {
-					get() {
-						throw new Error("omitted element");
-					},
-				},
-			});
-
-			const out = nested ? omit({ xs }, "xs.1").xs : omit(xs, ["1"]);
-
-			expect(out).toStrictEqual(sparse(2, { 0: 1 }));
-			expect(out?.length).toBe(2);
-			expect(1 in (out as number[])).toBe(false);
-			expect(reads).toBe(1);
-		},
-	);
-
-	it.each([
-		{ array: false, nested: false },
-		{ array: false, nested: true },
-		{ array: true, nested: false },
-		{ array: true, nested: true },
-	])(
-		"keeps enumerable metadata: array=$array, nested=$nested",
-		({ array, nested }) => {
-			const kept = Symbol("kept");
-			const dropped = Symbol("dropped");
-			const hidden = Symbol("hidden");
-			const metadata = { named: "kept" };
-			const value = array ? Object.assign([1], metadata) : { keep: 1 };
-			let reads = 0;
-			Object.defineProperties(value, {
-				[kept]: {
-					enumerable: true,
-					get() {
-						reads++;
-						return 2;
-					},
-				},
-				[dropped]: {
-					enumerable: true,
-					get() {
-						throw new Error("omitted symbol");
-					},
-				},
-				[hidden]: {
-					get() {
-						throw new Error("hidden symbol");
-					},
-				},
-			});
-
-			const out = nested
-				? omit({ child: value }, [["child", dropped]])
-				: omit(value, [dropped]);
-			const expected = Object.assign(
-				array ? Object.assign([1], metadata) : { keep: 1 },
-				{ [kept]: 2 },
-			);
-
-			expect(out).toStrictEqual(nested ? { child: expected } : expected);
-			expect(reads).toBe(1);
-		},
-	);
-
-	it.each([false, true])(
-		"copies nested paths beneath a symbol: array=%s",
-		(array) => {
-			const key = Symbol("child");
-			const child = { keep: 1, drop: 2 };
-			const obj = Object.assign(array ? [3] : {}, { [key]: child });
-
-			const out = omit(obj, [[key, "drop"]]);
-
-			expect(out).toStrictEqual(
-				Object.assign(array ? [3] : {}, { [key]: { keep: 1 } }),
-			);
-			expect(child).toStrictEqual({ keep: 1, drop: 2 });
-		},
-	);
-
-	it("omits nested array fields without compacting holes or reading omitted metadata", () => {
-		const tag = Symbol("tag");
-		const details = { keep: 1, drop: 2 };
-		const rows = Object.assign(sparse(5, { 1: "remove", 2: undefined }), {
-			"01": details,
-			[tag]: details,
-		});
-		Object.defineProperty(rows, "secret", {
-			enumerable: true,
-			get() {
-				throw new Error("read omitted array metadata");
-			},
-		});
-
-		const { rows: copy } = omit({ rows }, [
-			["rows", 1],
-			["rows", "length"],
-			["rows", "secret"],
-			["rows", "01", "drop"],
-			["rows", tag, "drop"],
-		]);
-
-		expect(copy).toStrictEqual(
-			Object.assign(sparse(5, { 2: undefined }), {
-				"01": { keep: 1 },
-				[tag]: { keep: 1 },
-			}),
-		);
-		expect(rows[1]).toBe("remove");
-		expect(details).toStrictEqual({ keep: 1, drop: 2 });
-	});
-
-	it("skips array metadata removed or hidden during copying", () => {
-		const tag = Symbol("removed");
-		const rows = [1];
-		const unreadable = {
-			configurable: true,
-			enumerable: true,
-			get() {
-				throw new Error("read deleted or hidden array metadata");
-			},
-		};
-		Object.defineProperties(rows, {
-			first: {
-				enumerable: true,
-				get() {
-					Reflect.deleteProperty(rows, tag);
-					Object.defineProperty(rows, "hidden", { enumerable: false });
-					return 2;
-				},
-			},
-			hidden: unreadable,
-			[tag]: unreadable,
-		});
-
-		expect(omit(rows, [])).toStrictEqual(Object.assign([1], { first: 2 }));
-	});
-
-	it("defines copied array entries and record fields without calling inherited setters", () => {
-		const key = "omitSetterProbe";
-		const source = sparse(611, {
-			607: 1,
-			608: { [key]: 2, drop: 3 },
-		});
-		const forbidden = {
-			configurable: true,
-			set() {
-				throw new Error("called an inherited setter");
-			},
-		};
-		let copy: object;
-		Object.defineProperties(Array.prototype, {
-			607: forbidden,
-			608: forbidden,
-		});
-		try {
-			Object.defineProperty(Object.prototype, key, forbidden);
-			copy = omit(source, [[608, "drop"]]);
-		} finally {
-			Reflect.deleteProperty(Object.prototype, key);
-			Reflect.deleteProperty(Array.prototype, 607);
-			Reflect.deleteProperty(Array.prototype, 608);
-		}
-
-		expect(copy).toStrictEqual(sparse(611, { 607: 1, 608: { [key]: 2 } }));
-		expect(Object.getOwnPropertyDescriptor(copy, "608")).toStrictEqual({
-			value: { [key]: 2 },
-			enumerable: true,
-			configurable: true,
-			writable: true,
-		});
-	});
-
-	it("copies everything but the paths", () => {
-		expect(omit({ a: 1, b: 2, c: 3 }, ["a", "c"])).toEqual({ b: 2 });
-		expect(
-			omit({ user: { name: "a", password: "p" }, ok: true }, "user.password"),
-		).toEqual({
-			user: { name: "a" },
-			ok: true,
-		});
-		expect(omit({ a: { b: 1 } }, "a.b.c")).toEqual({ a: { b: 1 } });
-		expect(omit(null, ["a"])).toEqual({});
-	});
-
-	it("never changes the source", () => {
-		const src = { user: { name: "a", password: "p" }, ok: true };
-		omit(src, "user.password");
-		expect(src).toEqual({ user: { name: "a", password: "p" }, ok: true });
-	});
-
-	it("keeps __proto__ as an own data key", () => {
-		const parsed = JSON.parse(
-			'{"__proto__": {"role": "admin"}, "role": "user"}',
-		) as object;
-		const out = omit(parsed, ["role"]);
-		expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
-		expect(Object.keys(out)).toEqual(["__proto__"]);
-		expect((out as { role?: string }).role).toBeUndefined();
-	});
-
-	it("keeps a null prototype", () => {
-		const dict = Object.assign(Object.create(null) as Record<string, number>, {
-			x: 1,
-			y: 2,
-		});
-		const out = omit(dict, ["x"]);
-		expect(Object.getPrototypeOf(out)).toBeNull();
-		expect(Object.keys(out)).toEqual(["y"]);
-	});
-
-	it("copies arrays and plain objects from another realm", () => {
-		const tags = omit(
-			vm.runInContext('({ tags: ["a", "b"], x: 1 })', context) as object,
-			["tags[0]"],
-		);
-		expect(Object.keys(tags)).toEqual(["tags", "x"]);
-		expect(0 in (tags as { tags: string[] }).tags).toBe(false);
-		const list = omit(vm.runInContext("[1, 2]", context) as number[], [
-			"0",
-		]) as number[];
-		expect(0 in list).toBe(false);
-		expect(list[1]).toBe(2);
-	});
-
-	it("refuses a hole or a huge sparse list of paths", () => {
-		expect(() =>
-			omit({ a: 1 }, sparse(3, { 0: "a", 2: "a" }) as never),
-		).toThrow(TypeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => omit({}, holes)).toThrow(RangeError);
-	});
-
-	it("keeps values off the paths by reference", () => {
-		const kept = { x: 1 };
-		const out = omit({ kept, drop: 1 }, ["drop"]) as { kept: object };
-		expect(out.kept).toBe(kept);
-	});
-
-	it("copies arrays along a path, leaving a hole where an index is omitted", () => {
-		const out = omit({ list: [1, 2, 3] }, ["list[1]"]) as { list: number[] };
-		expect(out.list).toHaveLength(3);
-		expect(1 in out.list).toBe(false);
-		const arr = omit([1, 2], ["0"]) as number[];
-		expect(0 in arr).toBe(false);
-		expect(arr[1]).toBe(2);
-	});
-
-	it("refuses objects it would have to copy into a plain object", () => {
-		class Entity {
-			secret = "s";
-			toJSON(): object {
-				return {};
-			}
-		}
-		expect(() => omit(new Entity(), ["x"])).toThrow(TypeError);
-		expect(() => omit({ e: new Entity() }, ["e.secret"])).toThrow(TypeError);
-		expect(() => omit({ d: new Date(0) }, ["d.x"])).toThrow(TypeError);
-		expect(omit({ d: new Date(0), x: 1 }, ["x"])).toEqual({ d: new Date(0) });
-		class List extends Array<number> {}
-		expect(() => omit(List.from([1]), ["0"])).toThrow(TypeError);
-		expect(() => omit({ l: List.from([1]) }, ["l.0"])).toThrow(TypeError);
-	});
-
-	it("refuses a function a path walks into", () => {
-		const handler = Object.assign(() => {}, { apiKey: "k" });
-		expect(() => omit({ handler }, ["handler.apiKey"])).toThrow(TypeError);
-		expect(handler.apiKey).toBe("k");
-	});
-
-	it("refuses a plain object or array with its own toJSON function or accessor", () => {
-		const user = { id: 1, passwordHash: "H", note: "n" };
-		Object.defineProperty(user, "toJSON", {
-			value(this: typeof user) {
-				return { id: this.id };
-			},
-		});
-		expect(() => omit(user, "note")).toThrow(TypeError);
-		const rows = [{ id: 1, tmp: 0 }];
-		Object.defineProperty(rows, "toJSON", { value: () => [] });
-		expect(() => omit({ rows }, "rows[0].tmp")).toThrow(TypeError);
-		const accessor = { password: "p" };
-		Object.defineProperty(accessor, "toJSON", {
-			get: () => () => ({}),
-			enumerable: true,
-		});
-		expect(() => omit({ a: accessor }, "a.password")).toThrow(TypeError);
-		const data = JSON.parse('{"toJSON": "x", "password": "p"}') as object;
-		expect(omit(data, ["password"])).toEqual({ toJSON: "x" });
-	});
-
-	it("rejects a toJSON function added while copying an array", () => {
-		const rows = [{ secret: "s" }];
-		Object.defineProperty(rows, 0, {
-			get() {
-				Object.defineProperty(rows, "toJSON", {
-					enumerable: true,
-					value() {
-						throw new Error("called toJSON");
-					},
-				});
-				return { secret: "s" };
-			},
-		});
-
-		expect(() => omit(rows, "0.secret")).toThrow(TypeError);
-	});
-
-	it("rejects a toJSON accessor installed while copying a record without reading it", () => {
-		const record = {
-			get kept() {
-				Object.defineProperty(this, "toJSON", {
-					get() {
-						throw new Error("read toJSON");
-					},
-				});
-				return true;
-			},
-			toJSON: null,
-			secret: "s",
-		};
-
-		expect(() => omit(record, "secret")).toThrow(TypeError);
-	});
-
-	it("stops a path deeper than the nesting limit", () => {
-		const path = Array.from({ length: 1200 }, () => "a");
-		let deep: Record<string, unknown> = {};
-		for (let i = 0; i < 1200; i++) deep = { a: deep };
-		expect(() => omit(deep, [path])).toThrow(RangeError);
-	});
-});
-
-describe("flattenObject", () => {
-	it("joins nested keys and writes array indices as brackets, so get reads each key", () => {
-		const src = { a: { b: 1, c: [2, { d: 3 }] } };
-		const flat = flattenObject(src);
-		expect(flat).toEqual({ "a.b": 1, "a.c[0]": 2, "a.c[1].d": 3 });
-		for (const [key, value] of Object.entries(flat))
-			expect(get(src, key)).toBe(value);
-		expect(flattenObject({ a: { b: 1 } }, { delimiter: "/" })).toEqual({
-			"a/b": 1,
-		});
-		expect(flattenObject([{ a: 1 }])).toEqual({ "[0].a": 1 });
-	});
-
-	it("joins the non-index keys of an array by the delimiter, so get reads them", () => {
-		const src = { m: "ab".match(/b/) };
-		const flat = flattenObject(src);
-		expect(flat).toStrictEqual({
-			"m[0]": "b",
-			"m.index": 1,
-			"m.input": "ab",
-			"m.groups": undefined,
-		});
-		for (const [key, value] of Object.entries(flat))
-			expect(get(src, key)).toBe(value);
-		expect(flattenObject(Object.assign([7], { total: 5 }))).toEqual({
-			"[0]": 7,
-			total: 5,
-		});
-	});
-
-	it("refuses a non-index array key that holds the delimiter", () => {
-		expect(() => flattenObject({ a: Object.assign([], { "x.y": 1 }) })).toThrow(
-			TypeError,
-		);
-	});
-
-	it("keeps every leaf, null and class instances included, and drops empty containers", () => {
-		const date = new Date(0);
-		expect(
-			flattenObject({ a: null, b: undefined, c: {}, d: [], e: date }),
-		).toStrictEqual({
-			a: null,
-			b: undefined,
-			e: date,
-		});
-	});
-
-	it("keeps __proto__ as an own data key", () => {
-		const flat = flattenObject(
-			JSON.parse('{"__proto__": 1, "a": 2}') as object,
-		);
-		expect(Object.getPrototypeOf(flat)).toBe(Object.prototype);
-		expect(Object.keys(flat)).toEqual(["__proto__", "a"]);
-	});
-
-	it("refuses keys whose path would read as another one", () => {
-		expect(() => flattenObject({ "a.b": 1 })).toThrow(TypeError);
-		expect(() => flattenObject({ "": 1 })).toThrow(TypeError);
-		expect(() => flattenObject({ "a[0]": 1 })).toThrow(TypeError);
-		expect(() => flattenObject({ "a[0": 1 })).toThrow(TypeError);
-		expect(() => flattenObject({ "a]": 1 })).toThrow(TypeError);
-		expect(() => flattenObject({ "a/b": 1 }, { delimiter: "/" })).toThrow(
-			TypeError,
-		);
-		expect(flattenObject({ "a/b": 1 })).toEqual({ "a/b": 1 });
-	});
-
-	it("refuses two paths that flatten to the same key", () => {
-		expect(() =>
-			flattenObject({ b: { ab: 1 }, ba: { b: 2 } }, { delimiter: "aa" }),
-		).toThrow(/two paths flatten to "baaab"/);
-	});
-
-	it("refuses a delimiter that is empty or not a string", () => {
-		expect(() => flattenObject({}, { delimiter: "" })).toThrow(TypeError);
-		expect(() =>
-			flattenObject({}, { delimiter: 1 as unknown as string }),
-		).toThrow(TypeError);
-	});
-
-	it("refuses input that is not a plain object or array", () => {
-		expect(() => flattenObject(new Date(0))).toThrow(TypeError);
-	});
-
-	it("refuses a cycle", () => {
-		const cyclic: Record<string, unknown> = {};
-		cyclic.self = cyclic;
-		expect(() => flattenObject(cyclic)).toThrow(TypeError);
-	});
-
-	it("flattens an object shared by two keys at each place it appears", () => {
-		const shared = { x: 1 };
-		expect(flattenObject({ a: shared, b: shared })).toEqual({
-			"a.x": 1,
-			"b.x": 1,
-		});
-	});
-
-	it("throws RangeError past the depth limit", () => {
-		let deep: object = { leaf: 1 };
-		for (let i = 0; i < 1500; i++) deep = { a: deep };
-		expect(() => flattenObject(deep)).toThrow(RangeError);
-	});
-
-	it("throws RangeError when shared objects repeat past the budget", () => {
-		let dag: object = { leaf: 1 };
-		for (let i = 0; i < 40; i++) dag = { a: dag, b: dag };
-		expect(() => flattenObject(dag)).toThrowError(
-			new RangeError("input repeats shared objects beyond 250000 containers"),
-		);
-		let empty: object = {};
-		for (let i = 0; i < 19; i++) empty = { a: empty, b: empty };
-		expect(() => flattenObject(empty)).toThrow(/repeats shared objects/);
-	});
-
-	it("throws RangeError when output keys pass 2^27 characters", () => {
-		const longKey = "x".repeat(2 ** 20);
-		let chain: object = { leaf: 1 };
-		for (let i = 0; i < 130; i++) chain = { [longKey]: chain };
-		expect(() => flattenObject(chain, { delimiter: "/" })).toThrow(
-			/output keys exceed 134217728 characters/,
-		);
-	});
-
-	it("leaves its open frames when it throws inside another walk", () => {
-		const rows = Array.from({ length: 600 }, () => ({ r: { "a.b": 1 } }));
-		const flattenRows = (a: unknown): undefined => {
-			if (typeof a === "object" && a !== null && "r" in a) {
-				try {
-					flattenObject(a);
-				} catch {
-					// the bad key throws; the outer walk must keep its own depth count
-				}
-			}
-			return undefined;
-		};
-		expect(isEqualWith(rows, structuredClone(rows), flattenRows)).toBe(true);
-	});
 });
