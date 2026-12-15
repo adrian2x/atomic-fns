@@ -22,6 +22,16 @@ const foreign = runInNewContext(`({
 
 it("hashString computes FNV-1a over UTF-8 with lone surrogates replaced", () => {
 	expectTypeOf(hashString).toEqualTypeOf<(str: string) => number>();
+	function reference(text: string): number {
+		let fnv = 0x811c9dc5;
+		for (const byte of new TextEncoder().encode(text)) {
+			fnv = Math.imul(fnv ^ byte, 0x01000193);
+		}
+		return fnv >>> 0;
+	}
+	const message =
+		"Meet me at the café after work 😀 I'll save you a seat.".repeat(3);
+	const ascii = "The quick brown fox jumps over the lazy dog 0123456789!?";
 	const vectors: [string, number][] = [
 		["", 2166136261],
 		["a", 3826002220],
@@ -33,6 +43,8 @@ it("hashString computes FNV-1a over UTF-8 with lone surrogates replaced", () => 
 		["a\ud800b", 0x763177ed],
 		["\udc00", 0x03479c4a],
 		["x\ud83d", 0x978ebda8],
+		[message, reference(message)],
+		[ascii, reference(ascii)],
 	];
 	for (const [text, fnv] of vectors) expect(hashString(text)).toBe(fnv);
 	// @ts-expect-error JavaScript callers can pass a non-string.

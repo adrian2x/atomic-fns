@@ -19,13 +19,13 @@ import {
 	isFloatView,
 } from "../internal/kind.ts";
 import { hasArrayIndex, walkArrayIndices } from "../internal/sparse.ts";
-import { hashString } from "./hashString.ts";
+import { hashNumberString, hashString } from "./hashString.ts";
 
 /** Number of levels below the root that a hash reads; deeper structure counts only by its kind. */
 const UNFOLD_DEPTH = 8;
 
-/** Past this many objects, a hash stops tracking them; only time grows, not memory. */
-const MAX_TRACKED_OBJECTS = 2 ** 24;
+/** Maximum number of distinct children to cache, one row per object. */
+const MAX_MEMO_ENTRIES = 2 ** 24;
 
 /** Seeds that separate hashes of one kind from those of another. */
 const Tag = {
@@ -92,7 +92,7 @@ function symbolHash(value: symbol): number {
 /** By SameValueZero: `0` and `-0` share a hash, as do all NaNs. */
 function numberHash(value: number): number {
 	if (value !== value) return Tag.NaN;
-	return mix(Tag.Number, hashString(String(value)));
+	return mix(Tag.Number, hashNumberString(value));
 }
 
 /** Hash of a value compared by SameValueZero: a primitive by value, an object by identity. */
@@ -141,21 +141,21 @@ const CONTENT_TAGS: Record<ContentKind, number> = {
 class Unfolding {
 	readonly #memo = new Map<object, (number | undefined)[]>();
 
-	of(value: unknown, levels: number): number {
+	#child(value: unknown, levels: number): number {
 		if (levels === 0 && typeof value === "function") return Tag.Function;
 		if (typeof value !== "object" || value === null) return memberHash(value);
 		let byLevel = this.#memo.get(value);
 		const known = byLevel?.[levels];
 		if (known !== undefined) return known;
-		const hashed = this.#object(value, levels);
-		if (byLevel === undefined && this.#memo.size < MAX_TRACKED_OBJECTS) {
+		const hashed = this.object(value, levels);
+		if (byLevel === undefined && this.#memo.size < MAX_MEMO_ENTRIES) {
 			this.#memo.set(value, (byLevel = []));
 		}
 		if (byLevel !== undefined) byLevel[levels] = hashed;
 		return hashed;
 	}
 
-	#object(value: object, levels: number): number {
+	object(value: object, levels: number): number {
 		const tag = nativeTag(value);
 		const kind = contentKindOf(value, tag);
 		if (levels === 0) return CONTENT_TAGS[kind];
@@ -193,7 +193,7 @@ class Unfolding {
 				for (const [k, v] of mapEntries.call(value)) {
 					sum = addUnordered(
 						sum,
-						finish(mix(memberHash(k), this.of(v, below))),
+						finish(mix(memberHash(k), this.#child(v, below))),
 					);
 				}
 				return mix(mix(Tag.Map, mapSize(value)), sum);
@@ -209,10 +209,10 @@ class Unfolding {
 	 */
 	#error(value: Error, below: number): number {
 		const cause = Object.hasOwn(value, "cause")
-			? this.of(value.cause, below)
+			? this.#child(value.cause, below)
 			: Tag.NoCause;
-		let state = mix(Tag.Error, this.of(value.name, below));
-		state = mix(mix(state, this.of(value.message, below)), cause);
+		let state = mix(Tag.Error, this.#child(value.name, below));
+		state = mix(mix(state, this.#child(value.message, below)), cause);
 		return mix(state, this.#record(value, below, ERROR_LOCATION_KEYS));
 	}
 
@@ -228,7 +228,7 @@ class Unfolding {
 			if (ignored?.has(key)) continue;
 			sum = addUnordered(
 				sum,
-				finish(mix(memberHash(key), this.of(record[key], below))),
+				finish(mix(memberHash(key), this.#child(record[key], below))),
 			);
 			count++;
 		}
@@ -245,7 +245,10 @@ class Unfolding {
 				if (ev.kind !== "index") return;
 				const item = value[ev.index];
 				if (item !== undefined)
-					sum = addUnordered(sum, finish(mix(ev.index, this.of(item, below))));
+					sum = addUnordered(
+						sum,
+						finish(mix(ev.index, this.#child(item, below))),
+					);
 			},
 			hasArrayIndex,
 		);
@@ -288,5 +291,5 @@ class Unfolding {
 export function hash(value: unknown): number {
 	if (typeof value !== "object" || value === null)
 		return finish(memberHash(value));
-	return finish(new Unfolding().of(value, UNFOLD_DEPTH));
+	return finish(new Unfolding().object(value, UNFOLD_DEPTH));
 }
