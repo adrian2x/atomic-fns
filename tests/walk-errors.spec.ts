@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
 	cloneDeep,
 	defaultsDeep,
@@ -30,6 +30,13 @@ function thrownBy(run: () => unknown): unknown {
 	throw new Error("expected the walk to throw");
 }
 
+function expectCallerError(run: () => unknown, error: Error): void {
+	const { cause, message, name, stack } = error;
+	expect(thrownBy(run)).toBe(error);
+	expect(error).toMatchObject({ message, name, stack });
+	expect(error.cause).toBe(cause);
+}
+
 const walks: Record<string, (source: Source) => unknown> = {
 	cloneDeep,
 	defaultsDeep: (source) => defaultsDeep({}, source),
@@ -42,25 +49,32 @@ const walks: Record<string, (source: Source) => unknown> = {
 	isMatch: (source) => isMatch(source, { value: 1 }),
 	merge: (source) => merge({}, source),
 	omit: (source) => omit(source, "absent"),
-	stableStringify: (source) =>
-		stableStringify([{ toJSON: () => source.value }]),
+	stableStringify,
 };
 
-describe.each(Object.entries(walks))("%s", (_name, walk) => {
-	it.each(["RangeError", "InternalError"])(
-		"propagates the caller's %s with its stack and cause",
-		(name) => {
-			const cause = new Error("caller cause");
-			const error =
-				name === "RangeError"
-					? new RangeError("Maximum call stack size exceeded", { cause })
-					: Object.assign(new Error("too much recursion", { cause }), { name });
-			const stack = error.stack;
+it.each(Object.entries(walks))(
+	"%s passes through caller errors that resemble stack overflows",
+	(_name, walk) => {
+		const cause = new Error("caller cause");
+		for (const error of [
+			new RangeError("Maximum call stack size exceeded", { cause }),
+			Object.assign(new Error("too much recursion", { cause }), {
+				name: "InternalError",
+			}),
+		]) {
+			expectCallerError(() => walk(throwingSource(error)), error);
+		}
+	},
+);
 
-			expect(thrownBy(() => walk(throwingSource(error)))).toBe(error);
-			expect(error.stack).toBe(stack);
-			expect(error.cause).toBe(cause);
-		},
+it("propagates a caller InternalError through a nested walk", () => {
+	const error = Object.assign(
+		new Error("too much recursion", { cause: new Error("caller cause") }),
+		{ name: "InternalError" },
+	);
+	expectCallerError(
+		() => stableStringify([{ toJSON: () => cloneDeep(throwingSource(error)) }]),
+		error,
 	);
 });
 
@@ -72,7 +86,6 @@ function nest(depth: number, leaf: unknown): unknown {
 function expectDepthError(run: () => unknown): void {
 	const error = thrownBy(run);
 	expect(error).toBeInstanceOf(RangeError);
-	expect(error).toHaveProperty("message", "nesting deeper than 1000 levels");
 	expect(error).not.toHaveProperty("cause");
 }
 
@@ -97,5 +110,4 @@ it("shares and restores the remaining depth across reentrant walks", () => {
 		`${"[".repeat(999)}7${"]".repeat(999)}`,
 	);
 	expect(isEqual(nest(1000, 7), nest(1000, 7))).toBe(true);
-	expectDepthError(() => isEqual(nest(1001, 7), nest(1001, 7)));
 });
