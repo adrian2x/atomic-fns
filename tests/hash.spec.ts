@@ -266,6 +266,21 @@ it("stableStringify sorts keys recursively and follows JSON semantics", () => {
 		[{ rawJSON: "1e+002" }, '{"rawJSON":"1e+002"}'],
 	];
 	for (const [value, text] of cases) expect(stableStringify(value)).toBe(text);
+	const original = new Error("boom");
+	let caught: unknown;
+	try {
+		stableStringify({
+			nested: {
+				toJSON: () => {
+					throw original;
+				},
+			},
+		});
+	} catch (error) {
+		caught = error;
+	}
+	expect(caught).toBe(original);
+	expect(stableStringify({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
 	for (const value of [cycle, 1n, { n: 1n }, Object(1n)]) {
 		expect(() => stableStringify(value)).toThrow(TypeError);
 	}

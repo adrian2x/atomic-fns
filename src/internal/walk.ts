@@ -1,6 +1,6 @@
 /**
- * Depth and cycle guards shared by the deep walks (`isEqual`, `cloneDeep`, `merge`, `defaultsDeep`,
- * `omit`, `flattenObject`, `stableStringify`, `isMatch`, `matches`).
+ * Depth and cycle guards shared by the deep walks (`isEqual`, `merge`, `defaultsDeep`, `omit`,
+ * `flattenObject`, `stableStringify`, `isMatch`, `matches`).
  */
 
 /** Maximum nesting depth a walk follows before throwing. */
