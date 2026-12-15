@@ -52,8 +52,6 @@ export function assertPredicate(
 		states.push(snapshot(input));
 		if (shape === "custom-prototype" || shape === "null-rooted-prototype")
 			states.push(snapshot(Object.getPrototypeOf(input)));
-		if (input instanceof AggregateError)
-			states.push(snapshot(input.errors), snapshot(input.errors[0]));
 	}
 
 	for (let call = 0; call < repetitions; call++) {

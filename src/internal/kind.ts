@@ -3,8 +3,8 @@
  */
 
 import { nativeTag, typedArrayName, viewBytes } from "./intrinsics.ts";
+import { isError } from "./error.ts";
 import { isObjectPrototype } from "./objectPrototype.ts";
-import { isError } from "../is/isError.ts";
 import { isPlainObject } from "../is/isPlainObject.ts";
 
 export { unbox } from "./intrinsics.ts";

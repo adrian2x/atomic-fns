@@ -52,15 +52,20 @@ async function smokePage(page, url, path, isolated) {
 			if (crossOriginIsolated !== isolated)
 				throw new Error("Unexpected page isolation state");
 			await import(path);
-			const { isError } = await import("/dist/index.js");
+			const { hash, isEqual } = await import("/dist/index.js");
 			const frame = document.createElement("iframe");
 			document.body.append(frame);
 			try {
-				const exception = new frame.contentWindow.DOMException();
-				if (exception instanceof Object)
+				const { DOMException: ForeignDOMException } = frame.contentWindow;
+				const aborted = new ForeignDOMException("Aborted", "AbortError");
+				const matching = new ForeignDOMException("Aborted", "AbortError");
+				const cancelled = new ForeignDOMException("Cancelled", "AbortError");
+				if (aborted instanceof Object)
 					throw new Error("Expected a foreign DOMException");
-				if (isError(exception) !== true)
-					throw new Error("Expected isError(foreign DOMException) to be true");
+				if (!isEqual(aborted, matching) || hash(aborted) !== hash(matching))
+					throw new Error("Expected equal foreign DOMExceptions to match");
+				if (isEqual(aborted, cancelled))
+					throw new Error("Expected foreign DOMException messages to differ");
 			} finally {
 				frame.remove();
 			}

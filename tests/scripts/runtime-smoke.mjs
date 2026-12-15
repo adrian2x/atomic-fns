@@ -5,7 +5,6 @@ import {
 	fromHex,
 	hash,
 	isEqual,
-	isError,
 	SortedMap,
 	toBase64,
 	toHex,
@@ -45,10 +44,8 @@ const keyHash = hash(key);
 equal(keyHash, keyHash >>> 0);
 equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);
-equal(isError(new TypeError()), true);
 const aborted = new DOMException("Aborted", "AbortError");
 const matchingAbort = new DOMException("Aborted", "AbortError");
-equal(isError(aborted), true);
 equal(isEqual(aborted, matchingAbort), true);
 equal(hash(aborted), hash(matchingAbort));
 equal(isEqual(aborted, new DOMException("Cancelled", "AbortError")), false);
