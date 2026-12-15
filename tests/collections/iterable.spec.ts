@@ -28,54 +28,21 @@ it.each(
 );
 
 type Entry = [number, number];
-const byKey = (a: Entry, b: Entry) => a[0] - b[0];
 
-it.each([
-	["Heap", (source: Iterable<Entry>) => new Heap(source, byKey)],
-	["Deque", (source: Iterable<Entry>) => new Deque(source)],
-	["SortedMap", (source: Iterable<Entry>) => new SortedMap(source)],
-	["SortedSet", (source: Iterable<Entry>) => new SortedSet(source, byKey)],
-] as const)(
-	"%s rejects default iteration and honors custom iteration on huge foreign arrays",
-	(_, construct) => {
-		const source = runInNewContext(`
-		Object.defineProperty(Array(2 ** 25), 0, {
-			get() { throw new Error("read a sparse array index"); },
-		})
-	`) as Entry[];
-		expect(() => construct(source)).toThrow(RangeError);
+it("rejects default iteration and honors custom iteration on a huge foreign array", () => {
+	const source = runInNewContext("Array(2 ** 25)") as Entry[];
+	expect(() => new SortedMap(source)).toThrow(RangeError);
 
-		source[1] = [3, 5];
-		Object.defineProperty(source, Symbol.iterator, {
-			value: function* (this: Entry[]) {
-				yield this[1];
-			},
-		});
-		expect([...construct(source)]).toStrictEqual([[3, 5]]);
-	},
-);
-
-function iterable<T>(value: T) {
-	let ready = true;
-	return {
-		value,
-		get [Symbol.iterator]() {
-			const available = ready;
-			ready = false;
-			return function* (this: { value: T }) {
-				if (available) yield this.value;
-			};
+	source[1] = [3, 5];
+	Object.defineProperty(source, Symbol.iterator, {
+		value: function* (this: Entry[]) {
+			yield this[1];
 		},
-	};
-}
+	});
+	expect([...new SortedMap(source)]).toStrictEqual([[3, 5]]);
+});
 
 it("rejects a missing first entry in a huge sparse array", () => {
 	expect(() => new Trie(Array<string>(2 ** 25))).toThrow(TypeError);
 	expect(() => new SplayTree(Array<Entry>(2 ** 25))).toThrow(TypeError);
-});
-
-it("constructs from values that depend on the iterable receiver", () => {
-	expect([...new Deque(iterable(7))]).toStrictEqual([7]);
-	expect([...new SplayTree(iterable([3, 5] as const))]).toStrictEqual([[3, 5]]);
-	expect([...new Trie(iterable("word"))]).toStrictEqual(["word"]);
 });

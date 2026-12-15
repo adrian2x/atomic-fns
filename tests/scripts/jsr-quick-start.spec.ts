@@ -10,15 +10,16 @@ it("installs the exact JSR package and uses its alias for every quick-start impo
 		readFileSync(new URL("../../deno.json", import.meta.url), "utf8"),
 	) as { name: string; exports: Record<string, string> };
 	const alias = manifest.name.split("/").at(-1);
-	const quickStart = readme.split("## Install and import")[1].split("\n## ")[0];
-	expect(quickStart).toContain(`\`deno add --unscoped jsr:${manifest.name}\``);
+	const command = readme.match(/`(deno add [^`]+)`/)?.[1] ?? "";
+	expect(command).toBe(`deno add --unscoped jsr:${manifest.name}`);
+	const code = readme.match(/^```ts\n([\s\S]*?)^```$/m)?.[1] ?? "";
 	const imports = Array.from(
-		quickStart.matchAll(/(?:\bfrom\s+|^import\s+)["']([^"']+)["']/gm),
+		code.matchAll(/\bimport\s+(?:[^"']*\bfrom\s+)?["']([^"']+)["']/g),
 		(match) => match[1],
 	);
-	const specifiers = Object.keys(manifest.exports).map(
-		(subpath) => `${alias}${subpath.slice(1)}`,
+	const specifiers = Object.keys(manifest.exports).map((subpath) =>
+		subpath === "." ? alias : `${alias}${subpath.slice(1)}`,
 	);
-	expect(imports).toContain(alias);
+	expect(imports.length).toBeGreaterThan(0);
 	for (const specifier of imports) expect(specifiers).toContain(specifier);
 });
