@@ -1,330 +1,365 @@
-import vm from "node:vm";
-import { describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { FrozenSet } from "../src/collections/index.ts";
-import { cloneDeep, isEqual } from "../src/object/index.ts";
+import { cloneDeep } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
-const tag = Symbol("tag");
+const tag = Symbol("metadata");
 
-class MyArray extends Array<unknown> {}
-class MyMap extends Map<unknown, unknown> {}
-class MySet extends Set<unknown> {}
-class MyDate extends Date {}
-class MyRegExp extends RegExp {}
-class MyBuffer extends ArrayBuffer {}
-class MyShared extends SharedArrayBuffer {}
-class MyBytes extends Uint8Array {}
-class MyView extends DataView<ArrayBuffer> {}
+class List extends Array<number> {}
+class Index extends Map<number, string> {}
+class Day extends Date {}
+class Pattern extends RegExp {}
+class SharedPage extends SharedArrayBuffer {}
+class Bytes extends Uint8Array {}
+class View extends DataView<ArrayBuffer> {}
+class Amount extends Number {}
+class Label extends String {}
 
-/** A subclass instance of each copied kind. */
-const SUBCLASSED: ReadonlyArray<{
-	name: string;
-	make: () => object;
-	copiesStringKeys: boolean;
-}> = [
-	{ name: "Array", make: () => MyArray.from([1]), copiesStringKeys: true },
-	{ name: "Map", make: () => new MyMap([[1, 1]]), copiesStringKeys: true },
-	{ name: "Set", make: () => new MySet([1]), copiesStringKeys: true },
-	{ name: "Date", make: () => new MyDate(1), copiesStringKeys: true },
-	{
-		name: "RegExp",
-		make: () => new MyRegExp("a", "g"),
-		copiesStringKeys: true,
-	},
-	{ name: "ArrayBuffer", make: () => new MyBuffer(2), copiesStringKeys: true },
-	{
-		name: "SharedArrayBuffer",
-		make: () => new MyShared(2),
-		copiesStringKeys: true,
-	},
-	{ name: "Uint8Array", make: () => new MyBytes(2), copiesStringKeys: false },
-	{
-		name: "DataView",
-		make: () => new MyView(new ArrayBuffer(2)),
-		copiesStringKeys: false,
-	},
-	{
-		name: "Number",
-		make: () =>
-			Object.setPrototypeOf(Object(1), class extends Number {}.prototype),
-		copiesStringKeys: true,
-	},
-	{
-		name: "String",
-		make: () =>
-			Object.setPrototypeOf(Object("ab"), class extends String {}.prototype),
-		copiesStringKeys: false,
-	},
+const subclasses: [kind: string, value: object, copiesStrings: boolean][] = [
+	["Array", List.of(1), true],
+	["Map", new Index([[1, "one"]]), true],
+	["Set", new FrozenSet([{ id: 1 }]), true],
+	["Date", new Day(1), true],
+	["RegExp", new Pattern("a", "g"), true],
+	["SharedArrayBuffer", new SharedPage(2), true],
+	["Uint8Array", new Bytes(2), false],
+	["DataView", new View(new ArrayBuffer(2)), false],
+	["Number", new Amount(1), true],
+	["String", new Label("ab"), false],
 ];
 
+type StorageViews = {
+	storage: ArrayBuffer | SharedArrayBuffer;
+	bytes: Uint8Array;
+	view: DataView;
+};
+
+function expectIndependentStorage(copy: StorageViews, bytes: Uint8Array) {
+	expect(copy.bytes.buffer).toBe(copy.storage);
+	expect(copy.view.buffer).toBe(copy.storage);
+	expect([...new Uint8Array(copy.storage)]).toEqual([1, 2, 3, 4]);
+	expect([...copy.bytes]).toEqual([2, 3]);
+	expect([copy.view.byteOffset, copy.view.byteLength]).toEqual([2, 2]);
+	copy.view.setUint8(0, 9);
+	expect(copy.bytes[1]).toBe(9);
+	expect(bytes[1]).toBe(3);
+}
+
 describe("cloneDeep", () => {
-	it("copies plain objects and arrays all the way down", () => {
-		const src = { a: [{ b: 1 }], c: { d: "x" } };
+	it("passes primitives through and retains opaque values by identity", () => {
+		class Point {
+			x = 1;
+		}
+		const numbers = [5, -0, NaN, Infinity, 1n];
+		const primitives = [
+			undefined,
+			null,
+			false,
+			true,
+			"",
+			"😀",
+			tag,
+			...numbers,
+		];
+		for (const value of primitives) {
+			expect(cloneDeep(value)).toBe(value);
+		}
+		const opaque = [
+			new Point(),
+			new Error("e"),
+			Promise.resolve(1),
+			new WeakMap(),
+			new WeakSet(),
+			[1].values(),
+		];
+		const copy = cloneDeep(opaque);
+		for (const [index, value] of opaque.entries()) {
+			expect(cloneDeep(value)).toBe(value);
+			expect(copy[index]).toBe(value);
+		}
+	});
+
+	it("keeps a callback's identity and signature without calling it", () => {
+		let calls = 0;
+		const onChange = (id: number) => {
+			calls++;
+			return String(id);
+		};
+		const copy = cloneDeep({ onChange });
+		expectTypeOf(copy.onChange).toEqualTypeOf<typeof onChange>();
+		expect(copy.onChange).toBe(onChange);
+		expect(cloneDeep(onChange)).toBe(onChange);
+		expect(calls).toBe(0);
+	});
+
+	it("copies nested data once and keeps distinct equal records separate", () => {
+		const row = { id: 1 };
+		const tags = new Set<unknown>(["billing", row]);
+		tags.add(tags);
+		const src = {
+			when: new Date(0),
+			tags,
+			list: [row, { id: 1 }],
+			[tag]: row,
+		} as const;
+		Object.defineProperty(src, "hidden", { value: 1 });
+		Object.defineProperty(src, Symbol("hidden"), { value: 2 });
 		const copy = cloneDeep(src);
-		expect(copy).toEqual(src);
-		expect(copy.a).not.toBe(src.a);
-		expect(copy.a[0]).not.toBe(src.a[0]);
-		expect(copy.c).not.toBe(src.c);
+		expectTypeOf(copy).toEqualTypeOf<typeof src>();
+		expect(copy).not.toBe(src);
+		expect(Reflect.ownKeys(copy)).toEqual(["when", "tags", "list", tag]);
+		expect(copy.list).not.toBe(src.list);
+		expect(copy.list).toStrictEqual([{ id: 1 }, { id: 1 }]);
+		expect(copy.list[0]).not.toBe(row);
+		expect(copy.list[0]).not.toBe(copy.list[1]);
+		expect(copy[tag]).toBe(copy.list[0]);
+		expect(copy.when).not.toBe(src.when);
+		expect(copy.when.getTime()).toBe(0);
+		expect(copy.tags).not.toBe(src.tags);
+		expect(copy.tags.size).toBe(3);
+		const [label, item, self] = copy.tags;
+		expect(label).toBe("billing");
+		expect(item).toBe(copy.list[0]);
+		expect(self).toBe(copy.tags);
 	});
 
-	it("keeps a null prototype", () => {
-		const bare = Object.create(null) as Record<string, number>;
-		bare.a = 1;
-		expect(Object.getPrototypeOf(cloneDeep(bare))).toBeNull();
-	});
-
-	it("copies own enumerable symbol keys and skips non-enumerable ones", () => {
-		const sym = Symbol("s");
-		const hidden = Symbol("h");
-		const src: Record<symbol, unknown> = { [sym]: { v: 1 } };
-		Object.defineProperty(src, hidden, { value: 2, enumerable: false });
+	it("keeps sibling aliases and a child pointing back to its parent", () => {
+		const child: { parent?: object } = {};
+		const src = { left: child, right: child };
+		child.parent = src;
 		const copy = cloneDeep(src);
-		expect(copy[sym]).toEqual({ v: 1 });
-		expect(copy[sym]).not.toBe(src[sym]);
-		expect(hidden in copy).toBe(false);
+		expect(copy.left).not.toBe(child);
+		expect(copy.right).toBe(copy.left);
+		expect(copy.left.parent).toBe(copy);
 	});
 
-	it("copies Map values and keeps Map keys by identity", () => {
-		const key = { k: 1 };
-		const value = { v: 1 };
-		const copy = cloneDeep(new Map([[key, value]]));
-		expect(copy.has(key)).toBe(true);
-		expect(copy.get(key)).toEqual(value);
-		expect(copy.get(key)).not.toBe(value);
-	});
-
-	it("copies Set members, Dates, RegExps and boxed primitives", () => {
-		const member = { m: 1 };
-		const [copied] = cloneDeep(new Set([member]));
-		expect(copied).toEqual(member);
-		expect(copied).not.toBe(member);
-		const date = new Date(5);
-		expect(cloneDeep(date).getTime()).toBe(5);
-		expect(cloneDeep(date)).not.toBe(date);
-		const re = /a/gi;
-		re.exec("ba");
-		const reCopy = cloneDeep(re);
-		expect([reCopy.source, reCopy.flags, reCopy.lastIndex]).toStrictEqual([
-			"a",
-			"gi",
-			2,
+	it("retains Map keys and preserves cycles and order across containers", () => {
+		const key = { id: 1 };
+		const list: unknown[] = [key];
+		const members = new FrozenSet([key, list]);
+		const map = new Map<object | string, unknown>([
+			[key, key],
+			[list, members],
 		]);
-		expect(reCopy).not.toBe(re);
-		const boxed = cloneDeep(Object("str") as string);
-		expect(typeof boxed).toBe("object");
-		expect(String(boxed)).toBe("str");
+		map.set("self", map);
+		list.push(map, list);
+		const copy = cloneDeep({ map, key, list, members });
+		expect(copy.key).not.toBe(key);
+		expect(copy.key).toEqual({ id: 1 });
+		expect(copy.list).not.toBe(list);
+		expect(copy.list[0]).toBe(copy.key);
+		expect(copy.list[1]).toBe(copy.map);
+		expect(copy.list[2]).toBe(copy.list);
+		expect(copy.map).not.toBe(map);
+		expect(copy.map.size).toBe(3);
+		const keys = [...copy.map.keys()];
+		expect(keys[0]).toBe(key);
+		expect(keys[1]).toBe(list);
+		expect(keys[2]).toBe("self");
+		expect(copy.map.get(key)).toBe(copy.key);
+		expect(copy.map.get(list)).toBe(copy.members);
+		expect(copy.map.get("self")).toBe(copy.map);
+		expect(copy.members).not.toBe(members);
+		expect(copy.members).toBeInstanceOf(FrozenSet);
+		expect(copy.members.size).toBe(2);
+		const [first, second] = copy.members;
+		expect(first).toBe(copy.key);
+		expect(second).toBe(copy.list);
 	});
 
-	it("copies buffers and views, and views over one buffer share one copy", () => {
-		const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
-		const bytes = new Uint8Array(buffer, 1, 2);
-		const view = new DataView(buffer, 2, 2);
-		const copy = cloneDeep({ bytes, view });
-		expect(copy.bytes).not.toBe(bytes);
-		expect([...copy.bytes]).toEqual([2, 3]);
-		expect(copy.bytes.buffer).not.toBe(buffer);
-		expect(copy.view.buffer).toBe(copy.bytes.buffer);
-		expect(copy.view.getUint8(0)).toBe(3);
-		copy.bytes[0] = 9;
-		expect(new Uint8Array(buffer)[1]).toBe(2);
-		const floats = cloneDeep(new Float64Array([0.5]));
-		expect(floats).toBeInstanceOf(Float64Array);
-		expect(floats[0]).toBe(0.5);
+	it("keeps special names as own data on ordinary and null-prototype records", () => {
+		const data = JSON.parse(
+			'{"__proto__":{"id":1},"constructor":{"id":2},"prototype":{"id":3}}',
+		) as Record<string, object>;
+		const bare = Object.assign(Object.create(null) as typeof data, data);
+		for (const src of [data, bare]) {
+			src.self = src;
+			const copy = cloneDeep(src);
+			expect(Object.getPrototypeOf(copy)).toBe(Object.getPrototypeOf(src));
+			expect(copy.self).toBe(copy);
+			for (const key of ["__proto__", "constructor", "prototype"]) {
+				const field = Object.getOwnPropertyDescriptor(copy, key);
+				expect(field?.value).toEqual(src[key]);
+				expect(field?.value).not.toBe(src[key]);
+				expect(field?.enumerable).toBe(true);
+			}
+		}
 	});
 
-	it.each(SUBCLASSED)(
-		"keeps the prototype and own keys of a $name subclass",
-		({ make, copiesStringKeys }) => {
-			const src = make() as Record<PropertyKey, unknown>;
-			src[tag] = { t: 1 };
-			src.extra = { e: 1 };
+	it("distinguishes empty arrays, holes, hidden indices and explicit undefined", () => {
+		const item = { id: 1 };
+		const src = Object.assign(sparse(5, { 1: undefined, 3: item }), {
+			"01": item,
+		});
+		Object.defineProperty(src, 2, { value: "hidden" });
+		const copy = cloneDeep(src);
+		expect(copy.length).toBe(5);
+		expect(Reflect.ownKeys(copy)).toEqual(["1", "3", "length", "01"]);
+		expect(copy[1]).toBeUndefined();
+		expect(copy[3]).toEqual({ id: 1 });
+		expect(copy[3]).not.toBe(item);
+		expect(copy["01"]).toBe(copy[3]);
+		const empty: number[] = [];
+		const result = cloneDeep(empty);
+		expect(result).not.toBe(empty);
+		expect(result).toStrictEqual([]);
+	});
+
+	it.each(subclasses)(
+		"preserves %s subclasses and their supported own keys",
+		(_, value, copiesStrings) => {
+			const child = { id: 1 };
+			const src = Object.assign(value, { extra: child, [tag]: child });
 			const [copy, alias] = cloneDeep([src, src]);
 			expect(alias).toBe(copy);
 			expect(copy).not.toBe(src);
 			expect(Object.getPrototypeOf(copy)).toBe(Object.getPrototypeOf(src));
-			expect(copy[tag]).toEqual({ t: 1 });
-			expect(copy[tag]).not.toBe(src[tag]);
-			expect(copy.extra).toEqual(copiesStringKeys ? { e: 1 } : undefined);
+			expect(copy[tag]).toEqual({ id: 1 });
+			expect(copy[tag]).not.toBe(child);
+			expect(Object.getOwnPropertyDescriptor(copy, tag)?.enumerable).toBe(true);
+			expect(Object.hasOwn(copy, "extra")).toBe(copiesStrings);
+			if (copiesStrings) expect(copy.extra).toBe(copy[tag]);
 		},
 	);
 
-	it("copies a SharedArrayBuffer into a new SharedArrayBuffer", () => {
-		const shared = new SharedArrayBuffer(2);
-		new Uint8Array(shared)[1] = 7;
-		const copy = cloneDeep(shared);
-		expect(copy).not.toBe(shared);
-		expect(copy).toBeInstanceOf(SharedArrayBuffer);
-		expect([...new Uint8Array(copy)]).toEqual([0, 7]);
-	});
-
-	it("keeps a resizable buffer resizable", () => {
-		const buffer = new ArrayBuffer(2, { maxByteLength: 8 });
-		new Uint8Array(buffer)[0] = 3;
-		const copy = cloneDeep(buffer);
-		expect([copy.resizable, copy.maxByteLength, copy.byteLength]).toEqual([
-			true,
-			8,
-			2,
-		]);
-		copy.resize(8);
-		expect(buffer.byteLength).toBe(2);
-		expect(new Uint8Array(copy)[0]).toBe(3);
-	});
-
-	it("copies a buffer whose constructor would build a different one", () => {
+	it("copies native state without running subclass constructors", () => {
 		class Page extends ArrayBuffer {
+			#size: number;
 			constructor(options: { size: number }) {
 				super(options.size);
+				this.#size = options.size;
+			}
+			get size() {
+				return this.#size;
 			}
 		}
-		const page = new Page({ size: 8 });
-		new Uint8Array(page)[7] = 1;
-		const copy = cloneDeep(page);
+		const page = new Page({ size: 2 });
+		new Uint8Array(page)[1] = 7;
+		const metadata = { id: 1 };
+		const src = Object.assign(page, { extra: metadata, [tag]: metadata });
+		const [copy, alias] = cloneDeep([src, src]);
+		expect(alias).toBe(copy);
+		expect(copy).not.toBe(src);
 		expect(copy).toBeInstanceOf(Page);
-		expect(copy.byteLength).toBe(8);
-		expect(new Uint8Array(copy)[7]).toBe(1);
+		expect([...new Uint8Array(copy)]).toEqual([0, 7]);
+		expect(copy[tag]).toEqual({ id: 1 });
+		expect(copy[tag]).not.toBe(src[tag]);
+		expect(copy.extra).toBe(copy[tag]);
+		expect(() => copy.size).toThrow(TypeError);
 	});
 
-	it("copies a JSON __proto__ key as an own key, not as the prototype", () => {
-		const src = JSON.parse('{"__proto__":{"isAdmin":true}}') as Record<
-			string,
-			unknown
-		>;
-		const copy = cloneDeep(src);
-		expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
-		expect(copy.isAdmin).toBeUndefined();
-		expect(Object.getOwnPropertyDescriptor(copy, "__proto__")?.value).toEqual({
-			isAdmin: true,
-		});
-	});
-
-	it("preserves shared arrays and sets across containers", () => {
-		const list = ["x"];
-		const set = new Set(list);
-		const copy = cloneDeep({ list, set, nested: [list, set] });
-		expect(copy.nested[0]).toBe(copy.list);
-		expect(copy.nested[1]).toBe(copy.set);
-		expect(copy.list).not.toBe(list);
-		expect(copy.set).not.toBe(set);
-	});
-
-	it("keeps holes and extra own keys of an array", () => {
-		const arr = sparse(3, { 0: 1, 2: { x: 1 } });
-		(arr as unknown as Record<string, unknown>).extra = "e";
-		const copy = cloneDeep(arr);
-		expect(copy).toHaveLength(3);
-		expect(1 in copy).toBe(false);
-		expect(copy[2]).toEqual({ x: 1 });
-		expect((copy as unknown as Record<string, unknown>).extra).toBe("e");
-	});
-
-	it("keeps class instances, functions and errors by reference", () => {
-		class Point {
-			#x = 1;
-			get x(): number {
-				return this.#x;
-			}
+	it("preserves RegExp matching state and boxed primitive values", () => {
+		const pattern = /a/dgi;
+		pattern.lastIndex = 2;
+		const copy = cloneDeep(pattern);
+		expect(copy).not.toBe(pattern);
+		expect([copy.source, copy.flags, copy.lastIndex]).toEqual(["a", "dgi", 2]);
+		for (const value of [false, -0, "ab", 1n, tag]) {
+			const boxed = Object(value) as object;
+			const result = cloneDeep(boxed);
+			expect(result).not.toBe(boxed);
+			expect(typeof result).toBe("object");
+			expect(result.valueOf()).toBe(value);
 		}
-		const point = new Point();
-		const fn = (): number => 1;
-		const err = new Error("e");
-		const copy = cloneDeep({ point, fn, err });
-		expect(copy.point).toBe(point);
-		expect(copy.point.x).toBe(1);
-		expect(copy.fn).toBe(fn);
-		expect(copy.err).toBe(err);
 	});
 
-	it("keeps shared references shared and cycles cyclic", () => {
-		const shared = { s: 1 };
-		const node: Record<string, unknown> = { a: shared, b: shared };
-		node.self = node;
-		const copy = cloneDeep(node);
-		expect(copy.a).toBe(copy.b);
-		expect(copy.a).not.toBe(shared);
-		expect(copy.self).toBe(copy);
-		const map = new Map<string, unknown>();
-		map.set("me", map);
-		const mapCopy = cloneDeep(map);
-		expect(mapCopy.get("me")).toBe(mapCopy);
-	});
-
-	it("copies plain data from another realm with its own prototype", () => {
-		const foreign = vm.runInNewContext(
-			"({ list: [1, { a: 2 }], when: new Date(0) })",
-		) as {
-			list: unknown[];
+	it("keeps foreign prototypes and retains tagged records and class instances", () => {
+		const src = runInNewContext(`
+			const storage = new Uint8Array([1, 2, 3, 4]).buffer;
+			({
+				storage,
+				bytes: new Uint8Array(storage, 1, 2),
+				view: new DataView(storage, 2, 2),
+				list: [{ id: 1 }], when: new Date(5),
+				tagged: { [Symbol.toStringTag]: "Receipt" }, point: new (class Point {})(),
+				args: (function () { return arguments; })(1)
+			})`) as StorageViews & {
+			list: { id: number }[];
 			when: Date;
+			tagged: object;
+			point: object;
+			args: IArguments;
 		};
-		const copy = cloneDeep(foreign);
-		expect(copy.list).not.toBe(foreign.list);
-		expect(Object.getPrototypeOf(copy.list)).toBe(
-			Object.getPrototypeOf(foreign.list),
-		);
-		expect(copy.when.getTime()).toBe(0);
-		expect(isEqual(copy, foreign)).toBe(true);
+		const copy = cloneDeep(src);
+		for (const key of ["list", "when", "storage", "bytes", "view"] as const) {
+			expect(copy[key]).not.toBe(src[key]);
+			expect(Object.getPrototypeOf(copy[key])).toBe(
+				Object.getPrototypeOf(src[key]),
+			);
+		}
+		expect(Object.getPrototypeOf(copy)).toBe(Object.getPrototypeOf(src));
+		expect(copy.list[0].id).toBe(1);
+		expect(copy.list[0]).not.toBe(src.list[0]);
+		expect(copy.when.getTime()).toBe(5);
+		expectIndependentStorage(copy, src.bytes);
+		for (const key of ["tagged", "point", "args"] as const) {
+			expect(copy[key]).toBe(src[key]);
+		}
 	});
 
-	it("passes primitives through", () => {
-		for (const value of [
-			5,
-			-0,
-			NaN,
-			Infinity,
-			null,
-			undefined,
-			true,
-			"",
-			"😀",
-			1n,
-			Symbol("s"),
+	it("shares one independent buffer across overlapping views and a back-reference", () => {
+		for (const buffer of [new ArrayBuffer(4), new SharedArrayBuffer(4)]) {
+			new Uint8Array(buffer).set([1, 2, 3, 4]);
+			const bytes = new Uint8Array(buffer, 1, 2);
+			const view = new DataView(buffer, 2, 2);
+			const storage = Object.assign(buffer, { bytes });
+			const copy = cloneDeep({ bytes, view, storage });
+			expect(copy.storage).not.toBe(buffer);
+			expect(copy.storage.constructor).toBe(buffer.constructor);
+			expect(copy.storage.bytes).toBe(copy.bytes);
+			expectIndependentStorage(copy, bytes);
+		}
+	});
+
+	it("preserves typed array kinds and element values", () => {
+		for (const src of [
+			new Int8Array([-1]),
+			new Uint8ClampedArray([255]),
+			new Int16Array([-2]),
+			new Int32Array([-3]),
+			new Uint32Array([4]),
+			new Float16Array([0.5]),
+			new Float32Array([1.5]),
+			new Float64Array([2.5]),
+			new BigInt64Array([-1n]),
+			new BigUint64Array([2n]),
 		]) {
-			expect(cloneDeep(value)).toBe(value);
+			const copy = cloneDeep(src);
+			expect(copy.buffer).not.toBe(src.buffer);
+			expect(copy.constructor).toBe(src.constructor);
+			expect(copy[0]).toBe(src[0]);
 		}
 	});
-});
 
-describe("cloneDeep native state", () => {
-	it("snapshots tracking views over growable shared buffers at fixed lengths", () => {
-		const buffer = new SharedArrayBuffer(4, { maxByteLength: 12 });
-		const copy = cloneDeep({
-			bytes: new Uint16Array(buffer, 2),
-			view: new DataView(buffer, 1),
-		});
-		expect(copy.bytes.buffer).toBe(copy.view.buffer);
-		expect(copy.bytes.buffer.growable).toBe(true);
-		expect(copy.bytes.buffer.maxByteLength).toBe(12);
-		copy.bytes.buffer.grow(12);
-		expect([copy.bytes.byteOffset, copy.bytes.length]).toEqual([2, 1]);
-		expect([copy.view.byteOffset, copy.view.byteLength]).toEqual([1, 3]);
-		expect(buffer.byteLength).toBe(4);
-	});
-
-	it("keeps the original view offsets and lengths when the copy grows", () => {
-		const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
-		const copy = cloneDeep({
-			buffer,
-			tracking: new Uint16Array(buffer, 2),
-			fixed: new DataView(buffer, 2, 2),
-			empty: new DataView(buffer, 4, 0),
-		});
-		copy.buffer.resize(8);
-		for (const view of [copy.tracking, copy.fixed, copy.empty]) {
-			expect(view.buffer).toBe(copy.buffer);
+	it("fixes tracking and empty view lengths while preserving buffer growth", () => {
+		for (const buffer of [
+			new ArrayBuffer(4, { maxByteLength: 12 }),
+			new SharedArrayBuffer(4, { maxByteLength: 12 }),
+		]) {
+			const words = new Uint16Array(buffer, 2);
+			words[0] = 513;
+			const copy = cloneDeep({
+				buffer,
+				words,
+				view: new DataView(buffer, 1),
+				fixed: new DataView(buffer, 1, 2),
+				empty: new DataView(buffer, 4, 0),
+			});
+			expect(copy.buffer.constructor).toBe(buffer.constructor);
+			expect(copy.buffer.maxByteLength).toBe(12);
+			if (copy.buffer instanceof ArrayBuffer) copy.buffer.resize(12);
+			else copy.buffer.grow(12);
+			expect(buffer.byteLength).toBe(4);
+			expect(copy.words).toBeInstanceOf(Uint16Array);
+			expect(copy.words[0]).toBe(513);
+			for (const view of [copy.words, copy.view, copy.fixed, copy.empty]) {
+				expect(view.buffer).toBe(copy.buffer);
+			}
+			expect([copy.words.byteOffset, copy.words.length]).toEqual([2, 1]);
+			expect([copy.view.byteOffset, copy.view.byteLength]).toEqual([1, 3]);
+			expect([copy.fixed.byteOffset, copy.fixed.byteLength]).toEqual([1, 2]);
+			expect([copy.empty.byteOffset, copy.empty.byteLength]).toEqual([4, 0]);
 		}
-		expect([copy.tracking.byteOffset, copy.tracking.length]).toEqual([2, 1]);
-		expect([copy.fixed.byteOffset, copy.fixed.byteLength]).toEqual([2, 2]);
-		expect([copy.empty.byteOffset, copy.empty.byteLength]).toEqual([4, 0]);
-		expect(buffer.byteLength).toBe(4);
-	});
-
-	it("clones a FrozenSet with its entries and prototype", () => {
-		const value = { n: 1 };
-		const source = new FrozenSet([value]);
-		const copy = cloneDeep(source);
-		expect(copy).not.toBe(source);
-		expect(copy).toBeInstanceOf(FrozenSet);
-		expect([...copy]).toEqual([value]);
-		expect([...copy][0]).not.toBe(value);
 	});
 });
