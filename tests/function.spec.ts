@@ -11,6 +11,8 @@ import {
 	compose,
 	type Curried,
 	curry,
+	type DebounceOptions,
+	type Debounced,
 	debounce,
 	flow,
 	type LooseFunction,
@@ -18,6 +20,7 @@ import {
 	type Memoized,
 	memoize,
 	once,
+	type ThrottleOptions,
 	throttle,
 } from "../src/function/index.ts";
 
@@ -818,6 +821,222 @@ describe("throttle", () => {
 		vi.advanceTimersByTime(100);
 		expect(t.pending()).toBe(false);
 		expect(seen).toEqual([1, 2]);
+	});
+});
+
+describe("debounce and throttle signal", () => {
+	useFakeClock();
+
+	const wrappers: [string, typeof throttle][] = [
+		["debounce", debounce],
+		["throttle", throttle],
+	];
+
+	it.each(wrappers)(
+		"%s drops pending calls and stays disabled after abort",
+		(_, wrap) => {
+			const seen: number[] = [];
+			const controller = new AbortController();
+			const wrapped = wrap(
+				(x: number) => {
+					seen.push(x);
+					return x;
+				},
+				40,
+				{ leading: false },
+				controller.signal,
+			);
+			wrapped(1);
+			expect(wrapped.pending()).toBe(true);
+			controller.abort();
+			expect(wrapped.pending()).toBe(false);
+			expect(vi.getTimerCount()).toBe(0);
+			expect(wrapped(2)).toBeUndefined();
+			expect(wrapped.flush()).toBeUndefined();
+			vi.advanceTimersByTime(100);
+			expect(seen).toStrictEqual([]);
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
+
+	it.each(wrappers)("%s keeps the last result after abort", (_, wrap) => {
+		const controller = new AbortController();
+		const wrapped = wrap(
+			(x: number) => x * 10,
+			40,
+			{ leading: true },
+			controller.signal,
+		);
+		expect(wrapped(1)).toBe(10);
+		controller.abort();
+		expect(wrapped(2)).toBe(10);
+		expect(wrapped.flush()).toBe(10);
+	});
+
+	it.each(wrappers)("%s never runs with a pre-aborted signal", (_, wrap) => {
+		const fn = vi.fn((x: number) => x);
+		const wrapped = wrap(fn, 0, { leading: true }, AbortSignal.abort());
+		expect(wrapped(1)).toBeUndefined();
+		expect(wrapped.pending()).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		vi.runAllTimers();
+		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it.each(wrappers)(
+		"%s without a signal keeps working after cancel",
+		(_, wrap) => {
+			const fn = vi.fn((x: number) => x);
+			const wrapped = wrap(fn, 40, { leading: false }, undefined);
+			wrapped(1);
+			wrapped.cancel();
+			wrapped(2);
+			vi.advanceTimersByTime(40);
+			expect(fn.mock.calls).toStrictEqual([[2]]);
+		},
+	);
+
+	it.each(wrappers)("%s keeps the receiver with a signal", (_, wrap) => {
+		const seen: unknown[] = [];
+		const target = {
+			value: 7,
+			run: wrap(
+				function (this: { value: number }) {
+					seen.push(this.value);
+				},
+				40,
+				{ leading: false },
+				new AbortController().signal,
+			),
+		};
+		target.run();
+		vi.advanceTimersByTime(40);
+		expect(seen).toStrictEqual([7]);
+	});
+
+	it.each(wrappers)("%s old arity ignores extra option fields", (_, wrap) => {
+		const fn = vi.fn((x: number) => x);
+		const options = { leading: false, signal: AbortSignal.abort(), extra: 1 };
+		const wrapped = wrap(fn, 40, options);
+		wrapped(1);
+		vi.advanceTimersByTime(40);
+		expect(fn.mock.calls).toStrictEqual([[1]]);
+	});
+
+	it.each(wrappers)(
+		"%s rejects a signal that is not an AbortSignal",
+		(_, wrap) => {
+			const nop = (): undefined => undefined;
+			const fake = { aborted: false } as unknown as AbortSignal;
+			expect(() => wrap(nop, 40, {}, fake)).toThrowError(
+				new TypeError("signal must be an AbortSignal"),
+			);
+		},
+	);
+
+	it.each(wrappers)(
+		"%s aborts when an earlier listener stops propagation",
+		(_, wrap) => {
+			const fn = vi.fn((x: number) => x);
+			const controller = new AbortController();
+			controller.signal.addEventListener("abort", (event) => {
+				event.stopImmediatePropagation();
+			});
+			const wrapped = wrap(fn, 40, { leading: false }, controller.signal);
+			wrapped(1);
+			controller.abort();
+			expect(wrapped.pending()).toBe(false);
+			expect(vi.getTimerCount()).toBe(0);
+			vi.advanceTimersByTime(100);
+			expect(fn).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(wrappers)(
+		"%s reports aborted inside an abort listener registered before it",
+		(_, wrap) => {
+			const fn = vi.fn((x: number) => x);
+			const controller = new AbortController();
+			const inListener: unknown[] = [];
+			controller.signal.addEventListener("abort", () => {
+				inListener.push(wrapped.pending(), wrapped.flush());
+			});
+			const wrapped = wrap(fn, 40, { leading: false }, controller.signal);
+			wrapped(1);
+			controller.abort();
+			expect(inListener).toStrictEqual([false, undefined]);
+			vi.advanceTimersByTime(100);
+			expect(fn).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(wrappers)(
+		"%s listens for abort only while a call is pending",
+		(_, wrap) => {
+			const add = vi.spyOn(EventTarget.prototype, "addEventListener");
+			const remove = vi.spyOn(EventTarget.prototype, "removeEventListener");
+			try {
+				const wrapped = wrap(
+					(x: number) => x,
+					40,
+					{ leading: false },
+					new AbortController().signal,
+				);
+				expect(add).not.toHaveBeenCalled();
+				wrapped(1);
+				expect(add).toHaveBeenCalledTimes(1);
+				vi.advanceTimersByTime(40);
+				expect(remove).toHaveBeenCalledTimes(1);
+				wrapped(2);
+				wrapped.cancel();
+				expect(add).toHaveBeenCalledTimes(2);
+				expect(remove).toHaveBeenCalledTimes(2);
+			} finally {
+				add.mockRestore();
+				remove.mockRestore();
+			}
+		},
+	);
+
+	it.each(wrappers)(
+		"%s rejects an object that only inherits from AbortSignal",
+		(_, wrap) => {
+			const fake = Object.create(AbortSignal.prototype) as AbortSignal;
+			expect(() => wrap((): undefined => undefined, 40, {}, fake)).toThrowError(
+				new TypeError("signal must be an AbortSignal"),
+			);
+		},
+	);
+
+	it("types keep the old arity and options and add the signal arity", () => {
+		const nop = (x: number): string => String(x);
+		expectTypeOf(debounce(nop)).toEqualTypeOf<Debounced<typeof nop>>();
+		expectTypeOf(
+			debounce(nop, 1, { maxWait: 2 }, new AbortController().signal),
+		).toEqualTypeOf<Debounced<typeof nop>>();
+		expectTypeOf(
+			throttle(nop, 1, undefined, new AbortController().signal),
+		).toEqualTypeOf<Debounced<typeof nop>>();
+		expectTypeOf<keyof DebounceOptions>().toEqualTypeOf<
+			"leading" | "trailing" | "maxWait"
+		>();
+		expectTypeOf<keyof ThrottleOptions>().toEqualTypeOf<
+			"leading" | "trailing"
+		>();
+		expectTypeOf<Parameters<typeof debounce>>().toEqualTypeOf<
+			[
+				fn: (...args: never[]) => unknown,
+				wait?: number | null,
+				options?: DebounceOptions,
+			]
+		>();
+		expectTypeOf<Parameters<typeof throttle>>().toEqualTypeOf<
+			[
+				fn: (...args: never[]) => unknown,
+				wait?: number | null,
+				options?: ThrottleOptions,
+			]
+		>();
 	});
 });
 

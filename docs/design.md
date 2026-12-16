@@ -67,13 +67,13 @@ Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), 
 
 ### `atomic-fns/function`
 
-`debounce` (`leading`, `trailing`, `maxWait`) and `throttle` (`leading`, `trailing`), both supporting `cancel`, `flush` and `pending`; `memoize` (`resolver`, plus a replaceable `cache` with the `Map` interface); and `once`, `curry`, `flow` and `compose`.
+`debounce` (`leading`, `trailing`, `maxWait`) and `throttle` (`leading`, `trailing`), both supporting `cancel`, `flush` and `pending` and an optional fourth `AbortSignal` argument that disables the wrapper for good on abort; `memoize` (`resolver`, plus a replaceable `cache` with the `Map` interface); and `once`, `curry`, `flow` and `compose`.
 
 ### `atomic-fns/async`
 
 `sleep(ms, { signal })`, `timeout(promise, ms, { signal })` (rejects with a `DOMException` named `TimeoutError`, as `AbortSignal.timeout` does) and `retry(fn, { retries, minDelay, maxDelay, factor, jitter, signal, shouldRetry })`.
 
-When cancelled, `retry` rejects with the abort reason after an in-flight attempt or retry decision settles. Jitter scales the backoff by a factor from 0.5 up to 1, with floating-point rounding able to reach 1.
+When cancelled, `retry` rejects with the abort reason after an in-flight attempt or retry decision settles, and checks the signal before `shouldRetry` and the retry limit. Negative `minDelay` and `maxDelay` count as 0. Jitter scales the backoff by a factor from 0.5 up to 1, with floating-point rounding able to reach 1.
 
 ### `atomic-fns/string`
 

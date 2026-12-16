@@ -336,13 +336,68 @@ describe("retry", () => {
 		expect(shouldRetry).not.toHaveBeenCalled();
 	});
 
-	it("clamps a negative delay to 0", async () => {
+	it.each([
+		["work", "fulfills"],
+		["work", "rejects"],
+		["policy", "fulfills"],
+		["policy", "rejects"],
+	] as const)(
+		"waits for pending %s on abort when it %s",
+		async (stage, outcome) => {
+			const controller = new AbortController();
+			const reason = new Error("cancelled");
+			const pending = Promise.withResolvers<false>();
+			const workError = new Error("offline");
+			const work = vi.fn(() => {
+				if (stage === "work") return pending.promise;
+				throw workError;
+			});
+			const shouldRetry = vi.fn(() => pending.promise);
+			const result = retry(work, { signal: controller.signal, shouldRetry });
+			const settled = vi.fn();
+			void result.then(settled, settled);
+			await vi.advanceTimersByTimeAsync(0);
+			controller.abort(reason);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(settled).not.toHaveBeenCalled();
+			if (outcome === "rejects") pending.reject(new Error("late failure"));
+			else pending.resolve(false);
+			await expect(result).rejects.toBe(reason);
+			expect(work.mock.calls).toEqual([[1]]);
+			expect(shouldRetry.mock.calls).toEqual(
+				stage === "work" ? [] : [[workError, 1]],
+			);
+		},
+	);
+
+	it.each([
+		{ minDelay: -5 },
+		{ minDelay: -5, maxDelay: -1 },
+		{ minDelay: 0, maxDelay: -1 },
+	])("clamps negative delays to 0 (%o)", async (delays) => {
 		const { attempts, fn } = flaky(1);
-		const result = retry(fn, { minDelay: -5, jitter: false });
+		const result = retry(fn, { ...delays, jitter: false });
 		await vi.advanceTimersByTimeAsync(0);
 		await expect(result).resolves.toBe("ok 2");
 		expect(attempts).toEqual([1, 2]);
 	});
+
+	it.each([0, 3])(
+		"lets an abort right after a synchronous failure win over shouldRetry (retries=%i)",
+		async (retries) => {
+			const controller = new AbortController();
+			const shouldRetry = vi.fn(() => true);
+			const result = retry(
+				() => {
+					throw new Error("fail");
+				},
+				{ retries, signal: controller.signal, shouldRetry },
+			);
+			controller.abort("stop");
+			await expect(result).rejects.toBe("stop");
+			expect(shouldRetry).not.toHaveBeenCalled();
+		},
+	);
 
 	it("retries past the default limit with retries set to Infinity", async () => {
 		const { attempts, fn } = flaky(4);

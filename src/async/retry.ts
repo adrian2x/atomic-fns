@@ -33,14 +33,21 @@ export interface RetryOptions {
 	) => boolean | PromiseLike<boolean>;
 }
 
+const throwIfAborted = AbortSignal.prototype.throwIfAborted;
+
+function checkAbort(signal: AbortSignal | undefined): void {
+	if (signal != null) throwIfAborted.call(signal);
+}
+
 /**
  * Calls `fn` until it succeeds, waiting between attempts with exponential backoff:
  * `min(maxDelay, minDelay * factor ** (retry - 1))`, scaled by a factor from 0.5 to 1 when
  * `jitter` is enabled. Floating-point rounding can reach the upper endpoint. `fn` receives the
  * attempt number, starting at 1. After the last retry, or when `shouldRetry` returns `false`, the
  * promise rejects with the error `fn` threw. An aborted `signal` rejects with its `reason` during a
- * wait or once the running attempt or retry decision settles. Delays are checked as in
- * {@link sleep}: negative values clamp to 0.
+ * wait or once the running attempt or retry decision settles, before `shouldRetry` and the retry
+ * limit are consulted. A synchronous failure reaches `shouldRetry` on the next microtask, like a
+ * rejected promise. Delays are checked as in {@link sleep}: negative values clamp to 0.
  * @param fn The work to try; may return a value or a promise.
  * @param options Backoff, `signal` and `shouldRetry` options.
  * @returns A promise for the first successful result.
@@ -82,33 +89,52 @@ export function retry<T>(
 	const { signal, shouldRetry } = options;
 	if (shouldRetry !== undefined) assertFunction(shouldRetry, "shouldRetry");
 
-	const checkAbort = (): void => {
-		if (signal != null) AbortSignal.prototype.throwIfAborted.call(signal);
-	};
-
 	return (async () => {
 		let backoff = minDelay;
 		for (let attempt = 1; ; attempt++) {
-			checkAbort();
+			checkAbort(signal);
+			let failed = false;
+			let error: unknown;
+			let result: T | PromiseLike<T> | undefined;
 			try {
-				const value = await fn(attempt);
-				checkAbort();
-				return value;
-			} catch (error) {
-				checkAbort();
-				if (attempt > retries) throw error;
-				if (shouldRetry) {
-					try {
-						if (!(await shouldRetry(error, attempt))) throw error;
-					} finally {
-						checkAbort();
-					}
-				}
-				const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
-				await sleep(delay, { signal });
-				// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
-				backoff = Math.min(maxDelay, backoff * factor);
+				result = fn(attempt);
+			} catch (thrown) {
+				failed = true;
+				error = thrown;
 			}
+			if (failed) {
+				// Settles a synchronous failure one microtask later, like awaiting a rejected promise.
+				await undefined;
+			} else {
+				let value: T | undefined;
+				try {
+					value = await (result as T | PromiseLike<T>);
+				} catch (thrown) {
+					failed = true;
+					error = thrown;
+				}
+				if (!failed) {
+					checkAbort(signal);
+					return value as T;
+				}
+			}
+			checkAbort(signal);
+			if (attempt > retries) throw error;
+			if (shouldRetry) {
+				let decision: unknown;
+				try {
+					decision = await shouldRetry(error, attempt);
+				} catch (thrown) {
+					checkAbort(signal);
+					throw thrown;
+				}
+				checkAbort(signal);
+				if (!decision) throw error;
+			}
+			const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;
+			await sleep(delay, { signal });
+			// Grown one step at a time, so it stays capped instead of overflowing to Infinity or NaN.
+			backoff = Math.min(maxDelay, backoff * factor);
 		}
 	})();
 }
