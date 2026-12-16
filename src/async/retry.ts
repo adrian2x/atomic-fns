@@ -124,11 +124,9 @@ export function retry<T>(
 				let decision: unknown;
 				try {
 					decision = await shouldRetry(error, attempt);
-				} catch (thrown) {
+				} finally {
 					checkAbort(signal);
-					throw thrown;
 				}
-				checkAbort(signal);
 				if (!decision) throw error;
 			}
 			const delay = jitter ? backoff * (0.5 + Math.random() / 2) : backoff;

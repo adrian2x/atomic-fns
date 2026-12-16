@@ -219,13 +219,8 @@ export class LRUCache<K = unknown, V = unknown> {
 		thisArg?: unknown,
 	): void {
 		assertFunction(callback, "callback");
-		const pairs = snapshotPairs(this.state);
-		for (let i = 0; i < pairs.length; i++) {
-			const pair = pairs[i];
-			const key = pair[0];
-			const value = pair[1];
+		for (const [key, value] of snapshotPairs(this.state))
 			Reflect.apply(callback, thisArg, [value, key, this]);
-		}
 	}
 
 	/** Same as {@link entries}. */
