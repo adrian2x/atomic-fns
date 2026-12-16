@@ -225,6 +225,49 @@ it("matches retries after a getter re-enters the predicate and throws", () => {
 	expect(predicate(target)).toBe(true);
 });
 
+it("isMatch stops past the nesting limit", () => {
+	let shape: object = {};
+	let value: object = {};
+	for (let i = 1; i < 1000; i++) {
+		shape = { a: shape };
+		value = { a: value };
+	}
+	expect(isMatch(value, shape)).toBe(true);
+	expect(() => isMatch({ a: value }, { a: shape })).toThrowError(
+		new RangeError("nesting deeper than 1000 levels"),
+	);
+});
+
+it("isMatch stops past the step limit instead of running on", () => {
+	const neverPlaced = {};
+	const rows = [neverPlaced, ...Array.from({ length: 8300 }, () => [])];
+	const shapes = Array.from({ length: 8300 }, () => []);
+	expect(() => isMatch(rows, shapes)).toThrowError(
+		new RangeError("matching took more than 33554432 steps"),
+	);
+});
+
+it("matches counts undefined source values toward the step limit", () => {
+	const fillerCount = 8000;
+	const blankRow = Object.fromEntries(
+		Array.from({ length: 32 }, (_, i) => [`k${i}`, undefined]),
+	);
+	const neverPlaced = {};
+	const rows = [
+		neverPlaced,
+		...Array.from({ length: fillerCount }, () => []),
+		...Array.from({ length: 1024 }, () => ({ ...blankRow })),
+	];
+	const shapes = [
+		...Array.from({ length: fillerCount }, () => []),
+		...Array.from({ length: 64 }, () => ({ ...blankRow, missing: 1 })),
+	];
+	// Without the undefined fields this input takes 32689315 steps, under the 2 ** 25 limit.
+	expect(() => matches(shapes)(rows)).toThrowError(
+		new RangeError("matching took more than 33554432 steps"),
+	);
+});
+
 it("keeps the direct and curried match signatures", () => {
 	expectTypeOf(isMatch).toEqualTypeOf<
 		(obj: unknown, source: unknown) => boolean
