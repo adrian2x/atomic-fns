@@ -11,11 +11,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Decimal as DecimalType } from "../src/decimal/decimal.ts";
-import {
-	cachedDigits,
-	pow10CacheExports,
-	type Pow10Module,
-} from "../tests/decimal/pow10-cache.ts";
+
+// Expose the caches only in the benchmark's temporary copies.
+const pow10CacheExports = `
+export {
+	POW10_TABLE as linearCache,
+	POW10_BLOCK_TABLE as blockCache,
+	POW10_SQUARE_TABLE as squareCache,
+};
+`;
+
+type Pow10Module = typeof import("../src/decimal/internal/pow10.ts") & {
+	linearCache: readonly bigint[];
+	blockCache: readonly bigint[];
+	squareCache: readonly bigint[];
+};
+
+function cachedDigits({
+	linearCache,
+	blockCache,
+	squareCache,
+}: Pow10Module): number {
+	let total = 0;
+	for (const table of [linearCache, blockCache, squareCache]) {
+		for (const power of table) total += power.toString().length;
+	}
+	return total;
+}
 
 type Modules = {
 	Decimal: typeof DecimalType;

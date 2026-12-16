@@ -81,60 +81,45 @@ function fixture(
 	}
 }
 
-test("packed consumer rejects a missing aliased type-only export", () => {
+test("packed consumer reports each missing type at the root and on subpaths", () => {
+	// One broken package, with a distinct diagnostic for each lost declaration.
 	fixture(
 		{
-			"src/index.ts":
-				'export { type Hidden as Public, count } from "./impl.ts";',
-			"src/impl.ts": "export type Hidden = 1; export const count = 1;",
-			"dist/index.js": "export const count = 1;",
-			"dist/index.d.ts": "export declare const count: 1;",
-		},
-		(run) => {
-			const result = run("consumer");
-			expect(result.status).toBe(1);
-			expect(result.stdout).toMatch(/has no exported member 'Public'/);
-		},
-	);
-});
-
-test("packed consumer rejects loss of the type side of a merged alias", () => {
-	fixture(
-		{
-			"src/index.ts":
-				'export { merged as First, merged as Public } from "./impl.ts";',
-			"src/impl.ts":
-				"export const merged = 1; export interface merged<T> { value: T }",
-			"dist/index.js": "export const First = 1; export const Public = 1;",
-			"dist/index.d.ts":
-				"export declare const First: 1; export interface First<T> { value: T } export declare const Public: 1;",
-		},
-		(run) => {
-			const result = run("consumer");
-			expect(result.status).toBe(1);
-			expect(result.stdout).toMatch(
-				/Namespace .* has no exported member 'Public'/,
-			);
-		},
-	);
-});
-
-test("packed consumer rejects a type missing only from a subpath", () => {
-	fixture(
-		{
-			"src/index.ts": 'export { count, type Public } from "./subpath.ts";',
-			"src/subpath.ts": "export const count = 1; export type Public = 1;",
-			"dist/index.js": "export const count = 1;",
-			"dist/index.d.ts":
-				"export declare const count: 1; export type Public = 1;",
+			"src/index.ts": `
+				export { type Hidden as Public, merged as First, merged as Second } from "./impl.ts";
+				export { count, type SubpathOnly } from "./subpath.ts";
+				export namespace NS { export type Inner = 1; export const value = 2; }
+				export namespace Nested { export type Member = 1; export const value = 2; }
+			`,
+			"src/impl.ts": `
+				export type Hidden = 1;
+				export const merged = 1;
+				export interface merged<T> { value: T }
+			`,
+			"src/subpath.ts": "export const count = 1; export type SubpathOnly = 1;",
+			"dist/index.js": `
+				export const First = 1, Second = 1, count = 1;
+				export const NS = { value: 2 }, Nested = { value: 2 };
+			`,
+			"dist/index.d.ts": `
+				export declare const First: 1;
+				export interface First<T> { value: T }
+				export declare const Second: 1, count: 1;
+				export type SubpathOnly = 1;
+				export declare const NS: { value: number };
+				export declare namespace Nested { const value: number; }
+			`,
 			"dist/subpath.js": "export const count = 1;",
 			"dist/subpath.d.ts": "export declare const count: 1;",
 		},
 		(run) => {
 			const result = run("consumer");
 			expect(result.status).toBe(1);
+			for (const missing of ["Public", "Second", "NS", "Member"]) {
+				expect(result.stdout).toContain(`has no exported member '${missing}'`);
+			}
 			expect(result.stdout).toMatch(
-				/Namespace .*public-api-fixture\/(?:dist\/)?subpath.* has no exported member 'Public'/,
+				/Namespace .*public-api-fixture\/(?:dist\/)?subpath.* has no exported member 'SubpathOnly'/,
 			);
 		},
 		{ ".": "index", "./subpath": "subpath" },
@@ -159,55 +144,19 @@ test("packed consumer accepts an intact namespace", () => {
 	);
 });
 
-test.each([
-	["NS", "export declare const NS: { value: number };"],
-	["Member", "export declare namespace NS { const value: number; }"],
-])(
-	"packed consumer rejects a missing namespace type segment %s",
-	(missing, packed) => {
-		fixture(
-			{
-				"src/index.ts":
-					"export namespace NS { export type Member = 1; export const value = 2; }",
-				"dist/index.js": "export const NS = { value: 2 };",
-				"dist/index.d.ts": packed,
-			},
-			(run) => {
-				const result = run("consumer");
-				expect(result.status).toBe(1);
-				expect(result.stdout).toContain(`has no exported member '${missing}'`);
-			},
-		);
-	},
-);
-
-test("strict docs rejects an empty rendered example", () => {
-	// Deno renders U+FEFF as example text. JavaScript trim treats it as whitespace.
-	fixture(
-		{
-			"src/index.ts": `/** @module */
-/**
- * A public type.
- * @example \uFEFF
- */
-export type Empty = number;`,
-		},
-		(run) => {
-			const result = run("docs", "--examples");
-			expect(result.status).toBe(1);
-			expect(result.stderr).toContain("src/index.ts: Empty");
-		},
-	);
-});
-
-test("docs:lint rejects a rendered alias and a type missing their examples", () => {
+test("docs:lint rejects missing and blank examples on rendered exports", () => {
 	fixture(
 		{
 			"biome.json": readFileSync(join(root, "biome.json"), "utf8"),
 			"README.md": "",
 			"docs/design.md": "",
 			"src/index.ts": `/** @module */
-export { answer, answer as otherName, type Missing } from "./impl.ts";`,
+export { answer, answer as otherName, type Missing } from "./impl.ts";
+/**
+ * A public type.
+ * @example \uFEFF
+ */
+export type Empty = number;`,
 			"src/impl.ts": `/**
  * The answer.
  * @example
@@ -228,6 +177,8 @@ export type Missing = number;`,
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain("src/index.ts: otherName");
 			expect(result.stderr).toContain("src/index.ts: Missing");
+			// Deno renders U+FEFF as example text. JavaScript trims it.
+			expect(result.stderr).toContain("src/index.ts: Empty");
 			expect(result.stderr).not.toContain("src/index.ts: answer");
 		},
 	);

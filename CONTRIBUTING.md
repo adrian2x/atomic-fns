@@ -23,7 +23,8 @@ npm ci --ignore-scripts
 npm test -- tests/array.spec.ts
 ```
 
-For other changes, substitute the relevant spec in [tests/](tests/).
+For other unit tests, substitute the relevant spec in [tests/](tests/).
+For scripts, release checks and README checks, use `npm run test:tooling`.
 
 ## Before review
 

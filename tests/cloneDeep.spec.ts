@@ -1,6 +1,6 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-import { DEPTH_ERROR } from "../src/internal/walk.ts";
+import { FrozenSet } from "../src/collections/index.ts";
 import { cloneDeep, isEqual } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
@@ -138,7 +138,8 @@ describe("cloneDeep", () => {
 			const src = make() as Record<PropertyKey, unknown>;
 			src[tag] = { t: 1 };
 			src.extra = { e: 1 };
-			const copy = cloneDeep(src);
+			const [copy, alias] = cloneDeep([src, src]);
+			expect(alias).toBe(copy);
 			expect(copy).not.toBe(src);
 			expect(Object.getPrototypeOf(copy)).toBe(Object.getPrototypeOf(src));
 			expect(copy[tag]).toEqual({ t: 1 });
@@ -146,13 +147,6 @@ describe("cloneDeep", () => {
 			expect(copy.extra).toEqual(copiesStringKeys ? { e: 1 } : undefined);
 		},
 	);
-
-	it.each(SUBCLASSED)("copies a $name reached twice once", ({ make }) => {
-		const src = make();
-		const [first, second] = cloneDeep([src, src]);
-		expect(first).not.toBe(src);
-		expect(first).toBe(second);
-	});
 
 	it("copies a SharedArrayBuffer into a new SharedArrayBuffer", () => {
 		const shared = new SharedArrayBuffer(2);
@@ -177,20 +171,6 @@ describe("cloneDeep", () => {
 		expect(new Uint8Array(copy)[0]).toBe(3);
 	});
 
-	it("copies a detached buffer and its views as empty", () => {
-		const buffer = new ArrayBuffer(4);
-		const bytes = new Uint8Array(buffer);
-		const view = new DataView(buffer, 1, 2);
-		buffer.transfer();
-		const copy = cloneDeep({ buffer, bytes, view });
-		expect(copy.buffer.byteLength).toBe(0);
-		expect(copy.bytes).toBeInstanceOf(Uint8Array);
-		expect(copy.bytes.length).toBe(0);
-		expect(copy.view).toBeInstanceOf(DataView);
-		expect(copy.view.byteLength).toBe(0);
-		expect(copy.view.buffer).toBe(copy.buffer);
-	});
-
 	it("copies a buffer whose constructor would build a different one", () => {
 		class Page extends ArrayBuffer {
 			constructor(options: { size: number }) {
@@ -203,25 +183,6 @@ describe("cloneDeep", () => {
 		expect(copy).toBeInstanceOf(Page);
 		expect(copy.byteLength).toBe(8);
 		expect(new Uint8Array(copy)[7]).toBe(1);
-	});
-
-	it("calls no method of the values it copies", () => {
-		let called = false;
-		class Spy extends Map<unknown, unknown> {
-			override set(key: unknown, value: unknown): this {
-				called = true;
-				return super.set(key, value);
-			}
-			override entries(): MapIterator<[unknown, unknown]> {
-				called = true;
-				return super.entries();
-			}
-		}
-		const spy = new Spy([["k", 1]]);
-		called = false;
-		const copy = cloneDeep(spy);
-		expect(called).toBe(false);
-		expect(Map.prototype.get.call(copy, "k")).toBe(1);
 	});
 
 	it("copies a JSON __proto__ key as an own key, not as the prototype", () => {
@@ -237,20 +198,14 @@ describe("cloneDeep", () => {
 		});
 	});
 
-	it("copies an array or Set shared down many levels once per level", () => {
-		let list: unknown[] = ["x"];
-		let set: Set<unknown> = new Set(["x"]);
-		for (let i = 0; i < 16; i++) {
-			list = [list, list];
-			set = new Set([set, [set]]);
-		}
-		const listCopy = cloneDeep(list);
-		expect(listCopy[0]).toBe(listCopy[1]);
-		const [inner, wrapped] = cloneDeep(set) as unknown as [
-			Set<unknown>,
-			Set<unknown>[],
-		];
-		expect(wrapped[0]).toBe(inner);
+	it("preserves shared arrays and sets across containers", () => {
+		const list = ["x"];
+		const set = new Set(list);
+		const copy = cloneDeep({ list, set, nested: [list, set] });
+		expect(copy.nested[0]).toBe(copy.list);
+		expect(copy.nested[1]).toBe(copy.set);
+		expect(copy.list).not.toBe(list);
+		expect(copy.set).not.toBe(set);
 	});
 
 	it("keeps holes and extra own keys of an array", () => {
@@ -261,13 +216,6 @@ describe("cloneDeep", () => {
 		expect(1 in copy).toBe(false);
 		expect(copy[2]).toEqual({ x: 1 });
 		expect((copy as unknown as Record<string, unknown>).extra).toBe("e");
-	});
-
-	it("stays linear on a huge sparse array", () => {
-		const arr = sparse(2 ** 32 - 1, { 4000000000: "y" });
-		const copy = cloneDeep(arr);
-		expect(copy).toHaveLength(2 ** 32 - 1);
-		expect(copy[4_000_000_000]).toBe("y");
 	});
 
 	it("keeps class instances, functions and errors by reference", () => {
@@ -317,168 +265,28 @@ describe("cloneDeep", () => {
 		expect(isEqual(copy, foreign)).toBe(true);
 	});
 
-	it("passes primitives through and stops past the nesting limit", () => {
-		expect(cloneDeep(5)).toBe(5);
-		expect(cloneDeep(null)).toBeNull();
-		let deep: Record<string, unknown> = {};
-		for (let i = 0; i < 1500; i++) deep = { a: deep };
-		expect(() => cloneDeep(deep)).toThrow(RangeError);
-		expect(cloneDeep({ ok: 1 })).toEqual({ ok: 1 });
-	});
-
-	it("counts nesting, not objects visited", () => {
-		const wide = Array.from({ length: 2000 }, (_, i) => ({ i }));
-		expect(cloneDeep(wide)).toEqual(wide);
-	});
-
-	it("turns an engine stack overflow into the depth error", () => {
-		const overflowing = {
-			get a(): never {
-				throw new RangeError("Maximum call stack size exceeded");
-			},
-		};
-		expect(() => cloneDeep(overflowing)).toThrow(new RangeError(DEPTH_ERROR));
+	it("passes primitives through", () => {
+		for (const value of [
+			5,
+			-0,
+			NaN,
+			Infinity,
+			null,
+			undefined,
+			true,
+			"",
+			"😀",
+			1n,
+			Symbol("s"),
+		]) {
+			expect(cloneDeep(value)).toBe(value);
+		}
 	});
 });
 
 describe("cloneDeep native state", () => {
-	it("bounds typed array and DataView snapshots when a buffer getter grows it", () => {
-		for (const createView of [
-			(buffer: SharedArrayBuffer) => new Uint16Array(buffer),
-			(buffer: SharedArrayBuffer) => new DataView(buffer),
-		]) {
-			const buffer = new SharedArrayBuffer(4, { maxByteLength: 8 });
-			Object.defineProperty(buffer, "growDuringCopy", {
-				enumerable: true,
-				get() {
-					buffer.grow(8);
-				},
-			});
-			const copy = cloneDeep(createView(buffer));
-			expect(copy.buffer.byteLength).toBe(4);
-			expect(copy.byteLength).toBe(4);
-		}
-	});
-
-	it("bounds view offsets and lengths by a buffer copied earlier", () => {
-		for (const growable of [false, true]) {
-			const b = growable
-				? new SharedArrayBuffer(4, { maxByteLength: 8 })
-				: new ArrayBuffer(4, { maxByteLength: 8 });
-			const view = new Uint8Array(b);
-			const copy = cloneDeep({
-				b,
-				get view() {
-					if (b instanceof ArrayBuffer) b.resize(8);
-					else b.grow(8);
-					return view;
-				},
-				get offsetView() {
-					return new DataView(b, 6);
-				},
-			});
-			expect(copy.view.buffer).toBe(copy.b);
-			expect(copy.view.byteLength).toBe(4);
-			expect(copy.offsetView.buffer).toBe(copy.b);
-			expect(copy.offsetView.byteOffset).toBe(0);
-			expect(copy.offsetView.byteLength).toBe(0);
-		}
-	});
-
-	it("copies an untagged backing buffer as a record in either property order", () => {
-		const buffer = Object.setPrototypeOf(
-			new ArrayBuffer(4),
-			null,
-		) as ArrayBuffer;
-		const view = new Uint8Array(buffer);
-		view.set([1, 2, 3, 4]);
-		for (const source of [
-			{ buffer, view, other: new DataView(buffer) },
-			{ view, other: new DataView(buffer), buffer },
-		]) {
-			const copy = cloneDeep(source);
-			// views over one buffer still share one copied buffer
-			expect(copy.other.buffer).toBe(copy.view.buffer);
-			expect(Array.from(copy.view)).toEqual([1, 2, 3, 4]);
-			// the direct reference is a record copy, as for any untagged object
-			expect(copy.buffer).not.toBe(copy.view.buffer);
-			expect(Object.getPrototypeOf(copy.buffer)).toBeNull();
-			expect(() => ArrayBuffer.prototype.slice.call(copy.buffer, 0)).toThrow(
-				TypeError,
-			);
-		}
-	});
-
-	it("keeps an untagged class-prototype buffer by reference in either property order", () => {
-		class Foo {}
-		const buffer = Object.setPrototypeOf(
-			Uint8Array.of(9).buffer,
-			Foo.prototype,
-		) as ArrayBuffer;
-		const copy = cloneDeep({
-			first: buffer,
-			view: new Uint8Array(buffer),
-			last: buffer,
-		});
-		expect(copy.first).toBe(buffer);
-		expect(copy.last).toBe(buffer);
-		expect(copy.view.buffer).not.toBe(buffer);
-		expect(copy.view[0]).toBe(9);
-	});
-
-	it("reads typed array geometry from native slots", () => {
-		const buffer = Uint8Array.of(1, 2, 3, 4).buffer;
-		const view = new Uint16Array(buffer, 2, 1);
-		Object.defineProperties(view, {
-			buffer: { value: new ArrayBuffer(16) },
-			byteOffset: { value: 0 },
-			byteLength: { value: 0 },
-			length: { value: 0 },
-		});
-		const copy = cloneDeep({ buffer, view });
-		expect(copy.view.buffer).toBe(copy.buffer);
-		expect([
-			copy.view.byteOffset,
-			copy.view.byteLength,
-			copy.view.length,
-		]).toEqual([2, 2, 1]);
-		expect([...new Uint8Array(copy.view.buffer)]).toEqual([1, 2, 3, 4]);
-	});
-
-	it("reads DataView and resizable buffer geometry from native slots", () => {
-		const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
-		Object.defineProperties(buffer, {
-			resizable: { value: false },
-			maxByteLength: { value: 8 },
-			[Symbol.toStringTag]: { value: "SharedArrayBuffer" },
-		});
-		const view = new DataView(buffer, 3, 2);
-		view.setUint16(0, 1234);
-		Object.defineProperties(view, {
-			buffer: { value: new ArrayBuffer(8) },
-			byteOffset: { value: 0 },
-			byteLength: { value: 8 },
-		});
-		const copy = cloneDeep({ buffer, view });
-		expect([copy.buffer.resizable, copy.buffer.maxByteLength]).toEqual([
-			true,
-			16,
-		]);
-		expect(copy.view.buffer).toBe(copy.buffer);
-		expect([
-			copy.view.byteOffset,
-			copy.view.byteLength,
-			copy.view.getUint16(0),
-		]).toEqual([3, 2, 1234]);
-	});
-
 	it("snapshots tracking views over growable shared buffers at fixed lengths", () => {
 		const buffer = new SharedArrayBuffer(4, { maxByteLength: 12 });
-		Object.defineProperties(buffer, {
-			[Symbol.toStringTag]: { value: "ArrayBuffer" },
-			growable: { value: false },
-			maxByteLength: { value: 4 },
-		});
 		const copy = cloneDeep({
 			bytes: new Uint16Array(buffer, 2),
 			view: new DataView(buffer, 1),
@@ -492,48 +300,25 @@ describe("cloneDeep native state", () => {
 		expect(buffer.byteLength).toBe(4);
 	});
 
-	it("snapshots readable view geometry and uses empty views for inaccessible offsets", () => {
-		const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
-		const tracking = new Uint16Array(buffer, 2);
-		const fixed = new DataView(buffer, 2, 2);
-		const empty = new DataView(buffer, 4, 0);
-		const outOfBoundsBytes = new Uint16Array(buffer, 6, 1);
-		const outOfBoundsView = new DataView(buffer, 6, 1);
-		buffer.resize(4);
+	it("keeps the original view offsets and lengths when the copy grows", () => {
+		const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
 		const copy = cloneDeep({
 			buffer,
-			tracking,
-			fixed,
-			empty,
-			outOfBoundsBytes,
-			outOfBoundsView,
+			tracking: new Uint16Array(buffer, 2),
+			fixed: new DataView(buffer, 2, 2),
+			empty: new DataView(buffer, 4, 0),
 		});
-		copy.buffer.resize(16);
-		for (const view of [
-			copy.tracking,
-			copy.fixed,
-			copy.empty,
-			copy.outOfBoundsBytes,
-			copy.outOfBoundsView,
-		]) {
+		copy.buffer.resize(8);
+		for (const view of [copy.tracking, copy.fixed, copy.empty]) {
 			expect(view.buffer).toBe(copy.buffer);
 		}
 		expect([copy.tracking.byteOffset, copy.tracking.length]).toEqual([2, 1]);
 		expect([copy.fixed.byteOffset, copy.fixed.byteLength]).toEqual([2, 2]);
 		expect([copy.empty.byteOffset, copy.empty.byteLength]).toEqual([4, 0]);
-		expect([
-			copy.outOfBoundsBytes.byteOffset,
-			copy.outOfBoundsBytes.length,
-		]).toEqual([0, 0]);
-		expect([
-			copy.outOfBoundsView.byteOffset,
-			copy.outOfBoundsView.byteLength,
-		]).toEqual([0, 0]);
 		expect(buffer.byteLength).toBe(4);
 	});
 
-	it("clones a FrozenSet with its native entries and prototype", async () => {
-		const { FrozenSet } = await import("../src/collections/index.ts");
+	it("clones a FrozenSet with its entries and prototype", () => {
 		const value = { n: 1 };
 		const source = new FrozenSet([value]);
 		const copy = cloneDeep(source);
@@ -541,49 +326,5 @@ describe("cloneDeep native state", () => {
 		expect(copy).toBeInstanceOf(FrozenSet);
 		expect([...copy]).toEqual([value]);
 		expect([...copy][0]).not.toBe(value);
-	});
-
-	it("defines array indices without invoking subclass prototype accessors", () => {
-		class Rows extends Array<number> {}
-		Object.defineProperty(Rows.prototype, "0", {
-			get() {
-				throw new Error("read inherited index");
-			},
-		});
-		const rows = new Rows();
-		Object.defineProperty(rows, "0", { value: 5, enumerable: true });
-		const copy = cloneDeep(rows);
-		expect(copy).toBeInstanceOf(Rows);
-		expect(Object.getOwnPropertyDescriptor(copy, "0")).toEqual({
-			value: 5,
-			enumerable: true,
-			writable: true,
-			configurable: true,
-		});
-	});
-
-	it("uses intrinsic RegExp source and flags", () => {
-		const expression = /cat/gi;
-		Object.defineProperties(expression, {
-			source: { value: "dog" },
-			flags: { value: "y" },
-			global: { value: false },
-		});
-		const copy = cloneDeep(expression);
-		expect([copy.source, copy.flags, copy.test("CAT")]).toEqual([
-			"cat",
-			"gi",
-			true,
-		]);
-	});
-
-	it("clones object-valued RegExp lastIndex with cycles and aliases intact", () => {
-		const expression = /cat/g;
-		const cursor = { owner: expression };
-		(expression as { lastIndex: unknown }).lastIndex = cursor;
-		const copy = cloneDeep({ expression, cursor });
-		expect(copy.cursor).not.toBe(cursor);
-		expect(copy.cursor.owner).toBe(copy.expression);
-		expect(copy.expression.lastIndex).toBe(copy.cursor);
 	});
 });

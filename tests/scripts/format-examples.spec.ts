@@ -49,27 +49,23 @@ describe("format-examples", () => {
 		);
 	}
 
-	it("preserves JSDoc-looking text in a template literal", () => {
-		const input =
-			"export const text = `/**\n * @example\n * const b=1\n */`;\n";
-		const read = fixture("src/fixture.ts", input);
-		const result = run("--write");
-		expect(result.status, result.stderr).toBe(0);
-		expect(read()).toBe(input);
-	});
-
-	it("ignores nested fence markers inside a text fence", () => {
-		fixture("README.md", "````text\n```ts\nconst b = ;\n```\n````\n");
-		const result = run();
-		expect(result.status, result.stderr).toBe(0);
-	});
-
-	it("preserves text fences containing a blockquote closing marker", () => {
-		const input = "```text\n> ```\n```ts\nconst b=1\n```\n";
-		const read = fixture("README.md", input);
-		const result = run("--write");
-		expect(result.status, result.stderr).toBe(0);
-		expect(read()).toBe(input);
+	it("preserves prose, text fences and JSDoc-looking strings", () => {
+		const markdown =
+			"Intro\r\n" +
+			"````text\n```ts\nconst b = ;\n```\n````\n" +
+			"```text\n> ```\n```ts\nconst b=1\n```\n";
+		const source =
+			"/**\r\n * Description\r\n */\r\n" +
+			"export const text = `/**\n * @example\n * const b=1\n */`;\n" +
+			"/**\n * ```text\n * @example const b = ;\n * ```\n */\nexport const a = 1;\n";
+		const readMarkdown = fixture("README.md", markdown);
+		const readSource = fixture("src/fixture.ts", source);
+		for (const args of [[], ["--write"]]) {
+			const result = run(...args);
+			expect(result.status, result.stderr).toBe(0);
+			expect(readMarkdown()).toBe(markdown);
+			expect(readSource()).toBe(source);
+		}
 	});
 
 	it("rejects a mixed-prefix JSDoc fence without changing its bytes", () => {
@@ -86,66 +82,51 @@ describe("format-examples", () => {
 		}
 	});
 
-	it.each([
-		["continued inline", "/** @example const x = foo\n * .bar()\n */"],
-		[
-			"bare blank line",
-			"/**\n * @example\n * const a = 1;\n\n * const b = ;\n */",
-		],
-		[
-			"multiline after formatting",
-			"/** @example if (true) { console.log(1); } */",
-		],
-		[
-			"caption",
-			"/**\n * @example <caption>Example</caption>\n * console.log(1);\n */",
-		],
-		[
-			"trailing prose",
-			"/**\n * @example\n * ```ts\n * const b = 1;\n * ```\n * More prose\n */",
-		],
-	])("rejects unfenced JSDoc example content (%s)", (_, comment) => {
-		const input = `${comment}\nexport const a = 1;\n`;
-		const read = fixture("src/fixture.ts", input);
+	it("rejects unfenced JSDoc content without rewriting it", () => {
+		const comments = {
+			continued: "/** @example const x = foo\n * .bar()\n */",
+			blank: "/**\n * @example\n * const a = 1;\n\n * const b = ;\n */",
+			multiline: "/** @example if (true) { console.log(1); } */",
+			caption:
+				"/**\n * @example <caption>Example</caption>\n * console.log(1);\n */",
+			trailing:
+				"/**\n * @example\n * ```ts\n * const b = 1;\n * ```\n * More prose\n */",
+		};
+		const files = Object.entries(comments).map(([name, comment]) => {
+			const file = `src/${name}.ts`;
+			const input = `${comment}\nexport const a = 1;\n`;
+			return { file, input, read: fixture(file, input) };
+		});
 		for (const args of [[], ["--write"]]) {
 			const result = run(...args);
 			expect(result.status, result.stderr).toBe(1);
-			expect(result.stderr).toMatch(
-				/src\/fixture\.ts:\d+: Use a fenced ts or js block for @example content/,
-			);
-			expect(read()).toBe(input);
+			for (const { file, input, read } of files) {
+				const diagnostic = result.stderr
+					.split("\n")
+					.find((line) => line.startsWith(`${file}:`));
+				expect(diagnostic).toContain(
+					"Use a fenced ts or js block for @example content",
+				);
+				expect(read()).toBe(input);
+			}
 		}
 	});
 
-	it("ignores an @example tag inside a JSDoc text fence", () => {
-		const input =
-			"/**\n * ```text\n * @example const b = ;\n * ```\n */\nexport const a = 1;\n";
-		const read = fixture("src/fixture.ts", input);
-		const result = run("--write");
-		expect(result.status, result.stderr).toBe(0);
-		expect(read()).toBe(input);
-	});
-
-	it("checks a standalone TypeScript fence after a Markdown list text fence", () => {
-		fixture(
-			"README.md",
-			"- ```text\n  some text\n  ```\n\n```ts\nconst b = ;\n```\n",
-		);
-		const result = run();
-		expect(result.status, result.stderr).toBe(1);
-		expect(result.stderr).toContain("README.md:6:");
-	});
-
-	it.each([
-		["blockquote", "> ```text\n> literal"],
-		["list item", "- ```text\n  literal"],
-	])("checks TypeScript after an unclosed text fence in a %s", (_, opaque) => {
-		const input = `${opaque}\n\n\`\`\`ts\nconst b = ;\n\`\`\`\n`;
+	it("checks code after closed and unclosed container text fences", () => {
+		const input = [
+			"- ```text\n  some text\n  ```",
+			"> ```text\n> literal",
+			"- ```text\n  literal",
+		]
+			.map((text) => `${text}\n\n\`\`\`ts\nconst b = ;\n\`\`\`\n`)
+			.join("");
 		const read = fixture("README.md", input);
 		for (const args of [[], ["--write"]]) {
 			const result = run(...args);
 			expect(result.status, result.stderr).toBe(1);
-			expect(result.stderr).toContain("README.md:5:");
+			for (const line of [6, 12, 18]) {
+				expect(result.stderr).toContain(`README.md:${line}:`);
+			}
 			expect(read()).toBe(input);
 		}
 	});
@@ -176,20 +157,25 @@ describe("format-examples", () => {
 		expect(second.stderr).toBe("");
 	});
 
-	it.each([
-		["indented", "  ```ts\n  const b = 1;\n  ```\n"],
-		["list-nested", "- item\n\n  ```ts\n  const b = 1;\n  ```\n"],
-		["list marker", "1. ```js\n   const b = 1;\n   ```\n"],
-		["blockquote", "> ```ts\n> const b = ;\n> ```\n"],
-		["long opener", "````ts\nconst b = 1;\n````\n"],
-		["long closer", "```ts\nconst b = 1;\n````\n"],
-		["tilde", "~~~ts\nconst b = 1;\n~~~\n"],
-		["unclosed", "```ts\nconst b = 1;\n"],
-	])("rejects unsupported Markdown example fences (%s)", (_, input) => {
-		fixture("README.md", input);
+	it("rejects unsupported Markdown fence markers, prefixes and endings", () => {
+		const fences = [
+			"  ```ts\n  const b = 1;\n  ```\n",
+			"- item\n\n  ```ts\n  const b = 1;\n  ```\n",
+			"1. ```js\n   const b = 1;\n   ```\n",
+			"> ```ts\n> const b = ;\n> ```\n",
+			"````ts\nconst b = 1;\n````\n",
+			"```ts\nconst b = 1;\n````\n",
+			"~~~ts\nconst b = 1;\n~~~\n",
+			"```ts\nconst b = 1;\n",
+		];
+		fixture("README.md", fences.join(""));
 		const result = run();
 		expect(result.status, result.stderr).toBe(1);
-		expect(result.stderr).toMatch(/README\.md:\d+: .*example fence/);
+		for (const line of [1, 6, 9, 12, 15, 18, 21, 24]) {
+			expect(result.stderr).toMatch(
+				new RegExp(`README\\.md:${line}: .*example fence`),
+			);
+		}
 	});
 
 	it("formats TypeScript and JavaScript language aliases in Markdown and JSDoc", () => {
@@ -209,19 +195,6 @@ describe("format-examples", () => {
 		expect(readSource()).toBe(source.replace("b=1", "b = 1;"));
 		const clean = run();
 		expect(clean.status, clean.stderr).toBe(0);
-	});
-
-	it("preserves CRLF prose without examples", () => {
-		const markdown = "Intro\r\n";
-		const source = "/**\r\n * Description\r\n */\r\nexport const a = 1;\r\n";
-		const readMarkdown = fixture("README.md", markdown);
-		const readSource = fixture("src/fixture.ts", source);
-		for (const args of [[], ["--write"]]) {
-			const result = run(...args);
-			expect(result.status, result.stderr).toBe(0);
-			expect(readMarkdown()).toBe(markdown);
-			expect(readSource()).toBe(source);
-		}
 	});
 
 	it.each([

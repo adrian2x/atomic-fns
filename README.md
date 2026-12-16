@@ -845,9 +845,12 @@ npm install
 npm run check
 ```
 
-`check` runs Biome, type checking, coverage tests (90% lines, statements and functions; 85%
-branches), the build, dist export checks, packed consumer runtime and type checks, `publint`, Are
-the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage and a JSR dry run.
+`npm test` runs the unit tests. `npm run test:tooling` checks scripts, releases and README claims.
+
+`check` runs Biome, type checking, unit tests with coverage (90% lines, statements and functions,
+85% branches), tooling tests, the build, dist export checks, packed consumer runtime and type
+checks, `publint`, Are the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage
+and a JSR dry run.
 
 CI runs the full check on Node 24.22.3, Node 26.13.1 and the latest Node 26. The packed consumer
 runs on TypeScript 6.0.3 and 7.0.2. Runtime smoke checks also cover Deno 2.9.6, Bun, and browser

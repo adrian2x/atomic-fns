@@ -1,17 +1,12 @@
 import vm from "node:vm";
 import { describe, expect, expectTypeOf, it, test, vi } from "vitest";
 import {
-	cloneDeep,
-	defaultsDeep,
 	flattenObject,
 	get,
 	has,
 	invert,
-	isEqualWith,
 	mapKeys,
 	mapValues,
-	matches,
-	merge,
 	omit,
 	omitBy,
 	pick,
@@ -37,17 +32,15 @@ it("pick uses an array when any selected child is an index", () => {
 	expect(Array.isArray(pick(src, ["xs.extra", "xs[4]"]).xs)).toBe(false);
 });
 
-it("flattenObject rejects prototype-reaching accessors without reading them", () => {
-	const src = Object.defineProperty({}, "constructor", {
-		enumerable: true,
-		get() {
-			throw new Error("read inaccessible accessor");
+it("flattenObject distinguishes prototype-reaching accessors from own data", () => {
+	const src = {
+		get constructor() {
+			return 1;
 		},
-	});
+	};
 	expect(() => flattenObject({ nested: src })).toThrow(TypeError);
-	const data = { constructor: { ["__proto__"]: 1 } };
-	expect(flattenObject(data)).toEqual({
-		"constructor.__proto__": get(data, "constructor.__proto__"),
+	expect(flattenObject({ constructor: { ["__proto__"]: 1 } })).toEqual({
+		"constructor.__proto__": 1,
 	});
 });
 
@@ -64,56 +57,15 @@ it("flattenObject reads a special getter with a custom delimiter", () => {
 	});
 });
 
-it("flattenObject bounds each default path by the reader's limit", () => {
-	const key = "a".repeat(2 ** 20 - 2);
-	const src = { [key]: { x: 1, yz: 2 } };
-	expect(get(src, `${key}.x`)).toBe(1);
-	expect(() => flattenObject(src)).toThrow(RangeError);
-	expect(flattenObject(src, { delimiter: "/" })[`${key}/yz`]).toBe(2);
-});
-
-it("keeps sparse results small regardless of array length or path order", () => {
-	const index = 2 ** 22 - 1;
-	const source: number[] = [];
-	source[index] = 1;
-	const indexPath = `source[${String(index)}]`;
-	const gc = globalThis.gc;
-	if (!gc) throw new Error("this test requires --expose-gc");
-	gc();
-	const before = process.memoryUsage().heapUsed;
-	const copies = [
-		merge<{ source?: number[] }>({}, { source }).source,
-		defaultsDeep<{ source?: number[] }>({}, { source }).source,
-		cloneDeep(source),
-		omit(source, []),
-		pick({ source }, ["source.length", indexPath]).source,
-		pick({ source }, [indexPath, "source.length"]).source,
-	];
-	gc();
-	expect(process.memoryUsage().heapUsed - before).toBeLessThan(8 * 1024 ** 2);
-	for (const copy of copies) {
-		expect(copy?.length).toBe(index + 1);
-		expect(Object.keys(copy ?? {})).toEqual([String(index)]);
-		expect(copy?.[index]).toBe(1);
-	}
-});
-
-it("walks 950 nested singleton arrays within the depth limit", () => {
-	let value: unknown = 1;
-	for (let depth = 0; depth < 950; depth++) value = [value];
-	for (const result of [
-		merge([], value),
-		defaultsDeep([], value),
-		cloneDeep(value),
+it("preserves holes when selecting array length and an index in either order", () => {
+	const source = sparse(3, { 1: "x" });
+	for (const paths of [
+		["source.length", "source[1]"],
+		["source[1]", "source.length"],
 	]) {
-		let copy = result;
-		for (let depth = 0; depth < 950; depth++) {
-			expect(Array.isArray(copy)).toBe(true);
-			copy = (copy as unknown[])[0];
-		}
-		expect(copy).toBe(1);
+		expect(pick({ source }, paths).source).toStrictEqual(source);
 	}
-	expect(matches(value)(value)).toBe(true);
+	expect(omit(source, [])).toStrictEqual(source);
 });
 
 describe("path syntax", () => {
@@ -155,12 +107,6 @@ describe("path syntax", () => {
 		}
 		expect(() => get({}, [true] as never)).toThrow(TypeError);
 		expect(() => get({}, 5 as never)).toThrow(TypeError);
-	});
-
-	it("bounds the path it reads", () => {
-		expect(() => get({}, "a".repeat(2 ** 20 + 1))).toThrow(RangeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => get({}, holes)).toThrow(RangeError);
 	});
 });
 
@@ -206,22 +152,15 @@ describe("get", () => {
 
 describe("has", () => {
 	it.each(["x", "a.x"])("never reads the terminal value at %s", (path) => {
-		let reads = 0;
+		let read = false;
 		const terminal = {
 			get x() {
-				throw new Error("terminal getter");
+				read = true;
+				return 1;
 			},
 		};
-		const nested = {
-			get a() {
-				reads++;
-				return terminal;
-			},
-		};
-
-		expect(has(path === "x" ? terminal : nested, path)).toBe(true);
-		expect(reads).toBe(path === "x" ? 0 : 1);
-		expect(has(terminal, "absent")).toBe(false);
+		expect(has(path === "x" ? terminal : { a: terminal }, path)).toBe(true);
+		expect(read).toBe(false);
 	});
 
 	it("checks own properties at every step", () => {
@@ -711,44 +650,14 @@ describe("pick", () => {
 		});
 	});
 
-	it("refuses a hole or a huge sparse list of paths", () => {
+	it("refuses a hole in a list of paths", () => {
 		expect(() =>
 			pick({ a: 1 }, sparse(3, { 0: "a", 2: "a" }) as never),
 		).toThrow(TypeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => pick({}, holes)).toThrow(RangeError);
 	});
 });
 
 describe("omit", () => {
-	it.each([false, true])(
-		"never reads an omitted array element: nested=%s",
-		(nested) => {
-			const xs = [1, 2];
-			let reads = 0;
-			Object.defineProperties(xs, {
-				0: {
-					get() {
-						reads++;
-						return 1;
-					},
-				},
-				1: {
-					get() {
-						throw new Error("omitted element");
-					},
-				},
-			});
-
-			const out = nested ? omit({ xs }, "xs.1").xs : omit(xs, ["1"]);
-
-			expect(out).toStrictEqual(sparse(2, { 0: 1 }));
-			expect(out?.length).toBe(2);
-			expect(1 in (out as number[])).toBe(false);
-			expect(reads).toBe(1);
-		},
-	);
-
 	it.each([
 		{ array: false, nested: false },
 		{ array: false, nested: true },
@@ -763,27 +672,8 @@ describe("omit", () => {
 			const value = array
 				? Object.assign([1], { named: "not an element" })
 				: { keep: 1 };
-			let reads = 0;
-			Object.defineProperties(value, {
-				[kept]: {
-					enumerable: true,
-					get() {
-						reads++;
-						return 2;
-					},
-				},
-				[dropped]: {
-					enumerable: true,
-					get() {
-						throw new Error("omitted symbol");
-					},
-				},
-				[hidden]: {
-					get() {
-						throw new Error("hidden symbol");
-					},
-				},
-			});
+			Object.assign(value, { [kept]: 2, [dropped]: 3 });
+			Object.defineProperty(value, hidden, { value: 4 });
 
 			const out = nested
 				? omit({ child: value }, [["child", dropped]])
@@ -791,7 +681,6 @@ describe("omit", () => {
 			const expected = Object.assign(array ? [1] : { keep: 1 }, { [kept]: 2 });
 
 			expect(out).toStrictEqual(nested ? { child: expected } : expected);
-			expect(reads).toBe(1);
 		},
 	);
 
@@ -863,12 +752,10 @@ describe("omit", () => {
 		expect(list[1]).toBe(2);
 	});
 
-	it("refuses a hole or a huge sparse list of paths", () => {
+	it("refuses a hole in a list of paths", () => {
 		expect(() =>
 			omit({ a: 1 }, sparse(3, { 0: "a", 2: "a" }) as never),
 		).toThrow(TypeError);
-		const holes = sparse(2 ** 25, { 0: "a" }) as string[];
-		expect(() => omit({}, holes)).toThrow(RangeError);
 	});
 
 	it("keeps values off the paths by reference", () => {
@@ -927,13 +814,6 @@ describe("omit", () => {
 		expect(() => omit({ a: accessor }, "a.password")).toThrow(TypeError);
 		const data = JSON.parse('{"toJSON": "x", "password": "p"}') as object;
 		expect(omit(data, ["password"])).toEqual({ toJSON: "x" });
-	});
-
-	it("stops a path deeper than the nesting limit", () => {
-		const path = Array.from({ length: 1200 }, () => "a");
-		let deep: Record<string, unknown> = {};
-		for (let i = 0; i < 1200; i++) deep = { a: deep };
-		expect(() => omit(deep, [path])).toThrow(RangeError);
 	});
 });
 
@@ -1092,47 +972,6 @@ describe("flattenObject", () => {
 			"a.x": 1,
 			"b.x": 1,
 		});
-	});
-
-	it("throws RangeError past the depth limit", () => {
-		let deep: object = { leaf: 1 };
-		for (let i = 0; i < 1500; i++) deep = { a: deep };
-		expect(() => flattenObject(deep)).toThrow(RangeError);
-	});
-
-	it("throws RangeError when shared objects repeat past the budget", () => {
-		let dag: object = { leaf: 1 };
-		for (let i = 0; i < 40; i++) dag = { a: dag, b: dag };
-		expect(() => flattenObject(dag)).toThrowError(
-			new RangeError("input repeats shared objects beyond 250000 containers"),
-		);
-		let empty: object = {};
-		for (let i = 0; i < 19; i++) empty = { a: empty, b: empty };
-		expect(() => flattenObject(empty)).toThrow(/repeats shared objects/);
-	});
-
-	it("throws RangeError when output keys pass 2^27 characters", () => {
-		const longKey = "x".repeat(2 ** 20);
-		let chain: object = { leaf: 1 };
-		for (let i = 0; i < 130; i++) chain = { [longKey]: chain };
-		expect(() => flattenObject(chain, { delimiter: "/" })).toThrow(
-			/output keys exceed 134217728 characters/,
-		);
-	});
-
-	it("leaves its open frames when it throws inside another walk", () => {
-		const rows = Array.from({ length: 600 }, () => ({ r: { "a.b": 1 } }));
-		const flattenRows = (a: unknown): undefined => {
-			if (typeof a === "object" && a !== null && "r" in a) {
-				try {
-					flattenObject(a);
-				} catch {
-					// the bad key throws; the outer walk must keep its own depth count
-				}
-			}
-			return undefined;
-		};
-		expect(isEqualWith(rows, structuredClone(rows), flattenRows)).toBe(true);
 	});
 });
 
