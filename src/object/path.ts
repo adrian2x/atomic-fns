@@ -45,8 +45,8 @@ function refuse(key: PropertyKey): TypeError {
  * `undefined`. Each segment reads own or inherited properties as `obj[key]` does, and strings are
  * read in their boxed form, so `get('abc', 'length')` is 3. A `__proto__`, `constructor`, or
  * `prototype` segment that is not an own data property of a non-function object is treated as
- * missing, so a path cannot reach a prototype. An empty path names no property and is treated as
- * missing.
+ * missing, so a path cannot reach a prototype. The string `""` names the `""` key. An empty array
+ * names no property and is treated as missing.
  * @param obj The object to read.
  * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @param defaultValue Returned when nothing is found.
@@ -76,8 +76,8 @@ export function get(obj: unknown, path: Path, defaultValue?: unknown): unknown {
 /**
  * Returns `true` when every segment of `path` is an own property along the way, as lodash's `has`
  * checks. A `__proto__`, `constructor`, or `prototype` segment that is not an own data property of
- * a non-function object does not count. The terminal value is not read. An empty path names no
- * property, so it is never present.
+ * a non-function object does not count. The terminal value is not read. The string `""` names the
+ * `""` key. An empty array names no property, so it is never present.
  * @param obj The object to test.
  * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @returns Whether the path is present.
@@ -126,8 +126,8 @@ function write(
  * Sets the value at `path` in `obj` and returns `obj`, as lodash's `set` does. A missing or
  * primitive step is replaced with a new array when the next segment is an index, and with a plain
  * object otherwise. The last segment is assigned so setters run, except a terminal `constructor` or
- * `prototype` is written as an own data property. An empty path names no property, so `obj` is
- * returned unchanged.
+ * `prototype` is written as an own data property. The string `""` names the `""` key. An empty
+ * array names no property, so `obj` is returned unchanged.
  * @param obj The object to modify. A `null`, `undefined`, or primitive `obj` is returned unchanged.
  * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @param value The value to store.
@@ -180,8 +180,9 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @returns `true` when the property is removed (or was never there); `false` when it could not be
  * deleted, or when the path crosses an inherited step or a `__proto__`, `constructor`, or
- * `prototype` segment that is not an own data property of a plain object or array. An empty path
- * names no property, so nothing is deleted and the result is `true`.
+ * `prototype` segment that is not an own data property of a plain object or array. The string `""`
+ * names the `""` key. An empty array names no property, so nothing is deleted and the result is
+ * `true`.
  * @throws {TypeError} for a malformed path.
  * @example
  * ```ts

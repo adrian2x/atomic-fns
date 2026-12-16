@@ -110,6 +110,7 @@ it("set replaces missing or primitive steps in place", () => {
 		[[1], "1", 2, [1, 2]],
 		[[1, 2], "length", 1, [1]],
 		[{ undefined: 1 }, [], 2, { undefined: 1 }],
+		[{ "": 1 }, "", 2, { "": 2 }],
 		[null, "a", 1, null],
 		[5, "a", 1, 5],
 	] as const) {
@@ -218,6 +219,7 @@ it("unset deletes in place and reports failed deletion", () => {
 		[{ a: { b: 1, c: 2 } }, "a.b", true, { a: { c: 2 } }],
 		[[1, 2], "[0]", true, sparse(2, { 1: 2 })],
 		[{ undefined: 1 }, [], true, { undefined: 1 }],
+		[{ "": 1 }, "", true, {}],
 		[{}, "x.y", true, {}],
 		[null, "x", true, null],
 		[{ a: 1 }, "a.b.c", true, { a: 1 }],
