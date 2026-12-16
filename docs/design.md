@@ -119,7 +119,7 @@ The encoders accept buffers, views and UTF-8 strings, and Base64 supports the ba
 
 This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with range queries, `at`, `rank` and O(1) `clone`), `SortedSet`, `SplayTree`, `Heap`, `Deque`, `LRUCache`, `Trie` and `FrozenSet`, along with `bisect`, `bisectLeft`, `bisectRight`, `insort`, `insortLeft` and `binarySearch`. Each sorted structure takes an optional comparator (defaulting to rule 4). `Heap`, `Deque` and `FrozenSet` use SameValueZero for membership. These structures follow native `Map`/`Set` method names where the concept matches (`get`, `set`, `has`, `delete`, `clear`, `size`, `keys`, `values`, `entries`, `forEach`, `[Symbol.iterator]`). `Deque` is indexed like an array, so it follows Array's method names instead (`push`, `pop`, `shift`, `unshift`, `at`, `set(index, value)`, `includes`), with `keys` returning indices and no `has` or `delete`. The shared base classes are internal.
 
-`SortedMap` read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for `k` entries in a nonempty range. `FrozenSet` uses indexed presence before switching to own enumerable keys across long stretches of holes, adding `undefined` at the first hole. It honors custom iterators.
+`SortedMap` read-only range queries take O(log n + k). `removeRange` takes O(log n) by dropping whole subtrees. `updateRange` takes O(k log n) for `k` entries in a nonempty range. `FrozenSet` uses indexed presence before switching to own enumerable keys across long stretches of holes, adding `undefined` at the first hole. It honors custom iterators.
 
 ## Repository
 

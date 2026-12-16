@@ -113,6 +113,20 @@ describe("SortedMap", () => {
 		expect(() => map.forEach(null as never)).toThrow(TypeError);
 	});
 
+	it("calls its comparator without a receiver", () => {
+		const map = new SortedMap<number, string>(
+			[
+				[1, "a"],
+				[2, "b"],
+			],
+			function (this: unknown, a, b) {
+				expect(this).toBeUndefined();
+				return a - b;
+			},
+		);
+		expect(map.rank(2)).toBe(1);
+	});
+
 	it("distinguishes undefined values from missing keys through replacement, delete and clear", () => {
 		const map = new SortedMap<number, string | undefined>(null);
 		expect(map.size).toBe(0);
@@ -679,12 +693,12 @@ describe("SortedMap", () => {
 		expect([...map]).toEqual(pairs);
 	});
 
-	it("rolls back range edits when the comparator or callback fails", () => {
+	it("rolls back range removal when comparing its bounds fails", () => {
 		let removing = false;
 		const map: SortedMap<number, string> = new SortedMap<number, string>(
 			pairs,
 			(a, b) => {
-				if (removing && a === 3 && b === 1)
+				if (removing && a === 1 && b === 3)
 					throw new Error("comparison failed");
 				return a - b;
 			},
@@ -694,6 +708,65 @@ describe("SortedMap", () => {
 		removing = false;
 		expect(map.size).toBe(3);
 		expect([...map]).toEqual(pairs);
+	});
+
+	it.each([
+		["lower", 2, 1],
+		["upper", 3, 3],
+	])(
+		"aborts after comparator mutation during the %s boundary search",
+		(_, left, right) => {
+			let map: SortedMap<number, string>;
+			let mutateAt: readonly [number, number] | undefined;
+			let calls = 0;
+			let callsAfterMutation = 0;
+			map = new SortedMap<number, string>(pairs, (a, b) => {
+				calls++;
+				if (mutateAt?.[0] === a && mutateAt[1] === b) {
+					mutateAt = undefined;
+					map.set(4, "d");
+					callsAfterMutation = calls;
+				}
+				return a - b;
+			});
+			const snapshot = map.clone();
+			mutateAt = [left, right];
+			expect(() => map.removeRange(1, 3)).toThrow(TypeError);
+			expect(calls).toBe(callsAfterMutation);
+			expect([...map]).toEqual([...pairs, [4, "d"]]);
+			expect([...snapshot]).toEqual(pairs);
+		},
+	);
+
+	it("removes a 4,095-entry multilevel range with correct ranks and clone isolation", () => {
+		const map = new SortedMap(
+			Array.from({ length: 4097 }, (_, key) => [key, key] as const),
+		);
+		expect(map.removeRange(1, 4096)).toBe(4095);
+		expect([...map]).toEqual([
+			[0, 0],
+			[4096, 4096],
+		]);
+		expect([map.rank(0), map.rank(1), map.rank(4096), map.rank(4097)]).toEqual([
+			0, 1, 1, 2,
+		]);
+		const snapshot = map.clone();
+		map.set(2048, 2048);
+		snapshot.set(-1, -1);
+		expect([...map]).toEqual([
+			[0, 0],
+			[2048, 2048],
+			[4096, 4096],
+		]);
+		expect([...snapshot]).toEqual([
+			[-1, -1],
+			[0, 0],
+			[4096, 4096],
+		]);
+	});
+
+	it("rolls back range edits when the callback fails", () => {
+		const map = makeMap();
 		let inner: IteratorObject<[number, string]> | undefined;
 		expect(() =>
 			map.updateRange(1, 4, (_, key, source) => {

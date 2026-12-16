@@ -362,9 +362,9 @@ throws `RangeError`; mixed strings and numbers, `null`, `undefined` and other va
 
 ### Ordered maps and sets
 
-`SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at` and `rank` take O(log n);
-read-only range queries take O(log n + k). `updateRange` and `removeRange` take O(k log n) for
-`k` entries in a nonempty range.
+`SortedMap` is a copy-on-write B+ tree with subtree counts. Lookups, `at`, `rank` and
+`removeRange` take O(log n). For a range of `k` entries, read-only queries take O(log n + k)
+and `updateRange` takes O(k log n) for a nonempty range.
 
 ```ts
 import { SortedMap } from "atomic-fns/collections";
@@ -388,10 +388,10 @@ const snapshot = scores.clone();
 snapshot.size; // 2
 ```
 
-`clone` takes O(1) and shares nodes until a write copies the changed path. `updateRange` and
-`removeRange` are atomic: if a callback or comparator throws, the map stays unchanged. Before making
-changes, the map rejects any non-finite comparator result, as well as a nonzero result when
-comparing a key against itself.
+`clone` takes O(1) and shares nodes until a write copies the changed path. If a callback or
+pure comparator throws, `updateRange` and `removeRange` leave the map unchanged. If a comparator
+changes the map during `removeRange`, removal aborts with a `TypeError` and those changes stay.
+Comparators must return finite numbers and return zero when comparing a key with itself.
 
 `SortedSet` has the same ordered queries over values: `first`, `last`, `lower`, `higher`, `floor`,
 `ceiling`, `at`, `rank` and `valuesBetween`. It also supports O(1) copies with `clone` and atomic
