@@ -374,19 +374,38 @@ export class SortedMap<K = unknown, V = unknown> {
 		let before = 0;
 		let node = this.#root;
 		while (node.kind === "branch") {
-			const index = afterEqual
-				? this.#upperBound(node.maxKeys, key, version)
-				: this.#lowerBound(node.maxKeys, key, version);
+			const index = this.#bound(node.maxKeys, key, afterEqual, version);
 			if (index >= node.children.length) return before + node.total;
 			for (let i = 0; i < index; i++) before += keyCountUnder(node.children[i]);
 			node = node.children[index];
 		}
-		return (
-			before +
-			(afterEqual
-				? this.#upperBound(node.keys, key, version)
-				: this.#lowerBound(node.keys, key, version))
-		);
+		return before + this.#bound(node.keys, key, afterEqual, version);
+	}
+
+	/**
+	 * The upper bound with `afterEqual`, else the lower bound. With `version`, each comparison is
+	 * followed by the `removeRange` mutation check, kept apart so `get`, `set` and `has` skip it.
+	 */
+	#bound(
+		keys: readonly K[],
+		key: K,
+		afterEqual: boolean,
+		version: number | undefined,
+	): number {
+		if (version === undefined)
+			return afterEqual
+				? this.#upperBound(keys, key)
+				: this.#lowerBound(keys, key);
+		let lo = 0;
+		let hi = keys.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			const order = this.#cmp(keys[mid], key);
+			this.#assertRemoveRangeVersion(version);
+			if (afterEqual ? order <= 0 : order < 0) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
 	}
 
 	/** The smallest key, or `undefined` when empty. */
@@ -674,27 +693,23 @@ export class SortedMap<K = unknown, V = unknown> {
 		}
 	}
 
-	#lowerBound(keys: readonly K[], key: K, version?: number): number {
+	#lowerBound(keys: readonly K[], key: K): number {
 		let lo = 0;
 		let hi = keys.length;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
-			const order = this.#cmp(keys[mid], key);
-			if (version !== undefined) this.#assertRemoveRangeVersion(version);
-			if (order < 0) lo = mid + 1;
+			if (this.#cmp(keys[mid], key) < 0) lo = mid + 1;
 			else hi = mid;
 		}
 		return lo;
 	}
 
-	#upperBound(keys: readonly K[], key: K, version?: number): number {
+	#upperBound(keys: readonly K[], key: K): number {
 		let lo = 0;
 		let hi = keys.length;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
-			const order = this.#cmp(keys[mid], key);
-			if (version !== undefined) this.#assertRemoveRangeVersion(version);
-			if (order <= 0) lo = mid + 1;
+			if (this.#cmp(keys[mid], key) <= 0) lo = mid + 1;
 			else hi = mid;
 		}
 		return lo;
