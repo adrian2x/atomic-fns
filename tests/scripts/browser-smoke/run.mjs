@@ -5,6 +5,7 @@ import { chromium, firefox, webkit } from "playwright";
 
 const root = new URL("../../../", import.meta.url);
 const fixture = "/tests/scripts/runtime-smoke.mjs";
+const dateFixture = "/tests/scripts/date-runtime.mjs";
 const isolatedFixture = "/tests/scripts/browser-smoke/shared-buffer.mjs";
 const server = createServer(async (request, response) => {
 	const path = request.url;
@@ -30,6 +31,7 @@ const server = createServer(async (request, response) => {
 	}
 	if (
 		path === fixture ||
+		path === dateFixture ||
 		path === isolatedFixture ||
 		/^\/dist\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path)
 	) {

@@ -685,6 +685,40 @@ toHex(new Uint8Array([0, 255])); // "00ff"
 fromHex("00ff"); // new Uint8Array([0, 255])
 ```
 
+## DateTime
+
+`DateTime` stores an immutable ISO date and time with literal years and 1-based months.
+
+```ts
+import { DateTime } from "atomic-fns/date";
+
+const start = DateTime.parse("2024-08-31T09:30");
+start.add({ months: 1 }).toISOString(); // "2024-09-30T09:30:00.000"
+start.add({ months: 2 }).toISOString(); // "2024-10-31T09:30:00.000"
+const utc = new DateTime({ year: 2024, month: 10, day: 31 }, { utc: true });
+DateTime.compare(start, utc); // -1
+```
+
+Bare ISO strings, `-00:00` and unflagged constructors stay floating. `Z`, `+00:00`,
+nonzero numeric offsets and `{ utc: true }` select UTC, with nonzero offsets
+normalized to UTC. `getUTC*`, `getTime` and `toUTCString` throw `TypeError` on
+floating values.
+
+`with` and signed `add` preserve mode and clamp inherited month-end days once. `with`
+rejects invalid explicit days, and `add` rejects mixed signs before carrying days and
+clock units.
+
+`DateTime.fromDate` copies valid `Date` instants into UTC, throws `RangeError` for an
+invalid `Date` and `TypeError` for a non-`Date`. `toDate()` keeps UTC timestamps and
+uses native local construction for floating values, including clock gaps and repeats,
+unless passed `{ utc: true }`. Explicit UTC conversion outside `Date`'s range throws
+`RangeError`. Local conversion of floating values near the time clip can return an
+invalid `Date`.
+
+`DateTime.compare` orders year through millisecond, then floating before UTC. `equals`
+matches fields and mode, and `valueOf` throws `TypeError`. `toJSON` emits full ISO text
+with milliseconds and `Z` only for UTC, which `DateTime.parse` restores.
+
 ## Decimal
 
 `Decimal` is an immutable exact decimal number, with methods modeled on the TC39 Decimal draft.

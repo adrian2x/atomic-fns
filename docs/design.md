@@ -7,6 +7,7 @@ Every export is available from both the root (`import { Decimal, keys, Heap } fr
 | Subpath | What it includes |
 |---|---|
 | `atomic-fns/collections` | iteration over every collection shape, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect |
+| `atomic-fns/date` | immutable ISO date-time with literal years and 1-based months |
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
 | `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/hash`, `atomic-fns/encoding`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, hashing, encoding and type checks |
 
@@ -101,6 +102,12 @@ The encoders accept buffers, views and UTF-8 strings, and Base64 supports the ba
 ### `atomic-fns/is`
 
 `isArrayLike` and `isPlainObject` (also exported from `atomic-fns/object`). Plain `typeof` and `instanceof` checks are not re-exported.
+
+## `atomic-fns/date`
+
+`DateTime` represents an immutable ISO date-time with literal years and 1-based months. Bare `DateTime.parse` inputs, `-00:00` and unflagged `new DateTime(fields)` values stay floating, while `Z`, `+00:00`, nonzero numeric offsets and `{ utc: true }` select UTC, with nonzero offsets normalized to UTC. `getUTC*`, `getTime` and `toUTCString` throw `TypeError` on floating instances.
+
+`with` and signed `add` preserve mode and clamp inherited month-end days once. `DateTime.fromDate` copies valid `Date` instants into UTC, throws `RangeError` for an invalid `Date` and `TypeError` for a non-`Date`. `toDate` keeps UTC timestamps and uses native local construction for floating values, including clock gaps and repeats, unless `{ utc: true }` is passed. Explicit UTC conversion outside `Date`'s range throws `RangeError`. Local conversion of floating values near the time clip can return an invalid `Date`. `DateTime.compare` orders all seven fields then floating before UTC, `equals` checks fields and mode, `valueOf` throws `TypeError`, and `toJSON` and `toISOString` emit full ISO text.
 
 ## `atomic-fns/decimal`
 
