@@ -31,8 +31,8 @@ export function sum(values: Iterable<number>): number {
 /**
  * Adds the numbers in an iterable exactly and rounds the total once, to the nearest double with
  * ties to even, as the ES2026 `Math.sumPrecise` does. An empty iterable, or one holding only `-0`,
- * sums to `-0`. Any `NaN`, or both infinities, give `NaN`; otherwise an infinity wins, and an exact
- * total past the largest double rounds to an infinity of its sign.
+ * sums to `-0`. Any `NaN`, or both infinities, give `NaN`; otherwise an infinity wins, and a total
+ * that rounds past the largest double becomes an infinity of its sign.
  * @param values The numbers to add.
  * @returns The correctly rounded total.
  * @throws {TypeError} when `values` is not iterable or contains a non-number. The iterator is

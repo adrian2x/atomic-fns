@@ -54,7 +54,7 @@ Callbacks receive `(value, key, collection)`.
 - `get(obj, path, defaultValue?)`, `set(obj, path, value)`, `has(obj, path)` and `unset(obj, path)` use lodash argument order. A path is a dotted string with `[0]` and `['key']` segments, or an array of keys. `set` creates plain objects, or arrays for integer segments.
 - `pick(obj, paths)`, `omit(obj, paths)`, `pickBy(obj, predicate)`, `omitBy(obj, predicate)`.
 - `merge(target, ...sources)` (deep merge that mutates and returns `target`; plain objects and arrays merge, while other values replace), `defaults(obj, ...sources)` (fills keys that are `undefined`) and `defaultsDeep`.
-- `cloneDeep(value)` preserves prototypes. It copies only own enumerable string keys on plain objects and only indices on arrays. Indexed reads include inherited and non-enumerable values. Missing positions become own `undefined` elements. When array length exceeds 1,048,576, it copies only own indices, so holes can remain. `Map`, `Set`, `Date`, `RegExp`, typed arrays, buffers, `DataView` and boxed primitives keep own enumerable symbol keys. `Map` keys retain their identity. Typed arrays and `DataView` instances are fixed-length snapshots, including over resizable or growable buffers. `cloneDeep` preserves the view's offset and length when readable and within the copied buffer's bounds. Other class instances, functions, errors and promises are kept by reference. `structuredClone` can copy ordinary class data as a plain object and supports standard Error objects.
+- `cloneDeep(value)` preserves prototypes. It copies only own enumerable string keys on plain objects and only indices on arrays. Indexed reads include inherited and non-enumerable values, and holes stay holes. Once holes outnumber elements by 256, the rest of the array copies only own enumerable indices. `Map`, `Set`, `Date`, `RegExp`, typed arrays, buffers, `DataView` and boxed primitives keep own enumerable symbol keys. `Map` keys retain their identity. Typed arrays and `DataView` instances are fixed-length snapshots, including over resizable or growable buffers. `cloneDeep` preserves the view's offset and length when readable and within the copied buffer's bounds. Other class instances, functions, errors and promises are kept by reference. `structuredClone` can copy ordinary class data as a plain object and supports standard Error objects.
 - `isEqual(a, b)`: compares the types above by content (SameValueZero at the leaves, `Map` and `Set` by key membership then value). Other class instances compare by identity, so `isEqual(new Decimal('1'), new Decimal('2'))` is false. `isEqualWith(a, b, customizer)` lets callers compare their own types (return `undefined` to fall through).
 - `isMatch(obj, source)`, `matches(source)`: check that `obj` has every path in `source` with an `isEqual` value; arrays in `source` match as subsets, as in lodash.
 - `isPlainObject`, `flattenObject(obj, { delimiter })`, `invert`, `mapKeys`, `mapValues`.
@@ -69,7 +69,7 @@ Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), 
 
 ### `atomic-fns/function`
 
-`debounce` (`leading`, `trailing`, `maxWait`) and `throttle` (`leading`, `trailing`), both supporting `cancel`, `flush` and `pending` and an optional fourth `AbortSignal` argument that disables the wrapper for good on abort; `memoize` (`resolver`, plus a replaceable `cache` with the `Map` interface); and `once`, `curry`, `flow` and `compose`.
+`debounce` (`leading`, `trailing`, `maxWait`, `signal`) and `throttle` (`leading`, `trailing`, `signal`), both supporting `cancel`, `flush` and `pending`, where aborting `signal` disables the wrapper for good; `memoize` (`resolver`, plus a replaceable `cache` with the `Map` interface); and `once`, `curry`, `flow` and `compose`.
 
 ### `atomic-fns/async`
 
@@ -127,6 +127,6 @@ This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with r
 
 - One package: the root `package.json` defines the npm name and exports, and the root `deno.json` defines the JSR name and exports. `src/<area>/` holds each subpath, `src/index.ts` exports everything from the root, and `tests/` mirrors `src/`.
 - One Biome config, one `tsconfig.json` with `tsconfig.build.json` for the build, and one Vitest config for unit and tooling specs.
-- The build targets ES2024. CI checks Node 26.15.0 and the latest Node 26 release and tests packed consumers on TypeScript 6.0.3 and 7.0.2. Required smoke tests cover both Node releases, Deno 2.9.9, Bun 1.4.5 and the latest Deno and Bun releases. Chromium, Firefox and WebKit run the tests in pages and dedicated workers with and without cross-origin isolation.
+- The build targets ES2024. CI checks Node 26.15.0 and the latest Node 26 release and tests packed consumers on TypeScript 6.0.3 and 7.0.2. Required smoke tests cover both Node releases, Deno 2.9.9, Bun 1.4.5 and the latest Deno and Bun releases. Chromium, Firefox and WebKit run the runtime smoke tests in pages and dedicated workers with and without cross-origin isolation.
 - A GitHub release tagged `v<version>` publishes the package to npm with trusted publishing and to JSR.
 - `atomic-fns` 1.x lives on the `1.x` branch.

@@ -179,8 +179,8 @@ replace an own `constructor` function with an object. `defaults` and `defaultsDe
 null prototype. `defaultsDeep` never descends into inherited values.
 
 `cloneDeep` copies only own enumerable string keys on plain objects and only indices on arrays.
-It reads inherited and non-enumerable indices and fills missing positions with `undefined`.
-When array length exceeds 1,048,576, it copies only own indices, so holes can remain.
+It reads inherited and non-enumerable indices and keeps holes as holes. Once holes outnumber
+elements by 256, it copies only own enumerable indices for the rest of the array.
 
 It also copies `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`, buffers and boxed
 primitives, including their own enumerable symbol keys. Copies keep their prototypes.
@@ -544,9 +544,9 @@ saved; // ["Invoice draft"]
 
 `debounce` takes `leading`, `trailing` and `maxWait`. `throttle` takes `leading` and `trailing`,
 both on by default: it runs at the start of a window and once at the end if more calls arrived. Both
-return functions with `cancel`, `flush` and `pending`. Pass an `AbortSignal` as the fourth argument,
-after `options`, to stop either one for good: abort drops the pending call, later calls and `flush()`
-return the last result, and `pending()` is `false`.
+return functions with `cancel`, `flush` and `pending`. Pass an `AbortSignal` as `options.signal` to
+stop either one for good. Aborting drops pending work. Later calls and `flush()` return the last
+result, and `pending()` returns `false`.
 
 Both measure idle windows with `performance.now()` and don't hold a timer for them when `wait > 0`.
 Pending trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask.
@@ -921,7 +921,7 @@ check, packed consumer runtime and type checks, `publint`, Are the Types Wrong? 
 Develop on Node 26.15.0. CI runs the full check and runtime smoke tests on that version and the
 latest Node 26 release. It checks the packed consumer with TypeScript 6.0.3 and 7.0.2. Required
 smoke tests cover Deno 2.9.9, Bun 1.4.5 and their latest releases. Chromium, Firefox and WebKit
-run the tests in pages and dedicated workers with and without cross-origin isolation.
+run the runtime smoke tests in pages and dedicated workers with and without cross-origin isolation.
 
 ## License
 
