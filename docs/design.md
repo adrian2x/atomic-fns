@@ -81,7 +81,7 @@ When cancelled, `retry` rejects with the abort reason after an in-flight attempt
 
 ### `atomic-fns/number`
 
-`clamp`, `inRange`, `round(n, digits?)`, `floor(n, digits?)`, `ceil(n, digits?)` (exact decimal rounding of the printed value, not `toFixed`), `sum`, `mean` and `formatBytes(n, { locale, binary })`.
+`clamp`, `inRange`, `round(n, digits?)`, `floor(n, digits?)`, `ceil(n, digits?)` (exact decimal rounding of the printed value, not `toFixed`), `sum`, `sumPrecise` (exact total rounded once, as ES2026 `Math.sumPrecise`), `mean` and `formatBytes(n, { locale, binary })`.
 
 ### `atomic-fns/random`
 
