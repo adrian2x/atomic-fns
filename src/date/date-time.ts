@@ -6,7 +6,7 @@ import {
 	dayNumber,
 	monthLength,
 } from "./calendar.ts";
-import { readFields, readUTC } from "./fields.ts";
+import { readFields, readRecord, readUTC } from "./fields.ts";
 import {
 	displayYear,
 	isoDate,
@@ -87,15 +87,8 @@ export class DateTime {
 		options: { utc?: boolean } | undefined = undefined,
 	) {
 		if (fields === internal) return;
-		const {
-			year,
-			month,
-			day,
-			hour = 0,
-			minute = 0,
-			second = 0,
-			millisecond = 0,
-		} = readFields(fields, false);
+		const { year, month, day, hour, minute, second, millisecond } =
+			readRecord(fields);
 		if (year === undefined || month === undefined || day === undefined)
 			throw new TypeError("Expected year, month and day");
 		checkDate(year, month, day);
