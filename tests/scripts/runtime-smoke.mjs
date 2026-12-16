@@ -10,6 +10,7 @@ import {
 	toHex,
 	truncate,
 } from "../../dist/index.js";
+import "./date-runtime.mjs";
 
 function equal(actual, expected) {
 	if (!Object.is(actual, expected))

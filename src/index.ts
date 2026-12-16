@@ -1,5 +1,5 @@
 /**
- * Collections, utilities and exact decimal arithmetic.
+ * Collections, utilities, date-times and exact decimal arithmetic.
  * @module
  */
 export * from "./collections/index.ts";
@@ -13,4 +13,5 @@ export * from "./random/index.ts";
 export * from "./hash/index.ts";
 export * from "./encoding/index.ts";
 export * from "./is/index.ts";
+export * from "./date/index.ts";
 export * from "./decimal/index.ts";

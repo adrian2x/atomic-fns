@@ -14,6 +14,7 @@
 		"./hash": "./src/hash/index.ts",
 		"./encoding": "./src/encoding/index.ts",
 		"./is": "./src/is/index.ts",
+		"./date": "./src/date/index.ts",
 		"./decimal": "./src/decimal/index.ts"
 	},
 	"publish": {
