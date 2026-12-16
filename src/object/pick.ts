@@ -203,24 +203,57 @@ function isOmitContainer(x: unknown): x is object {
 	return (isUnsubclassedArray(x) || isPlainObject(x)) && !hasOwnToJSON(x);
 }
 
+/**
+ * Longest array copied with the native `slice`. Above it, a sparse array could make `slice`
+ * probe every index, so longer arrays use the hole-skipping walk.
+ */
+const SLICE_COPY_MAX_LENGTH = 1024;
+
+function canSliceCopy(value: unknown[]): boolean {
+	return (
+		value.length <= SLICE_COPY_MAX_LENGTH &&
+		Object.getPrototypeOf(value) === Array.prototype &&
+		!Object.hasOwn(value, "constructor")
+	);
+}
+
+function omitArraySlice(value: unknown[], trie: Trie): unknown[] {
+	const array: unknown[] = Array.prototype.slice.call(value);
+	if (trie.kids === undefined) return array;
+	for (const [key, child] of trie.kids) {
+		if (typeof key !== "string" || !isCanonicalArrayIndex(key)) continue;
+		const index = Number(key);
+		if (!Object.hasOwn(array, index)) continue;
+		if (child.leaf) delete array[index];
+		else if (child.kids) array[index] = omitStep(array[index], child);
+	}
+	return array;
+}
+
+function omitArrayWalk(value: unknown[], trie: Trie): unknown[] {
+	const array: unknown[] = [];
+	const length = value.length;
+	walkArrayIndices(value, (event) => {
+		if (event.kind !== "index") return;
+		const child = trie.kids?.get(String(event.index));
+		if (child?.leaf) return;
+		const element = value[event.index];
+		array[event.index] = child?.kids ? omitStep(element, child) : element;
+	});
+	if (array.length < length)
+		growArray(array, length, Object.keys(array).length);
+	return array;
+}
+
 function omitIn(value: object, trie: Trie): object {
 	enterDepth();
 	try {
 		let out: object;
 		let keys: (string | symbol)[];
 		if (Array.isArray(value)) {
-			const array: unknown[] = [];
-			const length = value.length;
-			walkArrayIndices(value, (event) => {
-				if (event.kind !== "index") return;
-				const child = trie.kids?.get(String(event.index));
-				if (child?.leaf) return;
-				const element = value[event.index];
-				array[event.index] = child?.kids ? omitStep(element, child) : element;
-			});
-			if (array.length < length)
-				growArray(array, length, Object.keys(array).length);
-			out = array;
+			out = canSliceCopy(value)
+				? omitArraySlice(value, trie)
+				: omitArrayWalk(value, trie);
 			keys = Object.getOwnPropertySymbols(value).filter((key) =>
 				isEnumerable(value, key),
 			);
