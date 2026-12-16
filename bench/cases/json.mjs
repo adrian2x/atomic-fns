@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
+import { createFrom, mix32 } from "./case-helpers.js";
 
 const api = "stableStringify";
 
@@ -57,12 +58,6 @@ export const cases = [
 ];
 
 const casesById = new Map(cases.map((entry) => [entry.id, { ...entry }]));
-
-function mix(value) {
-	value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
-	value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
-	return (value ^ (value >>> 16)) >>> 0;
-}
 
 function record(size, word, reverse) {
 	const input = {};
@@ -488,7 +483,7 @@ export function makeCase(candidate, apiObject) {
 		),
 		prepare({ seed, offset, count }, calls) {
 			return Array.from({ length: count }, (_, i) =>
-				fixture(entry, mix(seed + offset + i), calls),
+				fixture(entry, mix32(seed + offset + i), calls),
 			);
 		},
 		run: errorClass
@@ -513,7 +508,7 @@ export function makeCase(candidate, apiObject) {
 				if (errorClass) {
 					assert.ok(isExpectedError(result.error, errorClass));
 				} else {
-					assert.equal(result, expectedText(entry, mix(seed + offset)));
+					assert.equal(result, expectedText(entry, mix32(seed + offset)));
 				}
 				if (expectedCalls) assert.deepEqual(calls, expectedCalls);
 				checkSnapshot(state);
@@ -522,12 +517,4 @@ export function makeCase(candidate, apiObject) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

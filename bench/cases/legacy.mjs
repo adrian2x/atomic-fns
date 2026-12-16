@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isPromise } from "node:util/types";
+import { wordAt } from "./case-helpers.js";
 
 function digestRow(algorithm, kind, length) {
 	const shape = `${algorithm.toLowerCase()}-${kind}-${length}`;
@@ -42,13 +43,6 @@ export async function create({
 	const entry = cases.find((candidate) => candidate.id === caseId);
 	if (!entry) throw new RangeError(`Unknown legacy benchmark case ${caseId}`);
 	return makeCase(entry, await import(implementationUrl));
-}
-
-function wordAt(seed, index) {
-	let word = seed + Math.imul(index, 0x9e3779b9);
-	word = Math.imul(word ^ (word >>> 16), 0x7feb352d);
-	word = Math.imul(word ^ (word >>> 15), 0x846ca68b);
-	return (word ^ (word >>> 16)) >>> 0;
 }
 
 function digestInput(kind, length, word) {

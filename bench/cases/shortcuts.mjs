@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { wordAt } from "./case-helpers.js";
 
 const sizes = Object.entries({ empty: 0, small: 8, medium: 128, large: 4096 });
 const POOL_SIZE = 32;
@@ -56,13 +57,6 @@ export const cases = [
 	row("fromHex", "mixed-case", { length: 8 }),
 	row("toBase64", "complete", { length: 3, byteOffset: 0 }),
 ];
-
-function wordAt(seed, index) {
-	let word = seed + Math.imul(index, 0x9e3779b9);
-	word = Math.imul(word ^ (word >>> 16), 0x7feb352d);
-	word = Math.imul(word ^ (word >>> 15), 0x846ca68b);
-	return (word ^ (word >>> 16)) >>> 0;
-}
 
 function pooled({ seed, offset, count }, make) {
 	const pool = new Array(POOL_SIZE);

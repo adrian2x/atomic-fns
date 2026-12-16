@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom } from "./case-helpers.js";
 
 function rows(operation, shapes) {
 	return shapes.map(([shape, capacity, size, pattern = shape]) => ({
@@ -136,15 +137,7 @@ function valueAt(base, rank, pattern) {
 	return pattern === "undefined" && rank === 0 ? undefined : base + 2 * rank;
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);
 
 export function makeCase(entry, { LRUCache }) {
 	if (!entry) throw new RangeError("Unknown cache case");
