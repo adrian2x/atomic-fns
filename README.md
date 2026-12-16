@@ -881,7 +881,7 @@ factor.
 `Intl` displays. It throws `RangeError` for codes with no minor unit, such as `XAU`, or codes not
 listed in ISO 4217. `round(digits)` accepts any code.
 
-`format(locale, options)` and `toLocaleString` use `Intl.NumberFormat` in currency style. By
+`format(locale?, options?)` and `toLocaleString` use `Intl.NumberFormat` in currency style. By
 default, the amount keeps its own fraction digits, up to 20. Setting `maximumFractionDigits`, a
 significant-digit option, a `roundingIncrement` other than 1, or a `notation` other than
 `'standard'` lets those options control the displayed precision.
@@ -914,9 +914,9 @@ npm run check
 `npm test` runs the unit tests. `npm run test:tooling` checks scripts, releases and README claims.
 
 `check` runs Biome, type checking, unit tests with coverage (90% lines, statements and functions,
-85% branches), tooling tests, the build, dist export checks, packed consumer runtime and type
-checks, `publint`, Are the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage
-and a JSR dry run.
+85% branches), tooling tests, the build, dist export checks, the `DateTime` host time zone
+check, packed consumer runtime and type checks, `publint`, Are the Types Wrong? (`attw`),
+`deno doc --lint`, rendered example coverage and a JSR dry run.
 
 Develop on Node 26.15.0. CI runs the full check and runtime smoke tests on that version and the
 latest Node 26 release. It checks the packed consumer with TypeScript 6.0.3 and 7.0.2. Required

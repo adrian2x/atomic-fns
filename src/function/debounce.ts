@@ -175,9 +175,9 @@ export function debounce<F extends (...args: never[]) => unknown>(
  * milliseconds have passed since the last call. With `maxWait`, a burst of calls also runs `fn` at
  * least once per `maxWait`. `wait` defaults to 0. Negative waits clamp to 0; waits that are NaN,
  * infinite or greater than 2147483647 throw `RangeError`; non-number waits throw `TypeError`. A
- * `maxWait` less than `wait` is raised to `wait`. Idle windows use `performance.now()` (faked by
- * default in Vitest 5 and Jest) and keep no timer when `wait > 0`. Held trailing calls use timers;
- * `wait === 0` keeps a timer until the next macrotask.
+ * `maxWait` less than `wait` is raised to `wait`. Idle windows use `performance.now()` and keep no
+ * timer when `wait > 0`, so tests need fake timers that also advance `performance.now()`. Held
+ * trailing calls use timers; `wait === 0` keeps a timer until the next macrotask.
  * @param fn The function to debounce.
  * @param wait Milliseconds to wait after the last call.
  * @param options `leading`, `trailing` and `maxWait`.
@@ -347,10 +347,10 @@ export function throttle<F extends (...args: never[]) => unknown>(
  * Creates a function that invokes `fn` at most once per `wait` milliseconds: on the leading edge,
  * and once more at the end of the window with the latest arguments if calls arrived during the
  * window (matching Lodash's leading and trailing defaults). The window opens before `fn` runs, so a
- * reentrant call or a throw from `fn` stays throttled. Idle windows use `performance.now()` (faked
- * by default in Vitest 5 and Jest) and keep no timer when `wait > 0`. Held trailing calls use
- * timers; `wait === 0` keeps one trailing invocation per macrotask. Waits are checked as in
- * {@link debounce}.
+ * reentrant call or a throw from `fn` stays throttled. Idle windows use `performance.now()` and
+ * keep no timer when `wait > 0`, so tests need fake timers that also advance `performance.now()`.
+ * Held trailing calls use timers; `wait === 0` keeps one trailing invocation per macrotask. Waits
+ * are checked as in {@link debounce}.
  * @param fn The function to throttle.
  * @param wait Milliseconds per window.
  * @param options `leading` and `trailing`.
