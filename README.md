@@ -29,7 +29,7 @@ rules.
 For security fixes, 2.2 raises the runtime minimums to Node `>=26.15.0`,
 Deno 2.9.9 or later and Bun 1.4.5 or later. This ends support for Node 24. Browser pages and workers
 need Baseline Newly available features through December 15, 2026. Shared memory requires cross-origin
-isolation. In browsers, `digest()` requires a secure context, while `uuid()` works on ordinary HTTP pages.
+isolation. In browsers, `digest()` requires a secure context.
 
 The package uses no Node APIs. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
 [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
@@ -642,37 +642,14 @@ randomInt(1, 6, { random: () => 0 }); // 1
 ```
 
 Each helper takes `{ random }` to replace `Math.random`. The source must return numbers in `[0, 1)`.
-For secrets, tokens or one-time codes, use `nanoid` from `atomic-fns/id` or `crypto.getRandomValues`.
+For secrets, tokens or one-time codes, use `crypto.getRandomValues`.
 
 For arrays and typed arrays, `sample` and small partial `sampleSize` calls read only the selected
 positions unless an array hole triggers a full scan. `sampleSize` copies all values for full samples
 or when `n >= 5 && n >= length / 2`. Sparse arrays may consume extra draws, so a seeded result can
 differ from sampling their collected values. `sampleSize(xs, 0)` reads no values.
 
-## IDs and encoding
-
-### Generate IDs
-
-`uniqueId` in `atomic-fns/id` returns the next decimal string from a realm-wide counter, starting at
-`'1'`. It takes no prefix and ignores arguments passed at runtime, like `crypto.randomUUID`. Add a
-prefix with a template string.
-
-```ts
-import { nanoid, uniqueId, uuid, uuidv7 } from "atomic-fns/id";
-
-const userId = `user_${uniqueId()}`;
-uuid(); // a random v4 UUID
-nanoid(); // 21 URL-safe characters
-const first = uuidv7();
-const second = uuidv7();
-first < second; // true
-```
-
-`uuidv7` preserves creation order within one module instance, even when the clock moves backward.
-It advances the timestamp by one millisecond when the sequence fills. A timestamp above the
-48-bit limit of `2 ** 48 - 1` milliseconds throws `RangeError` before updating the ordering state.
-
-The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
+## Encoding
 
 ### Encode bytes and UTF-8 strings
 

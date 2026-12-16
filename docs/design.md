@@ -8,7 +8,7 @@ Every export is available from both the root (`import { Decimal, keys, Heap } fr
 |---|---|
 | `atomic-fns/collections` | iteration over every collection shape, sorted maps and sets, trees, heap, deque, LRU cache, trie, frozen set and bisect |
 | `atomic-fns/decimal` | exact decimal arithmetic modeled on the TC39 Decimal draft, plus `Currency` |
-| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/id`, `atomic-fns/hash`, `atomic-fns/encoding`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, IDs, hashing, encoding and type checks |
+| `atomic-fns/object`, `atomic-fns/array`, `atomic-fns/function`, `atomic-fns/async`, `atomic-fns/string`, `atomic-fns/number`, `atomic-fns/random`, `atomic-fns/hash`, `atomic-fns/encoding`, `atomic-fns/is` | object paths, deep equality and cloning, array set operations, function wrappers, async helpers, string case conversion, number helpers, hashing, encoding and type checks |
 
 For security fixes, 2.2 requires Node `>=26.15.0`, Deno 2.9.9 or later, or Bun 1.4.5 or later. Node 24 support ends with this change. Browser pages and workers need Baseline Newly available features through December 15, 2026. Shared memory requires cross-origin isolation. Published types support TypeScript 6.0 and later.
 
@@ -87,12 +87,6 @@ When cancelled, `retry` rejects with the abort reason after an in-flight attempt
 `random(min?, max?, { float })`, `randomInt(min, max)`, `sample`, `sampleSize` and `shuffle`. These helpers use `Math.random` unless given `{ random }`.
 
 The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampling over an inclusive range of safe integers. After 64 rejected draws it returns the upper bound, introducing bias toward that bound even with a uniform source.
-
-### `atomic-fns/id`
-
-`uniqueId()`, `uuid()` (v4), `uuidv7()` (RFC 9562) and `nanoid(size?, alphabet?)`. `uuid()` works on ordinary HTTP pages. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
-
-`uuidv7` preserves creation order within one module instance, including through clock rollback. Sequence exhaustion advances the timestamp by a millisecond. A timestamp above the unsigned 48-bit limit throws `RangeError` before updating the ordering state.
 
 ### `atomic-fns/hash`
 

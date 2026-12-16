@@ -9,8 +9,6 @@ import {
 	toBase64,
 	toHex,
 	truncate,
-	uuid,
-	uuidv7,
 } from "../../dist/index.js";
 
 function equal(actual, expected) {
@@ -47,8 +45,6 @@ equal(keyHash, keyHash >>> 0);
 equal(hash(key), hash(key));
 equal(hash(key) === hash(Symbol()), false);
 equal(isError(new TypeError()), true);
-equal(uuid()[14], "4");
-equal(uuidv7() < uuidv7(), true);
 equal(
 	await digest("SHA-256", "abc"),
 	"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",

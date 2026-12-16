@@ -87,13 +87,7 @@ async function smokeHttpCrypto(page, url) {
 	await page.goto("http://atomic.test/");
 	await page.evaluate(async () => {
 		if (isSecureContext) throw new Error("Expected an insecure HTTP page");
-		const { digest, uuid } = await import("/dist/index.js");
-		if (
-			!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
-				uuid(),
-			)
-		)
-			throw new Error("Expected a v4 UUID over HTTP");
+		const { digest } = await import("/dist/index.js");
 		await digest("SHA-256", "abc").then(
 			() => {
 				throw new Error("Expected digest to reject over HTTP");
