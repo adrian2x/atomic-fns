@@ -47,6 +47,7 @@ Callbacks receive `(value, key, collection)`.
 - `groupBy`, `countBy`, `keyBy`, `partition` (`[pass, fail]`), `sortBy`, `orderBy` (`'asc' | 'desc'` per key), `minBy`, `maxBy`, `sumBy`, `meanBy`.
 - `sample`, `sampleSize` and `shuffle` (live in `atomic-fns/random` and accept any shape the same way).
 - `forEach` and `forEachRight` visit every entry, as native `forEach` does; use `some`, `every` or `for...of` to stop early.
+- `iteratorIncludes(iterator, value, skippedElements?)` searches a direct iterator by SameValueZero and closes it on a match, as the proposed `Iterator.prototype.includes` does.
 
 ### `atomic-fns/object`
 
@@ -61,9 +62,10 @@ Callbacks receive `(value, key, collection)`.
 ### `atomic-fns/array`
 
 - `chunk`, `zip`, `range(start?, stop, step?)` (Python bounds; returns an array), `remove(array, predicate)` (mutates the array and returns the removed elements), `dropWhile`, `takeWhile`.
+- `iteratorChunks(iterator, width)` and `iteratorZip(iterables, { mode, padding })` are the lazy counterparts of the eager `chunk` and `zip`. They match the proposed `Iterator.prototype.chunks` and `Iterator.zip`, return chainable iterators, and close open sources when returned early.
 - `uniqBy`, `uniqWith`, `difference`, `differenceBy`, `differenceWith`, `intersection`, `intersectionBy`, `union`, `unionBy`, `xor`, `xorBy`: preserve order of first appearance with duplicates removed, using SameValueZero unless a key or equality function is given.
 
-Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), `compact`, `without` (`filter`), `flatten` (`flat`), `insert` (`toSpliced`), `times` (`Array.from({ length })`), `unzip` (`zip(...rows)`), `sort`/`sorted` (`toSorted`), and lazy iteration (Iterator helpers).
+Deleted because a single native call does the job: `uniq` (`[...new Set(xs)]`), `compact`, `without` (`filter`), `flatten` (`flat`), `insert` (`toSpliced`), `times` (`Array.from({ length })`), `unzip` (`zip(...rows)`), `sort`/`sorted` (`toSorted`), and lazy `map`, `filter`, `take`, `drop` and `flatMap` (Iterator helpers).
 
 ### `atomic-fns/function`
 

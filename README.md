@@ -78,6 +78,16 @@ as the native method does. Both `forEachRight` and `findLast` read every entry f
 then visits in reverse, and `findLast` searches from the end. `some`, `every` and `find` stop once
 they have an answer.
 
+`iteratorIncludes(iterator, value, skippedElements?)` searches a direct iterator by SameValueZero,
+as the proposed `Iterator.prototype.includes` does. It closes the iterator on a match. Use
+`includes` for collections and strings.
+
+```ts
+import { iteratorIncludes } from "atomic-fns/collections";
+
+iteratorIncludes([1, NaN, 3].values(), NaN, 1); // true
+```
+
 `partition` splits values by a predicate. `sortBy` and `orderBy` sort stably by one or more keys,
 while `minBy`, `maxBy`, `sumBy` and `meanBy` pick or aggregate values using a callback.
 
@@ -221,6 +231,20 @@ import { chunk, range, zip } from "atomic-fns/array";
 
 chunk(["inv-1042", "inv-1043", "inv-1044"], 2); // [["inv-1042", "inv-1043"], ["inv-1044"]]
 zip(range(1, 10, 3), ["queued", "running", "done"]); // [[1, "queued"], [4, "running"], [7, "done"]]
+```
+
+`chunk` and `zip` stay eager and return arrays. For lazy iteration, `iteratorChunks(iterator, width)`
+and `iteratorZip(iterables, { mode, padding })` match the proposed `Iterator.prototype.chunks` and
+`Iterator.zip`. They return chainable iterators. `iteratorChunks` takes a direct iterator, so wrap an
+iterable with `Iterator.from`. `iteratorZip` takes an iterable of iterables or iterators. Its `mode`
+is `"shortest"` (the default), `"longest"` or `"strict"`, and `padding` is an iterable of fill values
+for `"longest"`. Returning early closes the open sources, in reverse order for `iteratorZip`.
+
+```ts
+import { iteratorChunks, iteratorZip } from "atomic-fns/array";
+
+iteratorChunks(Iterator.from([1, 2, 3, 4, 5]), 2).toArray(); // [[1, 2], [3, 4], [5]]
+iteratorZip([["a", "b"], new Set([1])], { mode: "longest" }).toArray(); // [["a", 1], ["b", undefined]]
 ```
 
 `uniqBy`, `uniqWith` and the `difference`, `intersection`, `union` and `xor` families keep the order
