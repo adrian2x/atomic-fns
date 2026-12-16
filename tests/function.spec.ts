@@ -764,6 +764,18 @@ describe("throttle", () => {
 		expect(seen).toEqual([1, 3]);
 	});
 
+	it("throttle trailing false opens a new window exactly at the deadline", () => {
+		const { seen, fn } = recorder();
+		const t = throttle(fn, 100, { trailing: false });
+		t(1);
+		vi.advanceTimersByTime(99);
+		t(2);
+		expect(seen).toEqual([1]);
+		vi.advanceTimersByTime(1);
+		t(3);
+		expect(seen).toEqual([1, 3]);
+	});
+
 	it("throttle leading false waits for the end of the window", () => {
 		const { seen, fn } = recorder();
 		const t = throttle(fn, 100, { leading: false });
