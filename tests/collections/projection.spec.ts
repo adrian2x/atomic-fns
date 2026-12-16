@@ -31,6 +31,14 @@ const map = new Map([
 	["first", 1],
 ]);
 const set = new Set(["second", "first"]);
+const taggedMap = {
+	[Symbol.iterator]: () => map.entries(),
+	[Symbol.toStringTag]: "Map",
+} satisfies Iterable<[string, number]> & { [Symbol.toStringTag]: string };
+const taggedSet = {
+	[Symbol.iterator]: () => set.values(),
+	[Symbol.toStringTag]: "Set",
+} satisfies Iterable<string> & { [Symbol.toStringTag]: string };
 class Ticket {
 	own = "open";
 
@@ -72,6 +80,16 @@ const inputs: readonly (readonly [
 	["bigint typed array", () => BigInt64Array.of(2n), [2n], [0]],
 	["Map", () => map, [2, 1], ["second", "first"]],
 	["Set", () => set, ["second", "first"], ["second", "first"]],
+	[
+		"tagged Map iterable",
+		() => taggedMap,
+		[
+			["second", 2],
+			["first", 1],
+		],
+		[0, 1],
+	],
+	["tagged Set iterable", () => taggedSet, ["second", "first"], [0, 1]],
 	[
 		"Map entries iterator",
 		() => map.entries(),

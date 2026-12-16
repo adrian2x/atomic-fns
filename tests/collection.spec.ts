@@ -302,6 +302,15 @@ describe("includes", () => {
 		expect(includes(collection as never, value as never)).toBe(expected);
 	});
 
+	it("types the search value by collection", () => {
+		expect(includes(null, "x")).toBe(false);
+		expect(includes(undefined, {})).toBe(false);
+		expect(includes("hello", "ell")).toBe(true);
+		expect(includes([1, 2], 2)).toBe(true);
+		// @ts-expect-error a number array is searched for numbers
+		expect(includes([1], "a")).toBe(false);
+	});
+
 	it("reads an iterable to the first match and closes it", () => {
 		let reads = 0;
 		let closed = false;
