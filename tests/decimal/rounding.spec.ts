@@ -21,25 +21,22 @@ const everyMode = (value: string, digits: number) =>
 	) as Record<RoundingMode, string>;
 
 describe("rounding modes", () => {
-	it("preserves RangeError for invalid digits, precision and modes", () => {
+	it("preserves RangeError for invalid digits and modes", () => {
 		const value = d(2);
 		expect(() => value.round("2" as never)).toThrow(RangeError);
 		expect(() => value.toFixed("2" as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { precision: "2" as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ precision: "2" as never })).toThrow(RangeError);
 		expect(() => value.round(0, 2 as never)).toThrow(RangeError);
 		expect(() => value.toFixed(0, 2 as never)).toThrow(RangeError);
-		expect(() => value.divide(3, { roundingMode: 2 as never })).toThrow(
-			RangeError,
-		);
-		expect(() => value.sqrt({ roundingMode: 2 as never })).toThrow(RangeError);
+		expect(() => value.toFixed(1.5)).toThrow(RangeError);
+		for (const method of ["round", "toFixed"] as const) {
+			expect(() => value[method](null as never), method).toThrow(RangeError);
+			expect(() => value[method](Number.NaN), method).toThrow(RangeError);
+			expect(() => value[method](0, null as never), method).toThrow(RangeError);
+		}
 	});
 
-	it("preserves the default precision and mode for nullish option fields", () => {
+	it("preserves the default sqrt precision and mode for nullish option fields", () => {
 		const options = { precision: null, roundingMode: null } as never;
-		expect(d(1).divide(3, options).toString()).toBe(d(1).divide(3).toString());
 		expect(d(2).sqrt(options).toString()).toBe(d(2).sqrt().toString());
 	});
 
@@ -124,6 +121,19 @@ describe("rounding modes", () => {
 		expect(Object.values(everyMode("2.5", 2))).toEqual(Array(9).fill("2.5"));
 	});
 
+	it("round ties in toFixed, divide and sqrt as round does", () => {
+		const positive = everyMode("2.5", 0);
+		const negative = everyMode("-2.5", 0);
+		for (const mode of MODES) {
+			const options = { precision: 1, roundingMode: mode };
+			expect(d("2.5").toFixed(0, mode), mode).toBe(positive[mode]);
+			expect(d("-2.5").toFixed(0, mode), mode).toBe(negative[mode]);
+			expect(d(5).divide(2, options).toString(), mode).toBe(positive[mode]);
+			expect(d(-5).divide(2, options).toString(), mode).toBe(negative[mode]);
+			expect(d("6.25").sqrt(options).toString(), mode).toBe(positive[mode]);
+		}
+	});
+
 	it("refuse an unknown mode, even when nothing needs rounding", () => {
 		const bad = "halfUp" as RoundingMode;
 		expect(() => d("1.9").round(0, bad)).toThrow(/roundingMode must be one of/);
@@ -156,6 +166,9 @@ describe("divide", () => {
 				.toString(),
 		).toBe("1");
 		expect(d(1).divide("1e70").toString()).toBe("1e-70");
+		expect(
+			d(1).divide(3, { precision: Decimal.MAX_PRECISION }).toString(),
+		).toBe(`0.${"3".repeat(Decimal.MAX_PRECISION)}`);
 	});
 
 	it("takes a significant-digit precision and a rounding mode", () => {
@@ -177,7 +190,8 @@ describe("divide", () => {
 	});
 
 	it("refuses a zero divisor, a precision out of range and options that are not an object", () => {
-		expect(() => d(1).divide(0)).toThrow("division by zero");
+		expect(() => d(1).divide(0)).toThrow(new RangeError("division by zero"));
+		expect(() => d(1).divide("-0")).toThrow(new RangeError("division by zero"));
 		for (const precision of [0, -1, 1.5, 10_001, Number.NaN]) {
 			expect(() => d(1).divide(3, { precision }), String(precision)).toThrow(
 				RangeError,
@@ -195,10 +209,18 @@ describe("divide", () => {
 		expect(
 			d(1).divide(8, { precision: Decimal.MAX_PRECISION }).toString(),
 		).toBe("0.125");
-		expect(() => d("1e10000").divide("0.1")).toThrow("exponent out of range");
-		expect(() => d("1e-10000").divide(10)).toThrow("exponent out of range");
-		expect(() => d("0.1").divide("1e10000")).toThrow("exponent out of range");
-		expect(() => d("1e-9990").divide(3)).toThrow("exponent out of range");
+		expect(() => d("1e10000").divide("0.1")).toThrow(
+			new RangeError("exponent out of range"),
+		);
+		expect(() => d("1e-10000").divide(10)).toThrow(
+			new RangeError("exponent out of range"),
+		);
+		expect(() => d("0.1").divide("1e10000")).toThrow(
+			new RangeError("exponent out of range"),
+		);
+		expect(() => d("1e-9990").divide(3)).toThrow(
+			new RangeError("exponent out of range"),
+		);
 		expect(d("1e-9990").divide(3, { precision: 10 }).toString()).toBe(
 			"3.333333333e-9991",
 		);
@@ -228,13 +250,17 @@ describe("remainder", () => {
 	});
 
 	it("refuses a zero divisor", () => {
-		expect(() => d(1).remainder(0)).toThrow("division by zero");
+		expect(() => d(1).remainder(0)).toThrow(new RangeError("division by zero"));
+		expect(() => d(1).remainder("-0")).toThrow(
+			new RangeError("division by zero"),
+		);
 	});
 });
 
 describe("round", () => {
 	it("rounds to fractional digits, or to tens with a negative count", () => {
 		expect(d("2.5").round().toString()).toBe("2");
+		expect(d("2.51").round().toString()).toBe("3");
 		expect(d("1.2345").round(2).toString()).toBe("1.23");
 		expect(d(15).round(-1).toString()).toBe("20");
 		expect(d(-15).round(-1, "halfExpand").toString()).toBe("-20");
@@ -257,13 +283,15 @@ describe("round", () => {
 			new RangeError("digits must be an integer from -10000 to 10000"),
 		);
 		expect(() => d("99e9999").round(-10_000, "ceil")).toThrow(
-			"exponent out of range",
+			new RangeError("exponent out of range"),
 		);
 	});
 
 	it("carries rounding across a power of ten", () => {
 		expect(d("0.999").round(0).toString()).toBe("1");
 		expect(d("1e10000").round(0).toString()).toBe("1e+10000");
+		expect(d("1.5e10000").round(-10_000).toString()).toBe("2e+10000");
+		expect(d("1e-10000").round(10_000).toString()).toBe("1e-10000");
 	});
 });
 
@@ -275,8 +303,8 @@ describe("toFixed", () => {
 		expect(d("3").toFixed(2)).toBe("3.00");
 		expect(d("0.1").toFixed(3)).toBe("0.100");
 		expect(d("1e21").toFixed(1)).toBe(`1${"0".repeat(21)}.0`);
-		expect(d("-0.4").toFixed()).toBe("0");
 		expect(d("2.5").toFixed(0, "halfEven")).toBe("2");
+		expect(d(1).toFixed(10_000)).toBe(`1.${"0".repeat(10_000)}`);
 	});
 
 	it("refuses digits out of range", () => {
@@ -301,6 +329,7 @@ describe("sqrt", () => {
 			"0.0000005205766033928148023641551664622255",
 		);
 		expect(d("6.25").sqrt().toString()).toBe("2.5");
+		expect(d("6.25e-6").sqrt().toString()).toBe("0.0025");
 		expect(d(0).sqrt().toString()).toBe("0");
 		expect(d("1e-40").sqrt().toString()).toBe("0.00000000000000000001");
 		expect(d("1e10000").sqrt().toString()).toBe("1e+5000");
@@ -313,6 +342,15 @@ describe("sqrt", () => {
 			d("6.25").sqrt({ precision: 1, roundingMode: "halfExpand" }).toString(),
 		).toBe("3");
 		expect(d(99).sqrt({ precision: 1 }).toString()).toBe("10");
+		expect(
+			d("12.25").sqrt({ precision: 1, roundingMode: "halfEven" }).toString(),
+		).toBe("4");
+		expect(d("6.250000000000000001").sqrt({ precision: 1 }).toString()).toBe(
+			"3",
+		);
+		expect(d("6.249999999999999999").sqrt({ precision: 1 }).toString()).toBe(
+			"2",
+		);
 		for (const mode of MODES) {
 			const expected = mode === "ceil" || mode === "expand" ? "2" : "1";
 			expect(d(2).sqrt({ precision: 1, roundingMode: mode }).toString()).toBe(
@@ -375,13 +413,15 @@ describe("sqrt", () => {
 			/^1\.41421356\d{4992}e-5000$/,
 		);
 		expect(() => d("2e-10000").sqrt({ precision: 5002 })).toThrow(
-			"exponent out of range",
+			new RangeError("exponent out of range"),
 		);
 	});
 
 	it("refuses a negative value", () => {
 		for (const value of [-1, "-0.5"]) {
-			expect(() => d(value).sqrt()).toThrow("square root of a negative number");
+			expect(() => d(value).sqrt()).toThrow(
+				new RangeError("square root of a negative number"),
+			);
 		}
 	});
 });
