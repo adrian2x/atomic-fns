@@ -6,6 +6,7 @@ import {
 	hash,
 	isEqual,
 	SortedMap,
+	stableStringify,
 	toBase64,
 	toHex,
 	truncate,
@@ -79,8 +80,20 @@ equal(isEqual(aborted, matchingAbort), true);
 equal(hash(aborted), hash(matchingAbort));
 equal(isEqual(aborted, new DOMException("Cancelled", "AbortError")), false);
 equal(cloneDeep(aborted), aborted);
+equal(isEqual(new Error("x"), new Error("x")), true);
+equal(hash(new Error("x")), hash(new Error("x")));
+equal(isEqual(new Error("x"), new Error("y")), false);
+equal(isEqual(new Error("x"), new TypeError("x")), false);
+equal(
+	stableStringify({ b: JSON.rawJSON("1e1000"), a: [new Date(0), undefined] }),
+	'{"a":["1970-01-01T00:00:00.000Z",null],"b":1e1000}',
+);
 equal(
 	await digest("SHA-256", "abc"),
 	"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+);
+equal(
+	await digest("SHA-256", view),
+	"ed049108bc18f2c64369e8d0ea42850bdd1a7d1dd340cfde716315579702a76c",
 );
 console.log("Runtime smoke passed");
