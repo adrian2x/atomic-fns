@@ -238,7 +238,8 @@ class Unfolding {
 	/** `undefined` and holes add nothing, since `isEqual` treats a hole as equal to `undefined`. */
 	#array(value: unknown[], below: number, tag: number): number {
 		let sum = 0;
-		const length = value.length;
+		// An arguments object has a writable length, which `isEqual` compares with `===`.
+		const length: unknown = value.length;
 		walkArrayIndices(
 			value,
 			(ev) => {
@@ -252,7 +253,8 @@ class Unfolding {
 			},
 			hasArrayIndex,
 		);
-		return mix(mix(tag, length), sum);
+		const lengthHash = typeof length === "number" ? length : memberHash(length);
+		return mix(mix(tag, lengthHash), sum);
 	}
 
 	#view(value: ArrayBufferView): number {

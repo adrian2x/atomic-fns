@@ -237,6 +237,27 @@ it("hash gives equivalent values the same uint32 and respects identity", () => {
 	}
 });
 
+it("hash reads arguments objects whose length is a BigInt", () => {
+	function withLength(length: unknown, ...values: unknown[]) {
+		const list = args(...values);
+		(list as { length: unknown }).length = length;
+		return list;
+	}
+	const boxedLength = Object(1n);
+	const boxedSparseLength = Object(2n ** 25n);
+	const pairs: [IArguments, IArguments][] = [
+		[withLength(1n, 7), withLength(1n, 7)],
+		[withLength(3n, 7, [8]), withLength(3n, 7, [8], undefined)],
+		[withLength(2n ** 25n, 7), withLength(2n ** 25n, 7)],
+		[withLength(boxedLength, 7), withLength(boxedLength, 7)],
+		[withLength(boxedSparseLength, 7), withLength(boxedSparseLength, 7)],
+	];
+	for (const [a, b] of pairs) {
+		expect(isEqual(a, b)).toBe(true);
+		expect(hash(a)).toBe(hash(b));
+	}
+});
+
 it("stableStringify sorts keys recursively and follows JSON semantics", () => {
 	expectTypeOf(stableStringify).toEqualTypeOf<
 		(value: unknown) => string | undefined
