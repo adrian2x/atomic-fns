@@ -21,8 +21,9 @@ const IS_MARK_OR_FORMAT = /^[\p{M}\p{Cf}]$/u;
 const HAS_LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 const ZWJ_EMOJI = /\u200D\p{ExtPict}/u;
 const RGI_EMOJI_AT = /\p{RGI_Emoji}/vy;
-// In mixed runs, modifiers are part of an emoji sequence or stay with the text.
-const RGI_EMOJI = /(?!\p{Emoji_Modifier})\p{RGI_Emoji}/gv;
+const EMOJI_OR_MODIFIER_RUN = /(\p{Emoji_Modifier}+)|\p{RGI_Emoji}/gv;
+const TEXT_PRESENTATION = "\uFE0E";
+const HAS_EMOJI = /\p{Emoji}/u;
 
 const COMBINING_ENCLOSING_KEYCAP = 0x20e3;
 
@@ -244,17 +245,37 @@ function fromSegments(s: string): string[] {
 		for (const part of splitRun(run, cache)) out.push(part);
 	};
 
+	const pushEmojiRun = (run: string): void => {
+		if (isRgiEmojiRun(run)) {
+			out.push(run);
+			return;
+		}
+		if (!HAS_EMOJI.test(run)) return;
+		EMOJI_OR_MODIFIER_RUN.lastIndex = 0;
+		let match: RegExpExecArray | null;
+		while ((match = EMOJI_OR_MODIFIER_RUN.exec(run)) !== null) {
+			if (
+				match[1] !== undefined ||
+				run[EMOJI_OR_MODIFIER_RUN.lastIndex] !== TEXT_PRESENTATION
+			)
+				out.push(match[0]);
+		}
+	};
+
 	const pushMixed = (run: string): void => {
 		let start = 0;
-		RGI_EMOJI.lastIndex = 0;
+		EMOJI_OR_MODIFIER_RUN.lastIndex = 0;
 		let match: RegExpExecArray | null;
-		while ((match = RGI_EMOJI.exec(run)) !== null) {
+		while ((match = EMOJI_OR_MODIFIER_RUN.exec(run)) !== null) {
 			// ICU can glue a preceding word to an emoji with a ZWJ.
 			const end =
-				run[match.index - 1] === "\u200D" ? match.index - 1 : match.index;
+				match[1] === undefined && run[match.index - 1] === "\u200D"
+					? match.index - 1
+					: match.index;
 			if (start < end) pushWords(run.slice(start, end));
-			out.push(match[0]);
-			start = RGI_EMOJI.lastIndex;
+			start = EMOJI_OR_MODIFIER_RUN.lastIndex;
+			if (match[1] !== undefined || run[start] !== TEXT_PRESENTATION)
+				out.push(match[0]);
 		}
 		if (start < run.length) pushWords(run.slice(start));
 	};
@@ -262,7 +283,7 @@ function fromSegments(s: string): string[] {
 	for (const { segment, isWordLike } of getWordSegmenter().segment(s)) {
 		if (!isWordLike && !HAS_LETTER_OR_NUMBER.test(segment)) {
 			const mayHoldEmoji = segment.length > 1 || segment.charCodeAt(0) > 0x7f;
-			if (mayHoldEmoji && isRgiEmojiRun(segment)) out.push(segment);
+			if (mayHoldEmoji) pushEmojiRun(segment);
 			continue;
 		}
 		if (!isWordLike) {
@@ -270,8 +291,7 @@ function fromSegments(s: string): string[] {
 			const glue = segment.search(ZWJ_EMOJI);
 			if (glue >= 0) {
 				pushMixed(segment.slice(0, glue));
-				const emoji = segment.slice(glue + 1);
-				if (isRgiEmojiRun(emoji)) out.push(emoji);
+				pushEmojiRun(segment.slice(glue + 1));
 				continue;
 			}
 		}
