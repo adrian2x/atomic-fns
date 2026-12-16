@@ -80,8 +80,25 @@ it("rejects malformed paths and holes in path lists", () => {
 	expect(() => get({}, [true] as never)).toThrow(TypeError);
 	expect(() => get({}, 5 as never)).toThrow(TypeError);
 	const holes = sparse(2, { 1: "a" }) as never;
+	expect(() => get({}, holes)).toThrow(TypeError);
 	expect(() => pick({}, holes)).toThrow(TypeError);
 	expect(() => omit({}, holes)).toThrow(TypeError);
+	expect(() => get({}, sparse(2 ** 28, { 1: "a" }) as never)).toThrow(
+		RangeError,
+	);
+});
+
+it("path lists snapshot before receiver getters mutate them", () => {
+	const path = ["a", "b"];
+	const source = {};
+	Object.defineProperty(source, "a", {
+		get() {
+			path.splice(0, path.length, "a", "c");
+			return { b: 1, c: 2 };
+		},
+	});
+	expect(get(source, path)).toBe(1);
+	expect(path).toStrictEqual(["a", "c"]);
 });
 
 it("set replaces missing or primitive steps in place", () => {
