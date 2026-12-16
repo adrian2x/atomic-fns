@@ -1,4 +1,4 @@
-import { expect, expectTypeOf, it } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
 import {
 	type FlattenOptions,
 	flattenObject,
@@ -411,6 +411,32 @@ it("omit ignores an own slice property and leaves the source array intact", () =
 	expect(out.length).toBe(3);
 	expect(Object.keys(source)).toStrictEqual(["0", "2", "slice"]);
 	expect(source[0]).toBe(1);
+});
+
+it("omit never copies an array through its species constructor", () => {
+	const target = [1, 2, 3];
+	const species = {
+		[Symbol.species]: new Proxy(class {}, { construct: () => target }),
+	};
+	const proxy = new Proxy(target, {
+		get: (array, key, receiver) =>
+			key === "constructor" ? species : Reflect.get(array, key, receiver),
+	});
+	const out = omit(proxy, ["0"]) as unknown[];
+	expect(out).not.toBe(target);
+	expect(out).toStrictEqual(sparse(3, { 1: 2, 2: 3 }));
+	expect(target).toStrictEqual([1, 2, 3]);
+});
+
+it("omit skips non-enumerable elements and never reads omitted getters", () => {
+	const read = vi.fn(() => "secret");
+	const source = Object.defineProperties([0, 1, 2], {
+		1: { get: read, enumerable: true },
+		2: { value: "hidden", enumerable: false },
+	});
+	const out = omit(source, ["1"]) as unknown[];
+	expect(read).not.toHaveBeenCalled();
+	expect(out).toStrictEqual(sparse(3, { 0: 0 }));
 });
 
 it("omit keeps cycles off the path and limits path depth", () => {
