@@ -8,14 +8,16 @@ import {
 	insortLeft,
 } from "../../src/collections/index.ts";
 
+const searches = [
+	["bisectLeft", bisectLeft],
+	["bisectRight", bisectRight],
+	["binarySearch", binarySearch],
+	["insort", insort],
+	["insortLeft", insortLeft],
+] as const;
+
 describe("bisect", () => {
-	it.each([
-		["bisectLeft", bisectLeft],
-		["bisectRight", bisectRight],
-		["binarySearch", binarySearch],
-		["insort", insort],
-		["insortLeft", insortLeft],
-	] as const)(
+	it.each(searches)(
 		"%s validates default-order probes when the search is empty",
 		(_, search) => {
 			const items: unknown[] = [];
@@ -34,6 +36,7 @@ describe("bisect", () => {
 			[[1, 2, 2, 4], 3, 3, 3],
 			[[2, 2], 2, 0, 2],
 			[[1, 2], 3, 2, 2],
+			[new Float64Array([0.5, 1.5, 2.5]), 2, 2, 2],
 		] as const) {
 			expect(bisectLeft<number>(items, probe)).toBe(left);
 			expect(bisectRight<number>(items, probe)).toBe(right);
@@ -67,24 +70,13 @@ describe("bisect", () => {
 		expect(() => bisect([null], null)).toThrow(/pass a comparator/);
 	});
 
-	it("clamps hi to the length and rejects a negative lo", () => {
+	it("clamps hi and validates bounds without mutating the input", () => {
 		const arr = [1, 2, 3];
 		expect(bisect(arr, 2, undefined, 0, 100)).toBe(2);
 		expect(bisectLeft(arr, 2, undefined, 0, 100)).toBe(1);
 		expect(bisect(arr, 2, undefined, 0, Infinity)).toBe(2);
 		expect(bisect(arr, 2, undefined, 0, -Infinity)).toBe(0);
-		expect(() => bisect(arr, 1, undefined, -1)).toThrow(RangeError);
-		expect(() => bisectLeft(arr, 1, undefined, -1)).toThrow(RangeError);
-	});
-
-	it("validates lower and upper bounds without mutating the input", () => {
-		for (const search of [
-			bisectLeft,
-			bisectRight,
-			binarySearch,
-			insort,
-			insortLeft,
-		]) {
+		for (const [, search] of searches) {
 			const items = [1, 2, 3];
 			expect(() => search(items, 2, undefined, -1)).toThrow(RangeError);
 			expect(() => search(items, 2, undefined, NaN, NaN)).toThrow(
@@ -137,6 +129,21 @@ describe("bisect", () => {
 		expect(result[0]).toBe(a);
 		expect(result[1]).toBe(b);
 		expect(insortLeft([a], b, byN)[0]).toBe(b);
+		const one = { n: 1 };
+		const twoA = { n: 2 };
+		const twoB = { n: 2 };
+		const three = { n: 3 };
+		const inserted = { n: 2 };
+		for (const insert of [insort, insortLeft]) {
+			const bounded = [one, twoA, twoB, three];
+			expect(insert(bounded, inserted, byN, 2, 2)).toBe(bounded);
+			expect(bounded).toHaveLength(5);
+			expect(bounded[0]).toBe(one);
+			expect(bounded[1]).toBe(twoA);
+			expect(bounded[2]).toBe(inserted);
+			expect(bounded[3]).toBe(twoB);
+			expect(bounded[4]).toBe(three);
+		}
 	});
 
 	it("binarySearch encodes a miss as -(insertion index) - 1", () => {
@@ -149,9 +156,5 @@ describe("bisect", () => {
 		expect(binarySearch(arr, 8)).toBe(-5);
 		expect(-binarySearch(arr, 4) - 1).toBe(bisectLeft(arr, 4));
 		expect(binarySearch(arr, 5, undefined, 0, 2)).toBe(-3);
-	});
-
-	it("works on typed arrays", () => {
-		expect(bisectLeft(new Float64Array([0.5, 1.5, 2.5]), 2)).toBe(2);
 	});
 });
