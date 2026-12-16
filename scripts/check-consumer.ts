@@ -127,6 +127,9 @@ function typeProbes(
 
 // Exercise inference and extracted signatures against the declarations in the tarball.
 const compatibilityCalls = `
+import { iteratorZip as rootIteratorZip } from "atomic-fns";
+import { iteratorChunks, iteratorZip } from "atomic-fns/array";
+import { iteratorIncludes } from "atomic-fns/collections";
 import { compose, flow } from "atomic-fns/function";
 import { mapKeys, mapValues, omitBy, pickBy } from "atomic-fns/object";
 
@@ -209,6 +212,48 @@ omitBy<typeof labeled>(labeled, onlyNumber);
 const ranked = Object.assign([1], { rank: 2 });
 pickBy(ranked, onlyNumber);
 omitBy(ranked, onlyNumber);
+
+type Same<A, B> =
+	(<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const found: Same<ReturnType<typeof iteratorIncludes>, boolean> = true;
+iteratorIncludes([1, NaN].values(), NaN, 1);
+// @ts-expect-error Arrays are iterables, not iterators.
+iteratorIncludes([1], 1);
+const batches = iteratorChunks([1, 2, 3].values(), 2);
+const batched: Same<typeof batches, IteratorObject<number[], undefined, unknown>> = true;
+// @ts-expect-error The width is a number.
+iteratorChunks([1].values(), "2");
+const mixed = iteratorZip([[1], new Set(["a"]), [true].values()]);
+const mixedRows: Same<
+	ReturnType<typeof mixed.toArray>,
+	[number, string, boolean][]
+> = true;
+const rootMixed: Same<
+	typeof rootIteratorZip,
+	typeof iteratorZip
+> = true;
+const strict = iteratorZip([[1], ["a"]], { mode: "strict" });
+const strictRows: Same<ReturnType<typeof strict.toArray>, [number, string][]> = true;
+const longest = iteratorZip([[1], ["a"]], { mode: "longest", padding: [null, false] });
+const longestRows: Same<
+	ReturnType<typeof longest.toArray>,
+	[number | null | undefined, string | false | undefined][]
+> = true;
+const anyMode: { mode?: "shortest" | "longest" | "strict" } = { mode: "longest" };
+const anyModeZip = iteratorZip([[1], ["a"]], anyMode);
+const anyModeRows: Same<
+	ReturnType<typeof anyModeZip.toArray>,
+	[number | undefined, string | undefined][]
+> = true;
+const columns: number[][] = [[1], [2]];
+const unknownWidth = iteratorZip(columns, { mode: "shortest" });
+const unknownWidthRows: Same<ReturnType<typeof unknownWidth.toArray>, number[][]> = true;
+const fromSet = iteratorZip(new Set([[1]]));
+const fromSetRows: Same<ReturnType<typeof fromSet.toArray>, number[][]> = true;
+const plain = iteratorZip([{ next: () => ({ done: false, value: 1 }) }]);
+const plainRows: Same<ReturnType<typeof plain.toArray>, [number][]> = true;
+// @ts-expect-error Misspelled mode.
+iteratorZip([[1]], { mode: "long" });
 `;
 
 const work = mkdtempSync(join(tmpdir(), "atomic-stack-consumer-"));

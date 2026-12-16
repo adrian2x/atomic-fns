@@ -5,6 +5,8 @@
  * SameValueZero unless a key or equality function is given.
  * @module array
  */
+export { iteratorChunks } from "./iterator-chunks.ts";
+export { iteratorZip } from "./iterator-zip.ts";
 export { chunk, dropWhile, range, remove, takeWhile, zip } from "./list.ts";
 export {
 	difference,

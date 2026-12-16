@@ -4,6 +4,7 @@
  * @module collections
  */
 export { entries, includes, isEmpty, keys, size, values } from "./entries.ts";
+export { iteratorIncludes } from "./iterator-includes.ts";
 export {
 	countBy,
 	groupBy,
