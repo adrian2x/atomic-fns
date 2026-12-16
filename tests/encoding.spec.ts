@@ -101,6 +101,28 @@ it("encodes empty views without including adjacent bytes", () => {
 	expect(toHex(empty)).toBe("");
 });
 
+it("encodes an out-of-bounds view of a shrunk buffer as empty", () => {
+	const buffer = new ArrayBuffer(8, { maxByteLength: 8 });
+	const view = new Uint8Array(buffer, 2, 4);
+	buffer.resize(1);
+	expect(toHex(view)).toBe("");
+	expect(toBase64(view)).toBe("");
+	expect(toBase64(view, { alphabet: "base64url" })).toBe("");
+});
+
+it("encodes the bytes of a DataView with an own constructor property", () => {
+	const view = new DataView(padded.buffer, 2, 2);
+	Object.defineProperty(view, "constructor", { value: Uint8Array });
+	expect(toHex(view)).toBe("00ff");
+	expect(toBase64(view)).toBe("AP8=");
+});
+
+it("encoders reject an object that only inherits from ArrayBuffer", () => {
+	const counterfeit = Object.create(ArrayBuffer.prototype) as ArrayBuffer;
+	expect(() => toHex(counterfeit)).toThrow(TypeError);
+	expect(() => toBase64(counterfeit)).toThrow(TypeError);
+});
+
 it.each([
 	{ data: 1 },
 	{ data: null },

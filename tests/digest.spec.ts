@@ -95,6 +95,24 @@ describe("digest", () => {
 		await expect(digest("SHA-256", padded.subarray(2, 2))).resolves.toBe(empty);
 	});
 
+	it("hashes the bytes of a shared DataView with an own constructor property", async () => {
+		const view = new DataView(shared.buffer, 2, 4);
+		Object.defineProperty(view, "constructor", { value: Uint8Array });
+		await expect(digest("SHA-256", view)).resolves.toBe(
+			"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+		);
+	});
+
+	it.each<[string, (buffer: ArrayBuffer) => Input]>([
+		["ArrayBuffer", (buffer) => buffer],
+		["DataView", (buffer) => new DataView(buffer)],
+	])("rejects a detached %s with TypeError", async (_, wrap) => {
+		const buffer = new ArrayBuffer(4);
+		const data = wrap(buffer);
+		structuredClone(buffer, { transfer: [buffer] });
+		await expect(digest("SHA-256", data)).rejects.toThrow(TypeError);
+	});
+
 	it.each([
 		{ data: 1 },
 		{ data: null },
