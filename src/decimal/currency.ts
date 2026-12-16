@@ -38,6 +38,10 @@ function currencyFormatter(
 			maximumFractionDigits: EXACT_FRACTION_DIGITS,
 		});
 	}
+	if (options === null) {
+		// Intl throws its TypeError for null options only after rejecting a malformed locale.
+		return new Intl.NumberFormat(locales, options);
+	}
 	const supplied = Object(options) as Intl.NumberFormatOptions;
 	let hasPrecision = false;
 	const format = new Intl.NumberFormat(
@@ -361,6 +365,7 @@ export class Currency {
 	 * {@link Currency.round} first for minor units. The default cap rounds with `'halfExpand'`.
 	 * Pair `roundingMode` with `maximumFractionDigits` to choose another mode.
 	 * `style` and `currency` always come from this amount.
+	 * @throws {TypeError} when `options` is `null`, as `Intl.NumberFormat` does.
 	 * @throws {RangeError} when the magnitude exceeds the exact value of `Number.MAX_VALUE`, a
 	 * nonzero amount rounds to zero as a `Number`, or the locale is malformed or longer than 255
 	 * characters.
