@@ -16,6 +16,34 @@ function equal(actual, expected) {
 		throw new Error(`Expected ${expected}, received ${actual}`);
 }
 
+const memory = new WebAssembly.Memory({
+	initial: 1,
+	maximum: 1,
+	shared: true,
+});
+class SharedPage extends memory.buffer.constructor {}
+const shared = new SharedPage(8);
+Object.defineProperty(shared, Symbol.toStringTag, { value: "Storage" });
+const view = new Uint8Array(shared);
+view[0] = 42;
+const copy = cloneDeep({ shared, view });
+equal(copy.shared === shared, false);
+equal(Object.getPrototypeOf(copy.shared), Object.getPrototypeOf(shared));
+equal(copy.shared.byteLength, shared.byteLength);
+equal(copy.view.buffer, copy.shared);
+const clonedBytes = new Uint8Array(copy.shared);
+equal(clonedBytes[0], 42);
+copy.view[0] = 7;
+equal(clonedBytes[0], 7);
+equal(view[0], 42);
+const bytesInMemory = new Uint8Array(memory.buffer);
+bytesInMemory[0] = 9;
+const bufferCopy = cloneDeep(memory.buffer);
+equal(bufferCopy === memory.buffer, false);
+equal(Object.getPrototypeOf(bufferCopy), Object.getPrototypeOf(memory.buffer));
+equal(bufferCopy.byteLength, memory.buffer.byteLength);
+equal(new Uint8Array(bufferCopy)[0], 9);
+
 equal(toHex(fromBase64(toBase64("hi"))), "6869");
 equal(toHex(fromHex("A0ff")), "a0ff");
 const bytes = Uint8Array.of(0, 255);

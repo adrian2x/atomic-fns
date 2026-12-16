@@ -5,8 +5,13 @@ import { cloneDeep } from "../src/object/index.ts";
 import { sparse } from "./sparse.ts";
 
 const tag = Symbol("metadata");
+const ignored = {
+	enumerable: true,
+	get(): never {
+		throw new Error("read ignored metadata");
+	},
+};
 
-class List extends Array<number> {}
 class Index extends Map<number, string> {}
 class Day extends Date {}
 class Pattern extends RegExp {}
@@ -17,7 +22,6 @@ class Amount extends Number {}
 class Label extends String {}
 
 const subclasses: [kind: string, value: object, copiesStrings: boolean][] = [
-	["Array", List.of(1), true],
 	["Map", new Index([[1, "one"]]), true],
 	["Set", new FrozenSet([{ id: 1 }]), true],
 	["Date", new Day(1), true],
@@ -101,19 +105,14 @@ describe("cloneDeep", () => {
 			when: new Date(0),
 			tags,
 			list: [row, { id: 1 }],
-			[tag]: row,
 		} as const;
-		Object.defineProperty(src, "hidden", { value: 1 });
-		Object.defineProperty(src, Symbol("hidden"), { value: 2 });
 		const copy = cloneDeep(src);
 		expectTypeOf(copy).toEqualTypeOf<typeof src>();
 		expect(copy).not.toBe(src);
-		expect(Reflect.ownKeys(copy)).toEqual(["when", "tags", "list", tag]);
 		expect(copy.list).not.toBe(src.list);
 		expect(copy.list).toStrictEqual([{ id: 1 }, { id: 1 }]);
 		expect(copy.list[0]).not.toBe(row);
 		expect(copy.list[0]).not.toBe(copy.list[1]);
-		expect(copy[tag]).toBe(copy.list[0]);
 		expect(copy.when).not.toBe(src.when);
 		expect(copy.when.getTime()).toBe(0);
 		expect(copy.tags).not.toBe(src.tags);
@@ -187,23 +186,87 @@ describe("cloneDeep", () => {
 		}
 	});
 
-	it("distinguishes empty arrays, holes, hidden indices and explicit undefined", () => {
+	it("copies only enumerable own string keys from plain records", () => {
+		const foreign = runInNewContext("({})") as object;
+		for (const record of [{}, Object.create(null) as object, foreign]) {
+			const src = Object.assign(record, { id: 1, [tag]: 2 });
+			Object.defineProperty(src, "hidden", { value: 3 });
+			Object.defineProperty(src, Symbol("ignored"), ignored);
+			const copy = cloneDeep(src);
+			expect(Reflect.ownKeys(copy)).toEqual(["id"]);
+			expect(copy.id).toBe(1);
+		}
+
+		const tagged = Object.defineProperty({}, Symbol.toStringTag, ignored);
+		expect(cloneDeep(tagged)).toBe(tagged);
+	});
+
+	it("copies only array indices and fills a hole with undefined", () => {
 		const item = { id: 1 };
-		const src = Object.assign(sparse(5, { 1: undefined, 3: item }), {
+		const src = Object.assign(sparse(3, { 0: item, 2: item }), {
 			"01": item,
+			[tag]: item,
 		});
-		Object.defineProperty(src, 2, { value: "hidden" });
+		Object.defineProperty(src, "extra", ignored);
+		Object.defineProperty(src, Symbol("ignored"), ignored);
 		const copy = cloneDeep(src);
-		expect(copy.length).toBe(5);
-		expect(Reflect.ownKeys(copy)).toEqual(["1", "3", "length", "01"]);
+		expect(Reflect.ownKeys(copy)).toEqual(["0", "1", "2", "length"]);
+		expect(copy[0]).toEqual(item);
+		expect(copy[0]).not.toBe(item);
 		expect(copy[1]).toBeUndefined();
-		expect(copy[3]).toEqual({ id: 1 });
-		expect(copy[3]).not.toBe(item);
-		expect(copy["01"]).toBe(copy[3]);
+		expect(copy[2]).toBe(copy[0]);
 		const empty: number[] = [];
 		const result = cloneDeep(empty);
 		expect(result).not.toBe(empty);
 		expect(result).toStrictEqual([]);
+	});
+
+	it("copies inherited and own non-enumerable array indices as own aliases", () => {
+		class Rows extends Array<{ id: number }> {}
+		const row = { id: 1 };
+		Object.defineProperty(Rows.prototype, 0, { value: row });
+		const src = new Rows(2);
+		Object.defineProperty(src, 1, { value: row });
+
+		const copy = cloneDeep(src);
+		expect(Object.hasOwn(copy, 0)).toBe(true);
+		expect(Object.hasOwn(copy, 1)).toBe(true);
+		expect(copy[0]).toEqual(row);
+		expect(copy[0]).not.toBe(row);
+		expect(copy[1]).toBe(copy[0]);
+
+		const error = new Error("inherited getter");
+		Object.defineProperty(Rows.prototype, 2, {
+			get() {
+				throw error;
+			},
+		});
+		expect(() => cloneDeep(new Rows(3))).toThrow(error);
+	});
+
+	it("copies packed aliases and cycles without reading species or calling setters", () => {
+		class Packed extends Array<{ parent?: object }> {
+			static override get [Symbol.species](): ArrayConstructor {
+				throw new Error("read species");
+			}
+		}
+		Object.defineProperty(Packed.prototype, 0, {
+			set() {
+				throw new Error("wrote through the prototype");
+			},
+		});
+		const child: { parent?: object } = {};
+		const src = new Packed(child, child);
+		child.parent = src;
+
+		const copy = cloneDeep(src);
+		expect(copy).not.toBe(src);
+		expect(Object.getPrototypeOf(copy)).toBe(Packed.prototype);
+		expect(Object.hasOwn(copy, 0)).toBe(true);
+		expect(copy[0]).not.toBe(child);
+		expect(copy[1]).toBe(copy[0]);
+		expect(copy[0].parent).toBe(copy);
+		expect(child.parent).toBe(src);
 	});
 
 	it.each(subclasses)(
@@ -296,6 +359,34 @@ describe("cloneDeep", () => {
 		for (const key of ["tagged", "point", "args"] as const) {
 			expect(copy[key]).toBe(src[key]);
 		}
+	});
+
+	it("copies foreign views onto one independent shared buffer", () => {
+		const src = runInNewContext(`
+			const buffer = new SharedArrayBuffer(8);
+			const words = new Uint16Array(buffer, 2, 2);
+			words[1] = 0x1111;
+			({ words, view: new DataView(buffer, 4, 2), buffer })`) as {
+			words: Uint16Array;
+			view: DataView;
+			buffer: SharedArrayBuffer;
+		};
+		const copy = cloneDeep(src);
+		for (const key of ["words", "view", "buffer"] as const) {
+			expect(copy[key]).not.toBe(src[key]);
+			expect(Object.getPrototypeOf(copy[key])).toBe(
+				Object.getPrototypeOf(src[key]),
+			);
+		}
+		expect(copy.buffer.byteLength).toBe(8);
+		expect(copy.words.buffer).toBe(copy.buffer);
+		expect(copy.view.buffer).toBe(copy.buffer);
+		expect([copy.words.byteOffset, copy.words.length]).toEqual([2, 2]);
+		expect([copy.view.byteOffset, copy.view.byteLength]).toEqual([4, 2]);
+		expect(copy.view.getUint16(0)).toBe(0x1111);
+		copy.view.setUint16(0, 0x2222);
+		expect(copy.words[1]).toBe(0x2222);
+		expect(src.words[1]).toBe(0x1111);
 	});
 
 	it("shares one independent buffer across overlapping views and a back-reference", () => {
