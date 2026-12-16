@@ -143,7 +143,14 @@ it("isMatch and matches check each partner of a shared or cyclic shape", () => {
 	]);
 	shape.back = pattern;
 	value.back = row;
-	check([["shared cycle", row, pattern, true]]);
+	const source: unknown[] = [];
+	const target: unknown[] = [];
+	source[0] = source;
+	target[0] = target;
+	check([
+		["shared cycle", row, pattern, true],
+		["array root cycle", target, source, true],
+	]);
 });
 
 it("isMatch and matches reject later candidates that refer back to a failed one", () => {
@@ -196,6 +203,25 @@ it("matches filters by the captured source and rechecks cyclic targets", () => {
 	expect(predicate(target)).toBe(false);
 	expect(isMatch(target, source)).toBe(false);
 	source.id = 2;
+	expect(predicate(target)).toBe(true);
+});
+
+it("matches retries after a getter re-enters the predicate and throws", () => {
+	const predicate = matches({ child: { active: true } });
+	let fail = true;
+	const target = {
+		child: {
+			get active() {
+				const matched = predicate({ child: { active: true } });
+				if (fail) {
+					fail = false;
+					throw new Error("getter failed");
+				}
+				return matched;
+			},
+		},
+	};
+	expect(() => predicate(target)).toThrow("getter failed");
 	expect(predicate(target)).toBe(true);
 });
 
