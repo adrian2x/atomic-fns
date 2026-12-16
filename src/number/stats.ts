@@ -1,4 +1,4 @@
-import { Mean } from "../internal/mean.ts";
+import { exactUnits, Mean, roundUnits } from "../internal/mean.ts";
 import { round } from "./round.ts";
 
 function assertNumber(value: unknown, name: string): void {
@@ -8,7 +8,7 @@ function assertNumber(value: unknown, name: string): void {
 
 /**
  * Adds the numbers in an iterable from left to right, like a loop with `+`; an empty iterable sums
- * to `0`. For a correctly rounded total, use `Math.sumPrecise` where the runtime supports it.
+ * to `0`. For a correctly rounded total, use {@link sumPrecise}.
  * @param values The numbers to add.
  * @returns The total.
  * @throws {TypeError} when `values` is not iterable (including `null` and `undefined`, which lodash
@@ -26,6 +26,41 @@ export function sum(values: Iterable<number>): number {
 		sum += value;
 	}
 	return sum;
+}
+
+/**
+ * Adds the numbers in an iterable exactly and rounds the total once, to the nearest double with
+ * ties to even, as the ES2026 `Math.sumPrecise` does. An empty iterable, or one holding only `-0`,
+ * sums to `-0`. Any `NaN`, or both infinities, give `NaN`; otherwise an infinity wins, and an exact
+ * total past the largest double rounds to an infinity of its sign.
+ * @param values The numbers to add.
+ * @returns The correctly rounded total.
+ * @throws {TypeError} when `values` is not iterable or contains a non-number. The iterator is
+ * closed before the error propagates.
+ * @example
+ * ```ts
+ * sumPrecise([0.1, 0.2, 0.3]); // 0.6
+ * sumPrecise([1e20, 0.1, -1e20]); // 0.1
+ * sumPrecise([]); // -0
+ * ```
+ */
+export function sumPrecise(values: Iterable<number>): number {
+	// https://tc39.es/ecma262/#sec-math.sumprecise
+	let total = 0n;
+	let onlyNegativeZero = true;
+	let nonFinite = 0;
+	for (const value of values) {
+		assertNumber(value, "sumPrecise");
+		if (!Number.isFinite(value)) {
+			nonFinite += value;
+		} else if (!Object.is(value, -0)) {
+			onlyNegativeZero = false;
+			if (value !== 0) total += exactUnits(value);
+		}
+	}
+	if (nonFinite !== 0) return nonFinite;
+	if (onlyNegativeZero) return -0;
+	return roundUnits(total, 1n);
 }
 
 /**

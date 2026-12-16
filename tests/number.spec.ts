@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
 	ceil,
 	clamp,
@@ -8,6 +8,7 @@ import {
 	mean,
 	round,
 	sum,
+	sumPrecise,
 } from "../src/number/index.ts";
 
 describe("round", () => {
@@ -216,6 +217,8 @@ describe("sum and mean", () => {
 		expect(mean([max, max, Infinity])).toBe(Infinity);
 		expect(mean([Infinity, -Infinity])).toBeNaN();
 		expect(mean([1, NaN])).toBeNaN();
+		expect(mean([-Number.MIN_VALUE, 0])).toBe(-0);
+		expect(mean([-0])).toBe(0);
 	});
 
 	it("add and average any iterable of numbers", () => {
@@ -230,11 +233,13 @@ describe("sum and mean", () => {
 	it("add left to right, as a loop with + does", () => {
 		expect(sum([0.1, 0.2, 0.3])).toBe(0.1 + 0.2 + 0.3);
 		expect(sum([Number.POSITIVE_INFINITY, 1])).toBe(Number.POSITIVE_INFINITY);
+		expect(sum([1e20, 0.1, -1e20])).toBe(0);
 	});
 
 	it.each([
 		["sum", sum, 6],
 		["mean", mean, 3],
+		["sumPrecise", sumPrecise, 6],
 	])("%s consumes a one-shot iterator", (_name, aggregate, result) => {
 		expect(aggregate([2, 4].values())).toBe(result);
 	});
@@ -249,6 +254,75 @@ describe("sum and mean", () => {
 			new TypeError("mean expects numbers, got string"),
 		);
 		expect(() => mean({ length: 2 } as never)).toThrow(TypeError);
+		expect(() => sumPrecise(null as never)).toThrow(TypeError);
+		expect(() => sumPrecise("12" as never)).toThrow(
+			new TypeError("sumPrecise expects numbers, got string"),
+		);
+	});
+});
+
+describe("sumPrecise", () => {
+	const max = Number.MAX_VALUE;
+	const tiny = Number.MIN_VALUE;
+
+	it.each([
+		[[0.1, 0.2, 0.3], 0.6],
+		[[1e20, 0.1, -1e20], 0.1],
+		[[1, 1e100, 1, -1e100], 2],
+		[[2 ** 53, 1, 1], 2 ** 53 + 2],
+		[[2 ** 53, 1], 2 ** 53],
+		[[2 ** 53, 3], 2 ** 53 + 4],
+		[[1, 2 ** -53], 1],
+		[[1, 2 ** -53, 2 ** -105], 1 + 2 ** -52],
+		[[tiny, tiny, -tiny], tiny],
+		[[max, max, -max], max],
+		[[max, 2 ** 969], max],
+		[[max, 2 ** 970], Infinity],
+		[[max, max], Infinity],
+		[[-max, -max], -Infinity],
+		[[Infinity, 1, -max], Infinity],
+		[[-Infinity, -Infinity], -Infinity],
+		[[Infinity, -Infinity], NaN],
+		[[NaN, Infinity], NaN],
+		[[1, NaN, 2], NaN],
+	])("adds %j exactly and rounds once to %d", (values, expected) => {
+		expect(sumPrecise(values)).toBe(expected);
+	});
+
+	it.each([
+		[[], -0],
+		[[-0], -0],
+		[[-0, -0], -0],
+		[[-0, 0], 0],
+		[[0], 0],
+		[[1, -1], 0],
+		[[-tiny, tiny], 0],
+	])("signs the zero total of %j as %d", (values, expected) => {
+		expect(sumPrecise(values)).toBe(expected);
+	});
+
+	it("checks every value and closes the iterator on a non-number", () => {
+		let closed = false;
+		function* values(): Generator<unknown> {
+			try {
+				yield NaN;
+				yield "1";
+				yield 2;
+			} finally {
+				closed = true;
+			}
+		}
+		expect(() => sumPrecise(values() as Iterable<number>)).toThrow(
+			new TypeError("sumPrecise expects numbers, got string"),
+		);
+		expect(closed).toBe(true);
+	});
+
+	it("takes any number iterable and returns a number", () => {
+		expectTypeOf(sumPrecise).toEqualTypeOf<
+			(values: Iterable<number>) => number
+		>();
+		expectTypeOf(sumPrecise(new Float64Array([0.5]))).toEqualTypeOf<number>();
 	});
 });
 

@@ -624,14 +624,25 @@ truncate("Payment received for invoice 1042", { length: 24 }); // "Payment recei
 ### Round and format numbers
 
 `round`, `floor` and `ceil` in `atomic-fns/number` work on the printed decimal, so `1.005` rounds as
-written. `clamp` limits a value, `inRange` checks a range, and `sum` and `mean` aggregate numbers.
+written. `clamp` limits a value, `inRange` checks a range, and `sum`, `sumPrecise` and `mean`
+aggregate numbers. `sum` adds left to right in floating point, while `sumPrecise` adds exactly and
+rounds once.
 
 ```ts
-import { clamp, formatBytes, mean, round } from "atomic-fns/number";
+import {
+	clamp,
+	formatBytes,
+	mean,
+	round,
+	sum,
+	sumPrecise,
+} from "atomic-fns/number";
 
 round(1.005, 2); // 1.01
 clamp(15, 0, 10); // 10
 mean([120, 180, 240]); // 180
+sum([1e20, 1, -1e20]); // 0
+sumPrecise([1e20, 1, -1e20]); // 1
 formatBytes(1536); // "1.54 kB"
 formatBytes(1536, { binary: true }); // "1.5 KiB"
 ```
