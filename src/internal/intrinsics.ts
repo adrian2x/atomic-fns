@@ -18,29 +18,43 @@ export const arrayBufferMaxByteLength = intrinsicGetter<number>(
 	"maxByteLength",
 );
 
+function sharedBufferConstructor(): typeof SharedArrayBuffer | undefined {
+	const global = globalThis.SharedArrayBuffer as
+		| typeof SharedArrayBuffer
+		| undefined;
+	if (global !== undefined) return global;
+	// Pages without cross-origin isolation hide the global but can still create shared WebAssembly memory.
+	try {
+		const memory = new WebAssembly.Memory({
+			initial: 0,
+			maximum: 0,
+			shared: true,
+		});
+		return memory.buffer.constructor as typeof SharedArrayBuffer;
+	} catch {
+		return undefined;
+	}
+}
+
 function bindSharedBuffer() {
-	// Browsers can hide the global. A fresh memory supplies this realm's constructor.
-	const memory = new WebAssembly.Memory({
-		initial: 0,
-		maximum: 0,
-		shared: true,
-	});
-	const SharedBuffer = memory.buffer.constructor as typeof SharedArrayBuffer;
+	const SharedBuffer = sharedBufferConstructor();
+	if (SharedBuffer === undefined) return undefined;
 	const { prototype } = SharedBuffer;
-	const intrinsics = {
+	return {
 		SharedBuffer,
 		byteLength: intrinsicGetter<number>(prototype, "byteLength"),
 		growable: intrinsicGetter<boolean>(prototype, "growable"),
 		maxByteLength: intrinsicGetter<number>(prototype, "maxByteLength"),
 	};
-	nativePrototypes.set(prototype, "[object SharedArrayBuffer]");
-	return intrinsics;
 }
 
-let shared: ReturnType<typeof bindSharedBuffer> | undefined;
+const shared = bindSharedBuffer();
 
+/** Callers reach this only after a value proved it holds a shared buffer slot. */
 export function sharedBufferIntrinsics() {
-	return (shared ??= bindSharedBuffer());
+	if (shared === undefined)
+		throw new TypeError("SharedArrayBuffer is not available");
+	return shared;
 }
 
 export const mapSize = intrinsicGetter<number>(Map.prototype, "size");
@@ -127,7 +141,8 @@ export function hasSlot(value: object, tag: string): boolean {
 				arrayBufferByteLength(value);
 				break;
 			case "[object SharedArrayBuffer]":
-				sharedBufferIntrinsics().byteLength(value);
+				if (shared === undefined) return false;
+				shared.byteLength(value);
 				break;
 			case "[object RegExp]":
 				return (
@@ -137,11 +152,7 @@ export function hasSlot(value: object, tag: string): boolean {
 				return readWrapper(value, tag) !== undefined;
 		}
 		return true;
-	} catch (error) {
-		// A failure to bind the intrinsics says nothing about the receiver's slots.
-		if (tag === "[object SharedArrayBuffer]" && shared === undefined) {
-			throw error;
-		}
+	} catch {
 		return false;
 	}
 }
@@ -185,6 +196,11 @@ const nativePrototypes = new Map<object, string>([
 	[BigInt.prototype, "[object BigInt]"],
 	[Symbol.prototype, "[object Symbol]"],
 ]);
+if (shared !== undefined)
+	nativePrototypes.set(
+		shared.SharedBuffer.prototype,
+		"[object SharedArrayBuffer]",
+	);
 
 /**
  * The native kind a same-realm chain can hold: the first native prototype on it, or `null` when
@@ -196,13 +212,6 @@ function localKind(value: object): string | null | undefined {
 	if (proto === null) return null;
 	for (let hops = 0; proto !== null && hops < MAX_TAG_HOPS; hops++) {
 		if (proto === Object.prototype) return null;
-		// A subclass can shadow the tag before we have registered the native prototype.
-		if (
-			shared === undefined &&
-			Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag)?.value ===
-				"SharedArrayBuffer"
-		)
-			sharedBufferIntrinsics();
 		const tag = nativePrototypes.get(proto);
 		if (tag !== undefined) return tag;
 		proto = Object.getPrototypeOf(proto) as object | null;
