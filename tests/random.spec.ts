@@ -6,21 +6,11 @@ import {
 	sampleSize,
 	shuffle,
 } from "../src/random/index.ts";
+import { mulberry32 } from "./mulberry32.ts";
 import { sparse } from "./sparse.ts";
 
 const LAST_DRAW = 1 - 2 ** -53;
 const fixed = (draw: number) => () => draw;
-
-// Mulberry32: a seeded source with 32-bit precision.
-const seeded = (seed: number) => {
-	let state = seed;
-	return () => {
-		state = (state + 0x6d2b79f5) | 0;
-		let t = Math.imul(state ^ (state >>> 15), 1 | state);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-	};
-};
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -275,7 +265,7 @@ describe("sampleSize", () => {
 	});
 
 	it("keeps seeded draws from dense arrays unchanged", () => {
-		const random = seeded(17);
+		const random = mulberry32(17);
 		const source = [10, 20, 30, 40, 50];
 
 		expect([
@@ -345,7 +335,7 @@ describe("sampleSize", () => {
 
 describe("sampling distribution", () => {
 	it("gives every permutation of three values an even share", () => {
-		const random = seeded(3);
+		const random = mulberry32(3);
 		const counts = new Map<string, number>();
 		for (let round = 0; round < 600; round++) {
 			const key = shuffle([0, 1, 2], { random }).join("");
@@ -360,7 +350,7 @@ describe("sampling distribution", () => {
 	});
 
 	it("selects every position evenly for single and partial samples", () => {
-		const random = seeded(5);
+		const random = mulberry32(5);
 		const single = [0, 0, 0, 0, 0];
 		const partial = [0, 0, 0, 0, 0];
 		for (let round = 0; round < 500; round++) {
@@ -383,9 +373,9 @@ describe("sampling distribution", () => {
 		"draws the same seeded values from an array and its iterator for n = %i",
 		(n) => {
 			const values = [10, 20, 30, 40, 50, 60, 70, 80, 90];
-			const fromArray = sampleSize(values, n, { random: seeded(11) });
+			const fromArray = sampleSize(values, n, { random: mulberry32(11) });
 			const fromIterator = sampleSize(values.values(), n, {
-				random: seeded(11),
+				random: mulberry32(11),
 			});
 
 			expect(fromArray).toStrictEqual(fromIterator);

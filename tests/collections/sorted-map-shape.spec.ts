@@ -1,6 +1,7 @@
 import { Session } from "node:inspector";
 import { describe, expect, it } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
+import { mulberry32 } from "../mulberry32.ts";
 
 // Mirrors NODE_CAPACITY and MIN_FILL in src/collections/sorted-map.ts.
 const NODE_CAPACITY = 64;
@@ -127,14 +128,8 @@ function checkShape(map: SortedMap<number, string>): Shape {
 }
 
 function seeded(seed: number): (limit: number) => number {
-	let state = seed >>> 0;
-	return (limit) => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let t = state;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * limit);
-	};
+	const draw = mulberry32(seed);
+	return (limit) => Math.floor(draw() * limit);
 }
 
 function randomMap(

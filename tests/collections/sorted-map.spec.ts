@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
+import { invalidOrderKeys } from "../invalidOrderKeys.ts";
 import { undefinedLast } from "../undefinedLast.ts";
 
 const pairs = [
@@ -182,21 +183,7 @@ describe("SortedMap", () => {
 	});
 
 	it("pins default-comparator key rejections for every constructor and set", () => {
-		const cases: [unknown, typeof TypeError | typeof RangeError][] = [
-			[NaN, RangeError],
-			[null, TypeError],
-			[undefined, TypeError],
-			[true, TypeError],
-			[false, TypeError],
-			[Symbol("s"), TypeError],
-			[{}, TypeError],
-			[[], TypeError],
-			[new Date(0), TypeError],
-			[/x/, TypeError],
-			[new Map(), TypeError],
-			[() => 1, TypeError],
-		];
-		for (const [key, error] of cases) {
+		for (const [key, error] of invalidOrderKeys()) {
 			expect(() => new SortedMap([[key, "x"]] as never)).toThrow(error);
 			const map = new SortedMap<number>();
 			expect(() => map.set(key as never, "x")).toThrow(error);
