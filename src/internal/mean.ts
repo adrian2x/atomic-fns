@@ -15,7 +15,7 @@ export function exactUnits(value: number): bigint {
 
 /**
  * Rounds `total / count` units of 2**-1074 to the nearest double, ties to even; a zero quotient
- * returns `+0` and a quotient past the largest double returns an infinity.
+ * returns `+0` and a quotient that rounds past the largest double becomes an infinity of its sign.
  */
 export function roundUnits(total: bigint, count: bigint): number {
 	if (total === 0n) return 0;

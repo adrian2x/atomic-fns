@@ -287,9 +287,6 @@ function assertExponent(e: number): void {
  * for each operation grows with the number of digits in its operands, so limit the size of
  * untrusted lists before summing them.
  *
- * Arithmetic and rounding always return a fresh base Decimal without operand annotations,
- * even when the value is unchanged.
- *
  * @example
  * ```ts
  * const total = new Decimal("0.1").add("0.2");
@@ -454,10 +451,6 @@ export class Decimal {
 		return d;
 	}
 
-	#copy(): Decimal {
-		return Decimal.#of(this.#i, this.#e, this.#digits);
-	}
-
 	/** Rounds `(n / d) * 10^e` to `fractionDigits` fractional digits. */
 	static #scaleRound(
 		n: bigint,
@@ -487,11 +480,8 @@ export class Decimal {
 
 	#add(other: DecimalInput, subtract: boolean): Decimal {
 		const b = Decimal.#from(other);
-		if (this.#i === 0n) {
-			if (subtract) return b.#negate();
-			return b === other ? b.#copy() : b;
-		}
-		if (b.#i === 0n) return this.#copy();
+		if (this.#i === 0n) return subtract ? b.#negate() : b;
+		if (b.#i === 0n) return this;
 		const e = Math.min(this.#e, b.#e);
 		const left = this.#i * pow10(this.#e - e);
 		const right = b.#i * pow10(b.#e - e);
@@ -540,7 +530,7 @@ export class Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		const b = Decimal.#from(other);
 		if (b.#i === 0n) throw new RangeError("division by zero");
-		if (this.#i === 0n) return new Decimal(0n);
+		if (this.#i === 0n) return this;
 		// The quotient's order of magnitude is the difference between the operands' orders of magnitude,
 		// or one less.
 		const dividendMantissa = {
@@ -611,7 +601,7 @@ export class Decimal {
 	 * ```
 	 */
 	abs(): Decimal {
-		return Decimal.#of(absBig(this.#i), this.#e, this.#digits);
+		return this.#i < 0n ? this.#negate() : this;
 	}
 
 	/**
@@ -629,8 +619,7 @@ export class Decimal {
 	 * ```
 	 */
 	round(digits = 0, roundingMode: RoundingMode = "halfEven"): Decimal {
-		const rounded = this.#round(digits, roundingMode);
-		return rounded === this ? this.#copy() : rounded;
+		return this.#round(digits, roundingMode);
 	}
 
 	#round(digits: number, roundingMode: RoundingMode): Decimal {
@@ -656,7 +645,7 @@ export class Decimal {
 	sqrt(options?: DivideOptions): Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		if (this.#i < 0n) throw new RangeError("square root of a negative number");
-		if (this.#i === 0n) return new Decimal(0n);
+		if (this.#i === 0n) return this;
 		// The root's order of magnitude is half this value's, rounded down.
 		const fractionDigits =
 			precision - 1 - Math.floor((this.#e + this.#digits - 1) / 2);

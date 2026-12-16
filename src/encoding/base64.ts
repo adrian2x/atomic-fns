@@ -1,4 +1,4 @@
-import { bufferBytes, encodeText, toBytes } from "../internal/bytes.ts";
+import { toBytes } from "../internal/bytes.ts";
 
 /**
  * Options for {@link toBase64}.
@@ -28,13 +28,9 @@ export interface FromBase64Options {
 	alphabet?: "base64" | "base64url";
 }
 
-const url = Object.freeze({ alphabet: "base64url", omitPadding: false });
-const unpadded = Object.freeze({ alphabet: "base64", omitPadding: true });
-const urlUnpadded = Object.freeze({ alphabet: "base64url", omitPadding: true });
-
 /**
  * Base64 of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toBase64` directly
- * on plain local `Uint8Array` instances and reads the byte range of other views from their properties.
+ * on plain local `Uint8Array` instances.
  * @param data A `Uint8Array` (or other typed array or `DataView`), an `ArrayBuffer`, or a string.
  * @param options `alphabet` and `omitPadding`.
  * @returns The base64 text.
@@ -51,21 +47,14 @@ export function toBase64(
 	data: string | ArrayBuffer | ArrayBufferView,
 	options?: ToBase64Options,
 ): string {
-	if (options == null) {
-		if (typeof data === "string") return encodeText(data, "base64");
-		return bufferBytes(data).toBase64();
-	}
-	// Option getters can reenter the encoder. Keep these bytes independent of scratch.
+	if (options == null) return toBytes(data).toBase64();
 	const alphabet = options.alphabet ?? "base64";
-	if (alphabet === "base64url")
-		return toBytes(data).toBase64(
-			options.omitPadding === true ? urlUnpadded : url,
-		);
-	if (alphabet !== "base64") throw new TypeError("unknown base64 alphabet");
-	const bytes = toBytes(data);
-	return options.omitPadding === true
-		? bytes.toBase64(unpadded)
-		: bytes.toBase64();
+	if (alphabet !== "base64" && alphabet !== "base64url")
+		throw new TypeError("unknown base64 alphabet");
+	return toBytes(data).toBase64({
+		alphabet,
+		omitPadding: options.omitPadding === true,
+	});
 }
 
 /**

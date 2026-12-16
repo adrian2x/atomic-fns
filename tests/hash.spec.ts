@@ -20,6 +20,20 @@ const foreign = runInNewContext(`({
 	boxed: Object(1), raw: JSON.rawJSON("1e+002")
 })`);
 
+it("hash reads tagged foreign errors and reparented errors by content", () => {
+	const tagged = (message: string) =>
+		runInNewContext(`(() => {
+			class Fault extends Error { get [Symbol.toStringTag]() { return "Fault"; } }
+			return new Fault(${JSON.stringify(message)});
+		})()`);
+	const reparented = (message: string) =>
+		Object.setPrototypeOf(new TypeError(message), Object.prototype);
+	for (const make of [tagged, reparented]) {
+		expect(hash(make("x"))).toBe(hash(make("x")));
+		expect(hash(make("x"))).not.toBe(hash(make("y")));
+	}
+});
+
 it("hashString computes FNV-1a over UTF-8 with lone surrogates replaced", () => {
 	expectTypeOf(hashString).toEqualTypeOf<(str: string) => number>();
 	function reference(text: string): number {

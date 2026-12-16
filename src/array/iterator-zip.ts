@@ -1,31 +1,6 @@
 import { closeIterator, isObject } from "../internal/iterator.ts";
 
-type IteratorStep<Value> =
-	| { done?: boolean; value: Value }
-	| { done: true; value?: unknown };
-
-type InnerStep = { done?: boolean; value?: unknown };
-
-type DirectIterator<Step> = {
-	next(): Step;
-	return?: ((value: never) => object) | null | undefined;
-};
-
-type IterableSource<Step> = object & {
-	[Symbol.iterator](): DirectIterator<Step>;
-};
-
-type ObjectIterable<Value = unknown> = IterableSource<IteratorStep<Value>>;
-type Input = DirectIterator<InnerStep> | IterableSource<InnerStep>;
 type Mode = "shortest" | "longest" | "strict";
-type Options = object &
-	(
-		| {
-				mode?: Mode | undefined;
-				padding?: IterableSource<InnerStep> | undefined;
-		  }
-		| { mode?: "shortest" | "strict" | undefined; padding?: unknown }
-	);
 
 type IteratorRecord = {
 	source: { next(): unknown; return?: () => unknown };
@@ -454,8 +429,8 @@ export function iteratorZip<
 	unknown
 >;
 export function iteratorZip(
-	iterables: ObjectIterable<Input>,
-	options?: Options,
+	iterables: object,
+	options?: { mode?: Mode | undefined; padding?: unknown },
 ): IteratorObject<unknown[], undefined, unknown> {
 	if (!isObject(iterables)) throw new TypeError("expected an iterable object");
 	if (options !== undefined && !isObject(options))

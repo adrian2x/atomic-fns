@@ -294,6 +294,7 @@ export class DateTime {
 	 * Creates a fresh Date. Floating values use native local construction, including clock
 	 * changes, unless `utc: true` is supplied. UTC values preserve their exact timestamp.
 	 * Explicit `undefined` is rejected on a supplied `utc` option, not on an omitted options argument.
+	 * A floating value outside Date's range gives an Invalid Date.
 	 * @throws {RangeError} when explicit UTC conversion exceeds Date's range.
 	 */
 	toDate(options?: { utc: true }): Date {

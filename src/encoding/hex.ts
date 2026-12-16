@@ -1,8 +1,8 @@
-import { bufferBytes, encodeText } from "../internal/bytes.ts";
+import { toBytes } from "../internal/bytes.ts";
 
 /**
  * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toHex` directly
- * on plain local `Uint8Array` instances and reads the byte range of other views from their properties.
+ * on plain local `Uint8Array` instances.
  * @param data A `Uint8Array` (or other typed array or `DataView`), an `ArrayBuffer`, or a string.
  * @returns Two hex digits per byte.
  * @example
@@ -12,8 +12,7 @@ import { bufferBytes, encodeText } from "../internal/bytes.ts";
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
-	if (typeof data === "string") return encodeText(data, "hex");
-	return bufferBytes(data).toHex();
+	return toBytes(data).toHex();
 }
 
 /**

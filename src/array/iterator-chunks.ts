@@ -95,7 +95,7 @@ class ChunksIterator<Step extends IteratorStep> extends Iterator<
  * @param iterator Source iterator. Use `Iterator.from(xs)` to turn an iterable into an iterator.
  * @param width Integer batch width from 1 through 2 ** 32 - 1.
  * @returns A chainable iterator. Returning early closes a source that is still open.
- * @throws {TypeError} For a primitive receiver, a nonintegral or non-number width, or malformed iterator methods or results.
+ * @throws {TypeError} For a primitive `iterator`, a nonintegral or non-number width, or malformed iterator methods or results.
  * @throws {RangeError} For an integral width outside the valid range.
  * @example
  * ```ts

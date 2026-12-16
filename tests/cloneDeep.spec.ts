@@ -201,7 +201,7 @@ describe("cloneDeep", () => {
 		expect(cloneDeep(tagged)).toBe(tagged);
 	});
 
-	it("copies only array indices and fills a hole with undefined", () => {
+	it("copies only array indices and keeps a hole", () => {
 		const item = { id: 1 };
 		const src = Object.assign(sparse(3, { 0: item, 2: item }), {
 			"01": item,
@@ -210,15 +210,37 @@ describe("cloneDeep", () => {
 		Object.defineProperty(src, "extra", ignored);
 		Object.defineProperty(src, Symbol("ignored"), ignored);
 		const copy = cloneDeep(src);
-		expect(Reflect.ownKeys(copy)).toEqual(["0", "1", "2", "length"]);
+		expect(Reflect.ownKeys(copy)).toEqual(["0", "2", "length"]);
 		expect(copy[0]).toEqual(item);
 		expect(copy[0]).not.toBe(item);
-		expect(copy[1]).toBeUndefined();
 		expect(copy[2]).toBe(copy[0]);
 		const empty: number[] = [];
 		const result = cloneDeep(empty);
 		expect(result).not.toBe(empty);
 		expect(result).toStrictEqual([]);
+	});
+
+	it("copies a long sparse array without filling its holes", () => {
+		const last = 2 ** 20 - 1;
+		const src = sparse(2 ** 20, { 0: { id: 0 }, [last]: { id: 1 } });
+		const copy = cloneDeep(src);
+		expect(copy).toHaveLength(2 ** 20);
+		expect(Object.keys(copy).length).toBe(2);
+		expect(copy[last]).toEqual({ id: 1 });
+	});
+
+	it("copies every index of a sparse proxy whatever its key order", () => {
+		const last = 2 ** 20 + 1;
+		const target = sparse(last + 1, { [last]: { id: 1 } });
+		const src = new Proxy(target, {
+			ownKeys: (array) => Reflect.ownKeys(array).reverse(),
+		});
+		target[0] = src;
+		const copy = cloneDeep(src);
+		expect(copy).toHaveLength(last + 1);
+		expect(copy[0]).toBe(copy);
+		expect(copy[last]).toEqual({ id: 1 });
+		expect(Object.keys(copy).length).toBe(2);
 	});
 
 	it("copies inherited and own non-enumerable array indices as own aliases", () => {

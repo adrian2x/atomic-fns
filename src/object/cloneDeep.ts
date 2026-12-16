@@ -17,7 +17,11 @@ import {
 import { isEnumerable } from "../internal/keys.ts";
 import { bytesOf } from "../internal/kind.ts";
 import { isObjectPrototype } from "../internal/objectPrototype.ts";
-import { growArray, isCanonicalArrayIndex } from "../internal/sparse.ts";
+import {
+	growArray,
+	hasArrayIndex,
+	walkArrayIndices,
+} from "../internal/sparse.ts";
 
 interface Copies extends Map<object, unknown> {
 	/** Buffer copies made for views, keyed by source buffer, so views over one buffer share one copy. */
@@ -125,35 +129,47 @@ function cloneRecordKeys(
 	return out;
 }
 
-function cloneLargeArray(src: unknown[], copies: Copies): unknown[] {
-	const out: unknown[] = [];
-	copies.set(src, out);
-	// Own indices precede length, including non-enumerable indices.
-	const keys = Object.getOwnPropertyNames(src);
-	let i = 0;
-	while (i < keys.length && isCanonicalArrayIndex(keys[i])) {
-		const index = Number(keys[i++]);
-		out[index] = cloneValue(src[index], copies);
-	}
-	if (out.length < src.length) growArray(out, src.length, i);
-	return withPrototype(out, src);
-}
+/**
+ * Most slots a copy reserves up front. A sparse input can have a huge length and few
+ * elements, so a longer copy grows only as it fills.
+ */
+const PREALLOCATE_MAX_LENGTH = 1024;
 
 function cloneArray(src: unknown[], copies?: Copies): unknown[] {
 	const length = src.length;
-	// Bound both allocation and work for sparse arrays with an untrusted length.
-	if (length > 2 ** 20) return cloneLargeArray(src, copies ?? new Map());
-	// Fill the array before installing a subclass prototype that might have setters.
-	const out = new Array<unknown>(length);
+	const out = new Array<unknown>(Math.min(length, PREALLOCATE_MAX_LENGTH));
 	copies?.set(src, out);
-	for (let i = length - 1; i >= 0; i--) {
+	let i = 0;
+	for (; i < length; i++) {
 		let value = src[i];
+		if (value === undefined && !hasArrayIndex(src, i)) break;
 		if (typeof value === "object" && value !== null) {
 			copies ??= rootCopies(src, out);
 			value = cloneObject(value, copies);
 		}
 		out[i] = value;
 	}
+	if (i < length) {
+		// Release the reserved slots so memory stays proportional to the elements copied.
+		out.length = i;
+		let elements = i;
+		walkArrayIndices(
+			src,
+			(event) => {
+				if (event.kind !== "index") return;
+				let value = src[event.index];
+				if (typeof value === "object" && value !== null) {
+					copies ??= rootCopies(src, out);
+					value = cloneObject(value, copies);
+				}
+				out[event.index] = value;
+				elements++;
+			},
+			{ start: i, present: hasArrayIndex },
+		);
+		growArray(out, length, elements);
+	}
+	// Fill the array before installing a subclass prototype that might have setters.
 	const proto = Object.getPrototypeOf(src) as object | null;
 	if (proto !== Array.prototype) Object.setPrototypeOf(out, proto);
 	return out;
@@ -332,9 +348,9 @@ function cloneNative(src: object, tag: string, copies: Copies): unknown {
 
 /**
  * Returns a deep copy of `value` with its prototype. Plain objects copy only own enumerable
- * string keys. Arrays copy only indexed values, including inherited and non-enumerable ones.
- * Missing positions become own `undefined` elements. Arrays longer than 1,048,576 copy only
- * own indices, so holes can remain.
+ * string keys. Arrays copy only indexed values, including inherited and non-enumerable ones,
+ * and keep holes as holes. Once holes outnumber elements by 256, the rest of the array copies
+ * only own enumerable indices.
  *
  * `Map`, `Set`, `Date`, `RegExp`, typed arrays, `DataView`, `ArrayBuffer`, `SharedArrayBuffer`
  * and boxed primitives keep own enumerable symbol keys. All of these except typed arrays,

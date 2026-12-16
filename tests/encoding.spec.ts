@@ -101,6 +101,71 @@ it("encodes empty views without including adjacent bytes", () => {
 	expect(toHex(empty)).toBe("");
 });
 
+it("encodes an out-of-bounds view of a shrunk buffer as empty", () => {
+	const buffer = new ArrayBuffer(8, { maxByteLength: 8 });
+	const view = new Uint8Array(buffer, 2, 4);
+	buffer.resize(1);
+	expect(toHex(view)).toBe("");
+	expect(toBase64(view)).toBe("");
+	expect(toBase64(view, { alphabet: "base64url" })).toBe("");
+});
+
+it("encodes the bytes of a DataView with an own constructor property", () => {
+	const view = new DataView(padded.buffer, 2, 2);
+	Object.defineProperty(view, "constructor", { value: Uint8Array });
+	expect(toHex(view)).toBe("00ff");
+	expect(toBase64(view)).toBe("AP8=");
+});
+
+const withOwn = <T extends object>(view: T, key: string, value: unknown) =>
+	Object.defineProperty(view, key, { value });
+
+it.each<[string, () => Input]>([
+	[
+		"null-prototype Uint8Array",
+		() => Object.setPrototypeOf(new Uint8Array([0, 255]), null),
+	],
+	[
+		"null-prototype DataView",
+		() => Object.setPrototypeOf(new DataView(padded.buffer, 2, 2), null),
+	],
+	[
+		"DataView with a lying prototype",
+		() =>
+			Object.setPrototypeOf(new DataView(padded.buffer, 2, 2), {
+				buffer: new ArrayBuffer(5),
+				byteOffset: 0,
+				byteLength: 5,
+			}),
+	],
+	[
+		"DataView with an own byteOffset",
+		() => withOwn(new DataView(padded.buffer, 2, 2), "byteOffset", 0),
+	],
+	[
+		"DataView with an own byteLength",
+		() => withOwn(new DataView(padded.buffer, 2, 2), "byteLength", 3),
+	],
+	[
+		"Uint16Array with an own buffer",
+		() =>
+			withOwn(
+				new Uint16Array(padded.buffer, 2, 1),
+				"buffer",
+				new ArrayBuffer(5),
+			),
+	],
+])("toBase64 and toHex read the native byte range of a %s", (_, view) => {
+	expect(toBase64(view())).toBe("AP8=");
+	expect(toHex(view())).toBe("00ff");
+});
+
+it("encoders reject an object that only inherits from ArrayBuffer", () => {
+	const counterfeit = Object.create(ArrayBuffer.prototype) as ArrayBuffer;
+	expect(() => toHex(counterfeit)).toThrow(TypeError);
+	expect(() => toBase64(counterfeit)).toThrow(TypeError);
+});
+
 it.each([
 	{ data: 1 },
 	{ data: null },

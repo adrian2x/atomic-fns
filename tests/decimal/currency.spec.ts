@@ -414,36 +414,21 @@ describe("Currency format", () => {
 	});
 });
 
-describe("fresh results", () => {
-	class Tagged extends Currency {
-		tag = "operand";
-	}
-	const tagged = new Tagged("2.5", "USD");
-	const zero = new Tagged(0, "USD");
+describe("unchanged amounts", () => {
+	const amount = new Currency("2.5", "USD");
+	const zero = new Currency(0, "USD");
 	it.each([
-		["add zero", () => tagged.add(usd(0)), "2.5 USD"],
-		["add to zero", () => zero.add(tagged), "2.5 USD"],
-		["subtract zero", () => tagged.subtract(zero), "2.5 USD"],
-		["abs", () => tagged.abs(), "2.5 USD"],
-		["round unchanged", () => tagged.round(), "2.5 USD"],
-		["multiply by one", () => tagged.multiply(1), "2.5 USD"],
-		["divide zero", () => zero.divide(3), "0 USD"],
-		["negate zero", () => zero.negate(), "0 USD"],
-	])(
-		"%s returns a base Currency with a base Decimal",
-		(_name, run, expected) => {
-			const result = run();
-			expect(result).not.toBe(run());
-			expect(result).not.toBe(tagged);
-			expect(result).not.toBe(zero);
-			expect(Object.getPrototypeOf(result)).toBe(Currency.prototype);
-			expect(Object.getPrototypeOf(result.amount)).toBe(Decimal.prototype);
-			expect(result.amount).not.toBe(tagged.amount);
-			expect(result.amount).not.toBe(zero.amount);
-			expect(Object.hasOwn(result, "tag")).toBe(false);
-			expect(result.toString()).toBe(expected);
-		},
-	);
+		["add zero", () => amount.add(usd(0)), amount],
+		["add to zero", () => zero.add(amount), amount],
+		["subtract zero", () => amount.subtract(zero), amount],
+		["abs", () => amount.abs(), amount],
+		["round unchanged", () => amount.round(), amount],
+		["divide zero", () => zero.divide(3), zero],
+	])("%s keeps the same Decimal amount", (_name, run, expected) => {
+		const result = run();
+		expect(result).not.toBe(expected);
+		expect(result.amount).toBe(expected.amount);
+	});
 });
 
 describe("types", () => {

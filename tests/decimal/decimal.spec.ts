@@ -490,32 +490,35 @@ describe("conversion", () => {
 	});
 });
 
-describe("fresh results", () => {
+describe("unchanged results", () => {
 	class Tagged extends Decimal {
 		tag = "operand";
 	}
 	const tagged = new Tagged("2.5");
 	const zero = new Tagged(0);
 	it.each([
-		["add zero", () => tagged.add(0), "2.5"],
-		["zero plus operand", () => d(0).add(tagged), "2.5"],
-		["subtract zero", () => tagged.subtract(0), "2.5"],
+		["add zero", () => tagged.add(0), tagged],
+		["zero plus operand", () => d(0).add(tagged), tagged],
+		["subtract zero", () => tagged.subtract(0), tagged],
+		["abs of a non-negative value", () => tagged.abs(), tagged],
+		["round at its own scale", () => tagged.round(1), tagged],
+		["round past its own scale", () => tagged.round(3), tagged],
+		["divide zero", () => zero.divide(3), zero],
+		["sqrt zero", () => zero.sqrt(), zero],
+	])("%s returns the same instance", (_name, run, expected) => {
+		expect(run()).toBe(expected);
+	});
+
+	it.each([
 		["zero minus operand", () => d(0).subtract(tagged), "-2.5"],
-		["abs", () => tagged.abs(), "2.5"],
-		["round unchanged", () => tagged.round(1), "2.5"],
-		["divide zero", () => zero.divide(3), "0"],
-		["sqrt zero", () => zero.sqrt(), "0"],
 		["multiply by one", () => tagged.multiply(1), "2.5"],
 		["remainder below divisor", () => tagged.remainder(3), "2.5"],
-		["negate", () => tagged.negate(), "-2.5"],
 		["negate zero", () => zero.negate(), "0"],
-	])("%s returns a base Decimal", (_name, run, expected) => {
+	])("%s returns a new base Decimal", (_name, run, expected) => {
 		const result = run();
-		expect(result).not.toBe(run());
 		expect(result).not.toBe(tagged);
 		expect(result).not.toBe(zero);
 		expect(Object.getPrototypeOf(result)).toBe(Decimal.prototype);
-		expect(Object.hasOwn(result, "tag")).toBe(false);
 		expect(result.toString()).toBe(expected);
 	});
 });

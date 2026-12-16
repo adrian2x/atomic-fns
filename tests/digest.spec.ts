@@ -95,6 +95,79 @@ describe("digest", () => {
 		await expect(digest("SHA-256", padded.subarray(2, 2))).resolves.toBe(empty);
 	});
 
+	it("hashes the bytes of a shared DataView with an own constructor property", async () => {
+		const view = new DataView(shared.buffer, 2, 4);
+		Object.defineProperty(view, "constructor", { value: Uint8Array });
+		await expect(digest("SHA-256", view)).resolves.toBe(
+			"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+		);
+	});
+
+	it("hashes the bytes of a null-prototype Uint8Array", async () => {
+		const view = Object.setPrototypeOf(new Uint8Array([1]), null) as Uint8Array;
+		await expect(digest("SHA-256", view)).resolves.toBe(
+			"4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+		);
+	});
+
+	const withOwn = <T extends object>(view: T, key: string, value: unknown) =>
+		Object.defineProperty(view, key, { value });
+	const lyingPrototype = {
+		buffer: new ArrayBuffer(8),
+		byteOffset: 0,
+		byteLength: 8,
+	};
+
+	it.each<[string, () => Input]>([
+		[
+			"null-prototype DataView",
+			() => Object.setPrototypeOf(new DataView(padded.buffer, 2, 4), null),
+		],
+		[
+			"DataView with a lying prototype",
+			() =>
+				Object.setPrototypeOf(
+					new DataView(padded.buffer, 2, 4),
+					lyingPrototype,
+				),
+		],
+		[
+			"DataView with an own byteOffset",
+			() => withOwn(new DataView(padded.buffer, 2, 4), "byteOffset", 0),
+		],
+		[
+			"DataView with an own byteLength",
+			() => withOwn(new DataView(padded.buffer, 2, 4), "byteLength", 8),
+		],
+		[
+			"Uint16Array with an own buffer",
+			() =>
+				withOwn(
+					new Uint16Array(padded.buffer, 2, 2),
+					"buffer",
+					new ArrayBuffer(8),
+				),
+		],
+		[
+			"shared Uint8Array with an own unshared buffer",
+			() => withOwn(shared.subarray(2, 6), "buffer", new ArrayBuffer(8)),
+		],
+	])("hashes the bytes of a %s", async (_, view) => {
+		await expect(digest("SHA-256", view())).resolves.toBe(
+			"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+		);
+	});
+
+	it.each<[string, (buffer: ArrayBuffer) => Input]>([
+		["ArrayBuffer", (buffer) => buffer],
+		["DataView", (buffer) => new DataView(buffer)],
+	])("rejects a detached %s with TypeError", async (_, wrap) => {
+		const buffer = new ArrayBuffer(4);
+		const data = wrap(buffer);
+		structuredClone(buffer, { transfer: [buffer] });
+		await expect(digest("SHA-256", data)).rejects.toThrow(TypeError);
+	});
+
 	it.each([
 		{ data: 1 },
 		{ data: null },
