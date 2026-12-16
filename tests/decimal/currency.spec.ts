@@ -401,6 +401,18 @@ describe("Currency format", () => {
 		).toBe("£3");
 	});
 
+	it("rejects null options as Intl does, after checking the locale", () => {
+		const nullOptions = null as never;
+		expect(() => usd(1).format("en-US", nullOptions)).toThrow(TypeError);
+		expect(() => usd(1).toLocaleString("en-US", nullOptions)).toThrow(
+			TypeError,
+		);
+		expect(() => usd(1).format("en_US", nullOptions)).toThrow(RangeError);
+		expect(() => usd(1).toLocaleString("en_US", nullOptions)).toThrow(
+			RangeError,
+		);
+	});
+
 	it("refuses amounts Intl would show as infinity, and overlong locales", () => {
 		expect(
 			usd(String(Number.MAX_VALUE)).format("en-US").startsWith("$179,769"),
