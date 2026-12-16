@@ -366,6 +366,61 @@ it("omit copies traversed containers and leaves array holes", () => {
 	expect(omit({ kept, x: 1 }, ["x"]).kept).toBe(kept);
 });
 
+it("omit copies wide and long sparse arrays without the omitted indices", () => {
+	const wide = Array.from({ length: 128 }, (_, i) =>
+		i === 7 ? { x: i, y: 0 } : i,
+	);
+	const wideOut = omit(wide, ["1", "127", "[7].y", "500", "length", "x"]);
+	const expected: unknown[] = wide.slice();
+	delete expected[1];
+	delete expected[127];
+	expected[7] = { x: 7 };
+	expect(wideOut).toStrictEqual(expected);
+	expect(wideOut).not.toBe(wide);
+	expect(wide[7]).toStrictEqual({ x: 7, y: 0 });
+	expect(omit(sparse(3, { 0: 1, 2: 3 }), ["1.a", "[2].b"])).toStrictEqual(
+		sparse(3, { 0: 1, 2: 3 }),
+	);
+	expect(() => omit([1, new Date(0)], ["[1].a"])).toThrow(TypeError);
+	const long: unknown[] = [];
+	long[3] = "a";
+	long[70_000] = { keep: 1, drop: 2 };
+	const longOut = omit(long, ["3", "[70000].drop"]) as unknown[];
+	expect(longOut.length).toBe(70_001);
+	expect(Object.keys(longOut)).toStrictEqual(["70000"]);
+	expect(longOut[70_000]).toStrictEqual({ keep: 1 });
+});
+
+it("omit ignores an own slice property and leaves the source array intact", () => {
+	const source = sparse(3, { 0: 1, 2: 3 }) as unknown[];
+	Object.defineProperty(source, "slice", {
+		value(this: unknown) {
+			return this;
+		},
+		enumerable: true,
+	});
+	const out = omit(source, ["0"]) as unknown[];
+	expect(out).not.toBe(source);
+	expect(Object.keys(out)).toStrictEqual(["2"]);
+	expect(out.length).toBe(3);
+	expect(Object.keys(source)).toStrictEqual(["0", "2", "slice"]);
+	expect(source[0]).toBe(1);
+});
+
+it("omit keeps cycles off the path and limits path depth", () => {
+	const cyclic: Record<string, unknown> = { a: 1 };
+	cyclic.self = cyclic;
+	expect(omit(cyclic, ["a"]).self).toBe(cyclic);
+	const nest = (depth: number): object => {
+		let node: object = { x: 1, y: 2 };
+		for (let i = 0; i < depth; i++) node = { a: node };
+		return node;
+	};
+	const path = (depth: number) => [[...Array(depth).fill("a"), "x"]];
+	expect(JSON.stringify(omit(nest(999), path(999)))).not.toContain("x");
+	expect(() => omit(nest(1000), path(1000))).toThrow(RangeError);
+});
+
 it("omit preserves null prototypes and enumerable symbols", () => {
 	const key = Symbol("child");
 	const keep = Symbol("keep");
