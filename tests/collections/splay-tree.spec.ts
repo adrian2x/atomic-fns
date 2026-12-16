@@ -3,6 +3,34 @@ import { SplayTree } from "../../src/collections/index.ts";
 import { undefinedLast } from "../undefinedLast.ts";
 
 describe("SplayTree", () => {
+	it("builds from entries as Map does, iterates in key order and bounds lookups", () => {
+		const tree = new SplayTree([
+			[3, "c"],
+			[1, "a"],
+			[2, "b"],
+		]);
+		expect([...tree]).toEqual([
+			[1, "a"],
+			[2, "b"],
+			[3, "c"],
+		]);
+		expect(tree.lower(2)).toEqual([1, "a"]);
+		expect(tree.higher(2)).toEqual([3, "c"]);
+		const seen: unknown[] = [];
+		const context = {};
+		tree.forEach(function (this: unknown, value, key, t) {
+			seen.push([key, value, t === tree, this === context]);
+		}, context);
+		expect(seen).toEqual([
+			[1, "a", true, true],
+			[2, "b", true, true],
+			[3, "c", true, true],
+		]);
+		expect(new SplayTree(null).size).toBe(0);
+		expect(() => new SplayTree([1] as never)).toThrow(TypeError);
+		expect(() => new SplayTree([], 0 as never)).toThrow(TypeError);
+	});
+
 	it("rejects reentrant writes from the comparator without losing entries", () => {
 		let reenter = false;
 		const tree: SplayTree<number, number> = new SplayTree<number, number>(
@@ -44,7 +72,15 @@ describe("SplayTree", () => {
 		expect([...tree]).toEqual([[0, "positive"]]);
 	});
 
-	it("validates default-order probes on an empty tree", () => {
+	it("treats 0 and -0 as one key under the default order", () => {
+		const tree = new SplayTree<number, string>();
+		tree.set(0, "a");
+		expect(tree.get(-0)).toBe("a");
+		expect(tree.delete(-0)).toBe(true);
+		expect(tree.size).toBe(0);
+	});
+
+	it("validates default-order probes and keys and asks for a comparator otherwise", () => {
 		const tree = new SplayTree<unknown>();
 		for (const probe of [
 			tree.get,
@@ -57,10 +93,17 @@ describe("SplayTree", () => {
 			expect(() => probe.call(tree, NaN)).toThrow(RangeError);
 			expect(() => probe.call(tree, null)).toThrow(TypeError);
 		}
-	});
-
-	it("rejects a non-function comparator", () => {
-		expect(() => new SplayTree([], 0 as never)).toThrow(TypeError);
+		const objects = new SplayTree<object, number>();
+		expect(() => objects.set({}, 1)).toThrow(/pass a comparator/);
+		expect(() => new SplayTree().set(Number.NaN, 1)).toThrow(RangeError);
+		expect(() => new SplayTree().set(null, 1)).toThrow(TypeError);
+		const numbers = new SplayTree<number | null | undefined, number>([[1, 1]]);
+		expect(() => numbers.set(null, 2)).toThrow(TypeError);
+		expect(() => numbers.set(undefined, 2)).toThrow(TypeError);
+		expect(() => numbers.set(Number.NaN, 2)).toThrow(RangeError);
+		expect([...numbers]).toEqual([[1, 1]]);
+		expect(objects.size).toBe(0);
+		expect(Object.prototype.toString.call(objects)).toBe("[object SplayTree]");
 	});
 
 	it("an empty tree has size 0, iterates nothing and misses every key", () => {
@@ -71,6 +114,15 @@ describe("SplayTree", () => {
 		expect(tree.lastKey()).toBeUndefined();
 		expect(tree.has(1)).toBe(false);
 		expect(tree.get(1)).toBeUndefined();
+	});
+
+	it("has a key whose value is undefined", () => {
+		const tree = new SplayTree<number, undefined>();
+		tree.set(1, undefined);
+		tree.set(2, undefined);
+		expect(tree.has(1)).toBe(true);
+		expect(tree.has(2)).toBe(true);
+		expect(tree.has(3)).toBe(false);
 	});
 
 	it("splays present and absent keys without changing ordered entries", () => {
@@ -129,11 +181,44 @@ describe("SplayTree", () => {
 		expect(tree.size).toBe(3);
 	});
 
-	it("iterator survives inserts and deletes between yields", () => {
+	it("a comparator that returns a non-finite number throws TypeError and stores nothing", () => {
+		interface Rec {
+			s?: number;
+		}
+		for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+			const entries: [Rec, number][] = [
+				[{ s: 1 }, 1],
+				[{ s: 2 }, 2],
+				[{ s: 3 }, 3],
+			];
+			const byS = (a: Rec, b: Rec): number =>
+				a.s === undefined || b.s === undefined ? bad : a.s - b.s;
+			const tree = new SplayTree<Rec, number>(entries, byS);
+			expect(() => tree.set({}, 0)).toThrow(TypeError);
+			expect(tree.size).toBe(3);
+			expect([...tree.entries()]).toEqual(entries);
+			expect(() => new SplayTree<Rec, number>(null, byS).set({}, 0)).toThrow(
+				TypeError,
+			);
+			tree.set({ s: 2 }, 99);
+			expect([...tree.values()]).toEqual([1, 99, 3]);
+			expect(tree.size).toBe(3);
+			const keys = [...tree.keys()];
+			expect(keys[0]).toBe(entries[0][0]);
+			expect(keys[1]).toBe(entries[1][0]);
+			expect(keys[2]).toBe(entries[2][0]);
+		}
+	});
+
+	it("iterators survive inserts and deletes between yields", () => {
 		const tree = new SplayTree<number, number>();
 		for (const k of [10, 20, 30, 40]) tree.set(k, k);
 		const seen: number[] = [];
-		for (const k of tree.keys()) {
+		const iterator = tree.keys();
+		for (let step = 0; step < 6; step++) {
+			const next = iterator.next();
+			if (next.done) break;
+			const k = next.value;
 			seen.push(k);
 			if (k === 20) {
 				tree.delete(20);
@@ -142,139 +227,66 @@ describe("SplayTree", () => {
 			}
 		}
 		expect(seen).toEqual([10, 20, 25, 30, 40]);
+		expect(iterator.next().done).toBe(true);
 	});
 
-	it("iterator started on an empty tree sees later keys", () => {
+	it("an iterator started on an empty tree sees later keys and reads during iteration", () => {
 		const tree = new SplayTree<number, number>();
 		const keys = tree.keys();
 		tree.set(1, 1);
-		expect([...keys]).toEqual([1]);
-	});
+		const first = keys.next();
+		expect(first).toEqual({ done: false, value: 1 });
+		expect(keys.next().done).toBe(true);
 
-	it("iteration includes undefined keys even when reading during the loop", () => {
-		const tree = new SplayTree<number | undefined, number>(
+		const withUndefined = new SplayTree<number | undefined, number>(
 			undefined,
 			undefinedLast,
 		);
-		for (const k of [1, 2, undefined]) tree.set(k, 0);
+		for (const k of [1, 2, undefined]) withUndefined.set(k, 0);
 		const seen: (number | undefined)[] = [];
-		for (const k of tree.keys()) {
+		const iterator = withUndefined.keys();
+		for (let step = 0; step < 4; step++) {
+			const next = iterator.next();
+			if (next.done) break;
+			const k = next.value;
 			seen.push(k);
-			tree.get(2);
+			withUndefined.splay(2);
 		}
 		expect(seen).toEqual([1, 2, undefined]);
+		expect(iterator.next().done).toBe(true);
 	});
 
-	it("iteration visits each key once when the loop deletes it", () => {
+	it("iteration visits each key once when the loop deletes it or clears the tree", () => {
 		const tree = new SplayTree<number, number>();
-		for (const key of [3, 1, 2, 5, 4]) {
-			tree.set(key, key);
-		}
+		for (const key of [3, 1, 2, 5, 4]) tree.set(key, key);
 		const seen: number[] = [];
-		for (const key of tree.keys()) {
+		const iterator = tree.keys();
+		for (let step = 0; step < 6; step++) {
+			const next = iterator.next();
+			if (next.done) break;
+			const key = next.value;
 			seen.push(key);
-			if (seen.length > 5) break;
 			tree.delete(key);
 		}
 		expect(seen).toEqual([1, 2, 3, 4, 5]);
+		expect(iterator.next().done).toBe(true);
 		expect(tree.size).toBe(0);
-	});
 
-	it("clear ends an open iterator", () => {
-		const tree = new SplayTree<number, number>([
+		const cleared = new SplayTree<number, number>([
 			[1, 1],
 			[2, 2],
 			[3, 3],
 		]);
-		const seen: number[] = [];
-		for (const key of tree.keys()) {
-			seen.push(key);
-			tree.clear();
+		const visited: number[] = [];
+		const clearedIterator = cleared.keys();
+		for (let step = 0; step < 2; step++) {
+			const next = clearedIterator.next();
+			if (next.done) break;
+			const key = next.value;
+			visited.push(key);
+			cleared.clear();
 		}
-		expect(seen).toEqual([1]);
-	});
-
-	it("delete treats 0 and -0 as one key", () => {
-		const tree = new SplayTree<number, string>();
-		tree.set(0, "a");
-		expect(tree.get(-0)).toBe("a");
-		expect(tree.delete(-0)).toBe(true);
-		expect(tree.size).toBe(0);
-	});
-
-	it("has a key whose value is undefined", () => {
-		const tree = new SplayTree<number, undefined>();
-		tree.set(1, undefined);
-		tree.set(2, undefined);
-		expect(tree.has(1)).toBe(true);
-		expect(tree.has(2)).toBe(true);
-		expect(tree.has(3)).toBe(false);
-	});
-
-	it("builds from entries, as Map does, and iterates them in key order", () => {
-		const tree = new SplayTree([
-			[3, "c"],
-			[1, "a"],
-			[2, "b"],
-		]);
-		expect([...tree]).toEqual([
-			[1, "a"],
-			[2, "b"],
-			[3, "c"],
-		]);
-		expect(tree.lower(2)).toEqual([1, "a"]);
-		expect(tree.higher(2)).toEqual([3, "c"]);
-		const seen: unknown[] = [];
-		const context = {};
-		tree.forEach(function (this: unknown, value, key, t) {
-			seen.push([key, value, t === tree, this === context]);
-		}, context);
-		expect(seen).toEqual([
-			[1, "a", true, true],
-			[2, "b", true, true],
-			[3, "c", true, true],
-		]);
-		expect(new SplayTree(null).size).toBe(0);
-		expect(() => new SplayTree([1] as never)).toThrow(TypeError);
-	});
-
-	it("asks for a comparator for keys outside the primitive order", () => {
-		const tree = new SplayTree<object, number>();
-		expect(() => tree.set({}, 1)).toThrow(/pass a comparator/);
-		expect(tree.size).toBe(0);
-		expect(() => new SplayTree().set(Number.NaN, 1)).toThrow(RangeError);
-		expect(() => new SplayTree().set(null, 1)).toThrow(TypeError);
-		const numbers = new SplayTree<number | null | undefined, number>([[1, 1]]);
-		expect(() => numbers.set(null, 2)).toThrow(TypeError);
-		expect(() => numbers.set(undefined, 2)).toThrow(TypeError);
-		expect(() => numbers.set(Number.NaN, 2)).toThrow(RangeError);
-		expect([...numbers]).toEqual([[1, 1]]);
-		expect(Object.prototype.toString.call(tree)).toBe("[object SplayTree]");
-	});
-
-	it("a comparator that returns a non-finite number throws TypeError and stores nothing", () => {
-		interface Rec {
-			s?: number;
-		}
-		const tree = new SplayTree<Rec, number>(
-			[
-				[{ s: 1 }, 1],
-				[{ s: 2 }, 2],
-				[{ s: 3 }, 3],
-			],
-			(a, b) => (a.s as number) - (b.s as number),
-		);
-		expect(() => tree.set({}, 0)).toThrowError(
-			new TypeError("comparator must return a finite number"),
-		);
-		expect(tree.size).toBe(3);
-		expect(() =>
-			new SplayTree<Rec, number>(
-				null,
-				(a, b) => (a.s as number) - (b.s as number),
-			).set({}, 0),
-		).toThrow(TypeError);
-		tree.set({ s: 2 }, 99);
-		expect([...tree.values()]).toEqual([1, 99, 3]);
+		expect(visited).toEqual([1]);
+		expect(clearedIterator.next().done).toBe(true);
 	});
 });
