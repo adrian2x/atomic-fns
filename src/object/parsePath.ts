@@ -164,15 +164,10 @@ export function parsePath(path: Path): PropertyKey[] {
 		);
 	}
 	assertNotHugeSparse(path);
-	const length = path.length;
-	const segments: PropertyKey[] = [];
-	for (let i = 0; i < length; i++) {
-		const segment: unknown = path[i];
+	return Array.from(path, (segment: unknown) => {
 		if (typeof segment === "string" || typeof segment === "symbol")
-			segments[i] = segment;
-		else if (typeof segment === "number") segments[i] = String(segment);
-		else
-			throw new TypeError("path segments must be strings, numbers or symbols");
-	}
-	return segments;
+			return segment;
+		if (typeof segment === "number") return String(segment);
+		throw new TypeError("path segments must be strings, numbers or symbols");
+	});
 }

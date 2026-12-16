@@ -19,7 +19,7 @@ import {
 	isFloatView,
 } from "../internal/kind.ts";
 import { hasArrayIndex, walkArrayIndices } from "../internal/sparse.ts";
-import { hashNumberString, hashString } from "./hashString.ts";
+import { hashString } from "./hashString.ts";
 
 /** Number of levels below the root that a hash reads; deeper structure counts only by its kind. */
 const UNFOLD_DEPTH = 8;
@@ -92,7 +92,7 @@ function symbolHash(value: symbol): number {
 /** By SameValueZero: `0` and `-0` share a hash, as do all NaNs. */
 function numberHash(value: number): number {
 	if (value !== value) return Tag.NaN;
-	return mix(Tag.Number, hashNumberString(value));
+	return mix(Tag.Number, hashString(String(value)));
 }
 
 /** Hash of a value compared by SameValueZero: a primitive by value, an object by identity. */
