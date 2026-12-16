@@ -389,6 +389,12 @@ it("omit copies wide and long sparse arrays without the omitted indices", () => 
 	expect(longOut.length).toBe(70_001);
 	expect(Object.keys(longOut)).toStrictEqual(["70000"]);
 	expect(longOut[70_000]).toStrictEqual({ keep: 1 });
+	const dense = Array.from({ length: 2000 }, (_, i) => i);
+	const trimmed = omit(dense, ["1999"]) as unknown[];
+	expect(trimmed.length).toBe(2000);
+	expect(Object.hasOwn(trimmed, 1999)).toBe(false);
+	expect(trimmed[1998]).toBe(1998);
+	expect(dense[1999]).toBe(1999);
 });
 
 it("omit ignores an own slice property and leaves the source array intact", () => {
