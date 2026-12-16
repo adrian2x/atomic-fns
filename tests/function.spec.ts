@@ -14,6 +14,8 @@ import {
 	debounce,
 	flow,
 	type LooseFunction,
+	type MemoizeCache,
+	type Memoized,
 	memoize,
 	once,
 	throttle,
@@ -149,6 +151,59 @@ describe("throttle windows", () => windowTests(throttle));
 
 describe("debounce", () => {
 	useFakeClock();
+
+	it.each([
+		{ wait: 0, maxWait: 0 },
+		{ wait: null, maxWait: -1 },
+	])(
+		"runs one zero-delay trailing call at the first deadline (wait $wait, maxWait $maxWait)",
+		({ wait, maxWait }) => {
+			const order: string[] = [];
+			const wrapped = debounce(
+				function (this: { name: string }, value: number) {
+					order.push(`${this.name}:${value}`);
+					return value;
+				},
+				wait,
+				{ maxWait },
+			);
+
+			expect(wrapped.call({ name: "first" }, 1)).toBeUndefined();
+			setTimeout(() => order.push("intervening"), 0);
+			expect(wrapped.call({ name: "latest" }, 2)).toBeUndefined();
+			expect(wrapped.pending()).toBe(true);
+
+			vi.advanceTimersByTime(0);
+			expect(order).toEqual(["latest:2", "intervening"]);
+			expect(wrapped.pending()).toBe(false);
+			expect(wrapped.flush()).toBe(2);
+		},
+	);
+
+	it("keeps the leading call when both delays are zero", () => {
+		const fn = vi.fn((value: number) => value);
+		const wrapped = debounce(fn, 0, { maxWait: 0, leading: true });
+
+		expect(wrapped(1)).toBe(1);
+		expect(wrapped(2)).toBe(1);
+		vi.runAllTimers();
+		expect(fn.mock.calls).toEqual([[1], [2]]);
+	});
+
+	it("cancels, reuses and flushes a zero-delay burst", () => {
+		const fn = vi.fn((value: number) => value);
+		const wrapped = debounce(fn, 0, { maxWait: 0 });
+
+		wrapped(1);
+		wrapped(2);
+		wrapped.cancel();
+		expect(wrapped.pending()).toBe(false);
+		wrapped(3);
+		expect(wrapped.flush()).toBe(3);
+		expect(wrapped.pending()).toBe(false);
+		vi.runAllTimers();
+		expect(fn.mock.calls).toEqual([[3]]);
+	});
 
 	it.each([0, 50])(
 		"a leading throw leaves the debounce window open at wait %i",
@@ -706,6 +761,18 @@ describe("throttle", () => {
 		expect(seen).toEqual([1, 3]);
 	});
 
+	it("throttle trailing false opens a new window exactly at the deadline", () => {
+		const { seen, fn } = recorder();
+		const t = throttle(fn, 100, { trailing: false });
+		t(1);
+		vi.advanceTimersByTime(99);
+		t(2);
+		expect(seen).toEqual([1]);
+		vi.advanceTimersByTime(1);
+		t(3);
+		expect(seen).toEqual([1, 3]);
+	});
+
 	it("throttle leading false waits for the end of the window", () => {
 		const { seen, fn } = recorder();
 		const t = throttle(fn, 100, { leading: false });
@@ -917,129 +984,247 @@ describe("flow and compose", () => {
 });
 
 describe("memoize", () => {
-	it("memoize caches undefined results", () => {
-		let calls = 0;
-		const fn = memoize((x: number): number | undefined => {
-			calls++;
-			return x < 0 ? x : undefined;
-		});
-		expect(fn(1)).toBeUndefined();
-		expect(fn(1)).toBeUndefined();
-		expect(calls).toBe(1);
-		expect(fn(2)).toBeUndefined();
-		expect(calls).toBe(2);
+	type Call = [key?: unknown, ...args: unknown[]];
+	const symbol = Symbol("invoice");
+	it.each<[string, Call, Call, Call]>([
+		["types of primitive keys", [1], [1], ["1"]],
+		["bigints", [1n], [1n], [1]],
+		["NaN", [Number.NaN], [Number.NaN], [Number.POSITIVE_INFINITY]],
+		["signed zero", [-0], [0], [1]],
+		["omitted first arguments", [], [undefined], [null]],
+		["only the first argument", [1, "draft"], [1, "paid"], [2, "draft"]],
+		["symbol identity", [symbol], [symbol], [Symbol("invoice")]],
+	])("keys by %s", (_, first, sameKey, otherKey) => {
+		const memoized = memoize((...args: Call) => ({ args }));
+		const result = memoized(...first);
+		expect(result.args).toEqual(first);
+		expect(memoized(...sameKey)).toBe(result);
+
+		const other = memoized(...otherKey);
+		expect(other).not.toBe(result);
+		expect(other.args).toEqual(otherKey);
+		expect(memoized(...otherKey)).toBe(other);
+		expect(memoized(...first)).toBe(result);
 	});
 
-	it("memoize uses resolver and caller this", () => {
-		const obj = {
-			n: 10,
-			add(a: number, b: number) {
-				return this.n + a + b;
-			},
-		};
-		let calls = 0;
-		const mem = memoize(
-			function (this: typeof obj, a: number, b: number) {
-				calls++;
-				return this.add(a, b);
-			},
-			(a, b) => `${String(a)}:${String(b)}`,
-		);
-		expect(mem.call(obj, 1, 2)).toBe(13);
-		expect(mem.call(obj, 1, 2)).toBe(13);
-		expect(calls).toBe(1);
-		expect(mem.call(obj, 1, 3)).toBe(14);
-		expect(calls).toBe(2);
+	it.each<[string, () => unknown]>([
+		["record", () => ({ id: 1 })],
+		["function", () => () => "invoice"],
+	])("keys a %s by identity", (_, create) => {
+		const memoized = memoize((key: unknown) => ({ key }));
+		const key = create();
+		const first = memoized(key);
+		expect(memoized(key)).toBe(first);
+		expect(memoized(create())).not.toBe(first);
 	});
 
-	it("memoize resolver throwing propagates and caches nothing", () => {
-		let calls = 0;
-		const fn = memoize(
-			(x: number) => {
-				calls++;
-				return x * 2;
-			},
-			() => {
-				throw new Error("bad key");
-			},
-		);
-		expect(() => fn(1)).toThrow(/bad key/);
-		expect(calls).toBe(0);
-		expect(() => fn(1)).toThrow(/bad key/);
-		expect(calls).toBe(0);
+	it("keeps a cached undefined result after the underlying value changes", () => {
+		const titles = new Map<number, string>();
+		const title = memoize((id: number) => titles.get(id));
+		expect(title(1)).toBeUndefined();
+		expect(title.cache.has(1)).toBe(true);
+		titles.set(1, "Draft");
+		expect(title(1)).toBeUndefined();
+		title.cache.delete(1);
+		expect(title(1)).toBe("Draft");
 	});
 
-	it("memoize exposes its cache", () => {
-		let calls = 0;
-		const fn = memoize((x: number) => {
-			calls++;
-			return x * 2;
-		});
-		expect(fn(1)).toBe(2);
-		expect(fn.cache.get(1)).toBe(2);
-		fn.cache.clear();
-		expect(fn(1)).toBe(2);
-		expect(calls).toBe(2);
-	});
+	type Shop = { fee: number };
+	function quote(this: Shop, units: number, rate: number): number {
+		return this.fee + units * rate;
+	}
+	function quoteKey(this: Shop, units: number, rate: number): string {
+		return `${this.fee}:${units}:${rate}`;
+	}
+	const firstArgumentResults = [16, 16, 16, 21];
+	it.each([
+		{ mode: "default", resolver: undefined, expected: firstArgumentResults },
+		{
+			mode: "null resolver",
+			resolver: null as never,
+			expected: firstArgumentResults,
+		},
+		{ mode: "resolver", resolver: quoteKey, expected: [16, 18, 19, 21] },
+	])(
+		"forwards the receiver and arguments in $mode mode",
+		({ resolver, expected }) => {
+			const memoized = memoize(quote, resolver);
+			const shop = { fee: 10 };
+			expect([
+				memoized.call(shop, 2, 3),
+				memoized.call(shop, 2, 4),
+				memoized.call({ fee: 13 }, 2, 3),
+				memoized.call({ fee: 12 }, 3, 3),
+			]).toEqual(expected);
+		},
+	);
 
-	it("memoize calls resolver with this", () => {
+	it("shares results across arguments that resolve to the same reference", () => {
+		const domestic = { currency: "EUR" };
+		const international = { currency: "EUR" };
+		const requested: number[] = [];
 		const memoized = memoize(
-			(x: number) => x,
-			function (this: { id: number }) {
-				return this.id;
+			(id: number) => {
+				requested.push(id);
+				return { id };
 			},
+			(id) => (id < 100 ? domestic : international),
 		);
-		expect(memoized.call({ id: 1 }, 2)).toBe(2);
-		expect(memoized.cache.has(1)).toBe(true);
+		const first = memoized(42);
+		expect(first).toEqual({ id: 42 });
+		expect(memoized(43)).toBe(first);
+		expect(memoized(100)).toEqual({ id: 100 });
+		expect(memoized.cache.get(domestic)).toBe(first);
+		expect(requested).toEqual([42, 100]);
 	});
 
-	it("memoize reads through memoized.cache", () => {
-		const memoized = memoize((x: number) => x + 1);
-		memoized(1);
-		memoized.cache = new Map([[1, 100]]);
-		expect(memoized(1)).toBe(100);
-		expect(memoized(2)).toBe(3);
-		expect(memoized.cache.size).toBe(2);
+	it.each(["function", "resolver"])(
+		"propagates a %s throw without caching it",
+		(source) => {
+			let ready = false;
+			const requested: number[] = [];
+			const memoized = memoize(
+				(id: number) => {
+					if (source === "function" && !ready)
+						throw new RangeError("invoice unavailable");
+					requested.push(id);
+					return { id };
+				},
+				(id) => {
+					if (source === "resolver" && !ready)
+						throw new RangeError("key unavailable");
+					return id;
+				},
+			);
+			expect(() => memoized(1)).toThrow(RangeError);
+			expect(memoized.cache.has(1)).toBe(false);
+			expect(requested).toEqual([]);
+			ready = true;
+			const invoice = memoized(1);
+			expect(invoice).toEqual({ id: 1 });
+			expect(memoized(1)).toBe(invoice);
+		},
+	);
+
+	type Invoice = { id: number };
+	it("shares the original promise while a result is pending", async () => {
+		const pending = Promise.withResolvers<void>();
+		let original: Promise<Invoice> | undefined;
+		const memoized = memoize((id: number) => {
+			original = pending.promise.then(() => ({ id }));
+			return original;
+		});
+		const first = memoized(1);
+		expect(first).toBe(original);
+		expect(memoized(1)).toBe(first);
+		pending.resolve();
+		await expect(first).resolves.toEqual({ id: 1 });
 	});
 
-	it("memoize surfaces a RangeError from a store that is not a Map", () => {
-		const memoized = memoize((x: number) => x + 1);
-		const store = new Map<unknown, number>();
-		memoized.cache = {
-			get: (key) => store.get(key),
-			set: () => {
-				throw new RangeError("store full");
+	it("keeps a rejected promise cached until the caller deletes it", async () => {
+		let attempts = 0;
+		const memoized = memoize(async (id: number): Promise<Invoice> => {
+			attempts++;
+			if (attempts === 1) throw new RangeError("invoice unavailable");
+			return { id };
+		});
+		const rejected = memoized(1);
+		await expect(rejected).rejects.toThrow(RangeError);
+		expect(memoized(1)).toBe(rejected);
+		memoized.cache.delete(1);
+		await expect(memoized(1)).resolves.toEqual({ id: 1 });
+		expect(attempts).toBe(2);
+	});
+
+	function boundedCache(capacity: number): MemoizeCache<unknown, Invoice> {
+		const entries = new Map<unknown, Invoice>();
+		return {
+			get: (key) => entries.get(key),
+			set(key, value) {
+				if (!this.has(key) && this.size === capacity)
+					throw new RangeError("cache full");
+				entries.set(key, value);
 			},
-			has: (key) => store.has(key),
-			delete: (key) => store.delete(key),
-			clear: () => store.clear(),
+			has: (key) => entries.has(key),
+			delete: (key) => entries.delete(key),
+			clear: () => entries.clear(),
 			get size() {
-				return store.size;
+				return entries.size;
 			},
 		};
+	}
+
+	it("uses entries in a replacement store and observes mutations", () => {
+		const memoized = memoize((id: number) => ({ id }));
+		const store = boundedCache(2);
+		const original = memoized.cache;
+		const first = memoized(1);
+		const seeded = { id: 100 };
+		store.set(1, seeded);
+		memoized.cache = store;
+		expect(memoized(1)).toBe(seeded);
+
+		const second = memoized(2);
+		expect(second).toEqual({ id: 2 });
+		expect(store.get(2)).toBe(second);
+		expect(original.get(1)).toBe(first);
+		expect(original.has(2)).toBe(false);
+
+		const updated = { id: 200 };
+		store.set(2, updated);
+		expect(memoized(2)).toBe(updated);
+		store.delete(1);
+		const refreshed = memoized(1);
+		expect(refreshed).toEqual({ id: 1 });
+		expect(refreshed).not.toBe(first);
+		store.clear();
+		expect(memoized(2)).toEqual({ id: 2 });
+	});
+
+	it.each(["has", "get"] as const)("propagates a store %s error", (method) => {
+		const store = boundedCache(1);
+		store.set(1, { id: 1 });
+		store[method] = () => {
+			throw new RangeError("cache unavailable");
+		};
+		const memoized = memoize((id: number) => ({ id }));
+		memoized.cache = store;
 		expect(() => memoized(1)).toThrow(RangeError);
 	});
 
-	it("memoize takes any store with the Map interface", () => {
-		const seen: unknown[] = [];
-		const memoized = memoize((x: number) => x * 2);
-		const store = new Map<unknown, number>();
-		memoized.cache = {
-			get: (key) => store.get(key),
-			set: (key, value) => {
-				seen.push(key);
-				return store.set(key, value);
+	it("propagates a store set error and retries after space is freed", () => {
+		const memoized = memoize((id: number) => ({ id }));
+		memoized.cache = boundedCache(1);
+		const first = memoized(1);
+		expect(() => memoized(2)).toThrow(RangeError);
+		expect(memoized(1)).toBe(first);
+		expect(memoized.cache.has(2)).toBe(false);
+		memoized.cache.delete(1);
+		expect(memoized(2)).toEqual({ id: 2 });
+	});
+
+	it("keeps the 2.x memoize types", () => {
+		const memoized = memoize(quote);
+		expectTypeOf(memoized).toEqualTypeOf<Memoized<typeof quote>>();
+		expectTypeOf(memoized).thisParameter.toEqualTypeOf<Shop>();
+		expectTypeOf(memoized).parameters.toEqualTypeOf<[number, number]>();
+		expectTypeOf(memoized).returns.toEqualTypeOf<number>();
+		expectTypeOf(memoized.cache).toEqualTypeOf<MemoizeCache<unknown, number>>();
+		expectTypeOf<Parameters<typeof memoize<typeof quote>>>().toEqualTypeOf<
+			[typeof quote, ((units: number, rate: number) => unknown)?]
+		>();
+
+		const unbound = memoize(
+			(units: number) => units,
+			function (this: Shop, units: number) {
+				return this.fee + units;
 			},
-			has: (key) => store.has(key),
-			delete: (key) => store.delete(key),
-			clear: () => store.clear(),
-			get size() {
-				return store.size;
-			},
-		};
-		expect(memoized(2)).toBe(4);
-		expect(memoized(2)).toBe(4);
-		expect(seen).toEqual([2]);
+		);
+		expect(unbound.call({ fee: 1 }, 2)).toBe(2);
+		type Lookup = ((id: number) => string) | ((id: number) => number);
+		const union = memoize<Lookup>((id: number) => id);
+		expectTypeOf(union).returns.toEqualTypeOf<string | number>();
+		expect(union(3)).toBe(3);
 	});
 });
 
