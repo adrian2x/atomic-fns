@@ -126,7 +126,7 @@ This subpath also includes `SortedMap` (backed by a copy-on-write B+ tree with r
 ## Repository
 
 - One package: the root `package.json` defines the npm name and exports, and the root `deno.json` defines the JSR name and exports. `src/<area>/` holds each subpath, `src/index.ts` exports everything from the root, and `tests/` mirrors `src/`.
-- One Biome config, one `tsconfig.json` with `tsconfig.build.json` for the build, and one vitest config for `tests/**/*.spec.ts`.
+- One Biome config, one `tsconfig.json` with `tsconfig.build.json` for the build, and one Vitest config for unit and tooling specs.
 - The build targets ES2024. CI checks Node 26.15.0 and the latest Node 26 release and tests packed consumers on TypeScript 6.0.3 and 7.0.2. Required smoke tests cover both Node releases, Deno 2.9.9, Bun 1.4.5 and the latest Deno and Bun releases. Chromium, Firefox and WebKit run the tests in pages and dedicated workers with and without cross-origin isolation.
 - A GitHub release tagged `v<version>` publishes the package to npm with trusted publishing and to JSR.
 - `atomic-fns` 1.x lives on the `1.x` branch.

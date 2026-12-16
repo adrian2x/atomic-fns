@@ -50,6 +50,8 @@ function checkRange(days: number, time: number, utc: boolean): void {
 /**
  * An immutable ISO date and time with millisecond precision. Bare fields are floating.
  * UTC values identify an instant. Editing and comparison use the stored fields in both modes.
+ * Months start at 1. When an inherited day does not fit the target month, adding years or months
+ * or calling `with` without `day` moves it to the last day of that month.
  *
  * @example
  * ```ts
