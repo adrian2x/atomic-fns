@@ -47,6 +47,14 @@ it("types the public input forms and comparison result", () => {
 	expectTypeOf<
 		keyof Parameters<DateTime["add"]>[0]
 	>().toEqualTypeOf<`${keyof typeof full}s`>();
+	type Patch = Parameters<DateTime["with"]>[0];
+	type Step = Parameters<DateTime["add"]>[0];
+	expectTypeOf<{}>().not.toExtend<Patch>();
+	expectTypeOf<{}>().not.toExtend<Step>();
+	expectTypeOf<{ month: number }>().toExtend<Patch>();
+	expectTypeOf<{ month: number; minute: number }>().toExtend<Patch>();
+	expectTypeOf<{ days: number }>().toExtend<Step>();
+	expectTypeOf<{ days: number; minutes: number }>().toExtend<Step>();
 });
 
 describe("construction", () => {

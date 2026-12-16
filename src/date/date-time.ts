@@ -69,6 +69,8 @@ export class DateTime {
 	/**
 	 * Sets year, month (1-12), day and optional hour, minute, second and millisecond.
 	 * Missing clock fields default to zero. Set `utc: true` for UTC.
+	 * Explicit `undefined` is rejected on supplied fields and on a supplied `utc` option,
+	 * not on an omitted options argument.
 	 * @throws {TypeError} for missing, unknown or nonnumeric fields.
 	 * @throws {RangeError} for invalid or nonintegral components.
 	 */
@@ -178,20 +180,31 @@ export class DateTime {
 
 	/**
 	 * Replaces fields together. Clamp an inherited day at month end, but reject an impossible explicit day.
+	 * Requires a nonempty patch. Explicit `undefined` is rejected on supplied fields.
 	 * @example
 	 * ```ts
 	 * DateTime.parse("2024-01-31").with({ month: 2 }).toISODate(); // "2024-02-29"
 	 * ```
 	 */
-	with(patch: {
-		year?: number;
-		month?: number;
-		day?: number;
-		hour?: number;
-		minute?: number;
-		second?: number;
-		millisecond?: number;
-	}): DateTime {
+	with(
+		patch: {
+			year?: number;
+			month?: number;
+			day?: number;
+			hour?: number;
+			minute?: number;
+			second?: number;
+			millisecond?: number;
+		} & (
+			| { year: number }
+			| { month: number }
+			| { day: number }
+			| { hour: number }
+			| { minute: number }
+			| { second: number }
+			| { millisecond: number }
+		),
+	): DateTime {
 		const t = this.#clock;
 		const fields = readFields(patch, false);
 		const year = fields.year ?? this.#year;
@@ -215,21 +228,32 @@ export class DateTime {
 	/**
 	 * Moves by signed years, months, days, hours, minutes, seconds or milliseconds.
 	 * Years and months clamp once, then days and clock units carry across dates.
+	 * Requires a nonempty step. Explicit `undefined` is rejected on supplied fields.
 	 * @throws {RangeError} for mixed signs, unsafe integers or an out-of-range result.
 	 * @example
 	 * ```ts
 	 * DateTime.parse("2024-03-01").add({ days: -1 }).toISODate(); // "2024-02-29"
 	 * ```
 	 */
-	add(step: {
-		years?: number;
-		months?: number;
-		days?: number;
-		hours?: number;
-		minutes?: number;
-		seconds?: number;
-		milliseconds?: number;
-	}): DateTime {
+	add(
+		step: {
+			years?: number;
+			months?: number;
+			days?: number;
+			hours?: number;
+			minutes?: number;
+			seconds?: number;
+			milliseconds?: number;
+		} & (
+			| { years: number }
+			| { months: number }
+			| { days: number }
+			| { hours: number }
+			| { minutes: number }
+			| { seconds: number }
+			| { milliseconds: number }
+		),
+	): DateTime {
 		const currentMonth = this.#month;
 		const {
 			years = 0,
@@ -274,6 +298,7 @@ export class DateTime {
 	/**
 	 * Creates a fresh Date. Floating values use native local construction, including clock
 	 * changes, unless `utc: true` is supplied. UTC values preserve their exact timestamp.
+	 * Explicit `undefined` is rejected on a supplied `utc` option, not on an omitted options argument.
 	 * @throws {RangeError} when explicit UTC conversion exceeds Date's range.
 	 */
 	toDate(options?: { utc: true }): Date {
