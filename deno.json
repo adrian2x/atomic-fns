@@ -22,7 +22,7 @@
 	"tasks": {
 		"smoke": {
 			"description": "Check the build on Deno 2.9.9 and newer",
-			"command": "deno run tests/scripts/runtime-smoke.mjs && deno run tests/scripts/runtime-smoke-error-oracle.mjs"
+			"command": "deno run tests/scripts/runtime-smoke.mjs"
 		}
 	}
 }

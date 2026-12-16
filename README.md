@@ -324,26 +324,11 @@ cryptographic digest, use `digest`.
 available from `atomic-fns/object`.
 
 ```ts
-import { isArrayLike, isError, isNil, isPlainObject } from "atomic-fns/is";
+import { isArrayLike, isPlainObject } from "atomic-fns/is";
 
 isPlainObject(Object.create(null)); // true
 isArrayLike("invoice"); // true
-isError(new TypeError("Invalid invoice")); // true, including errors from another realm
-isNil(undefined); // true
 ```
-
-`isError` recognizes `Error`, its subclasses and `DOMException` across realms. It returns true
-for `DOMException` even on Bun 1.4.5, whose native `Error.isError` incorrectly returns false.
-
-For local objects (`value instanceof Object`), `isError` checks the prototype chain.
-These checks can trigger proxy traps and propagate their exceptions.
-`Object.create(Error.prototype)` passes even without a custom tag, and an error with a
-replaced prototype can fail. `Object.create(DOMException.prototype)` can also pass `isError`,
-but `hash` or `isEqual` can throw when reading its `name` or `message`.
-
-For other values, including errors from another realm, `isError` checks
-the object tag. A forged tag can pass, a custom tag can hide an error, and a
-`Symbol.toStringTag` getter can run and throw.
 
 ## Sorted collections and other data structures
 
