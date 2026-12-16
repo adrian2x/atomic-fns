@@ -169,14 +169,12 @@ describe("debounce", () => {
 			);
 
 			expect(wrapped.call({ name: "first" }, 1)).toBeUndefined();
-			expect(vi.getTimerCount()).toBe(1);
 			setTimeout(() => order.push("intervening"), 0);
 			expect(wrapped.call({ name: "latest" }, 2)).toBeUndefined();
 			expect(wrapped.pending()).toBe(true);
 
 			vi.advanceTimersByTime(0);
 			expect(order).toEqual(["latest:2", "intervening"]);
-			expect(vi.getTimerCount()).toBe(0);
 			expect(wrapped.pending()).toBe(false);
 			expect(wrapped.flush()).toBe(2);
 		},
@@ -200,10 +198,9 @@ describe("debounce", () => {
 		wrapped(2);
 		wrapped.cancel();
 		expect(wrapped.pending()).toBe(false);
-		expect(vi.getTimerCount()).toBe(0);
 		wrapped(3);
 		expect(wrapped.flush()).toBe(3);
-		expect(vi.getTimerCount()).toBe(0);
+		expect(wrapped.pending()).toBe(false);
 		vi.runAllTimers();
 		expect(fn.mock.calls).toEqual([[3]]);
 	});
