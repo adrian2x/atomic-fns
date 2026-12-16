@@ -1,43 +1,41 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { Heap } from "../../src/collections/index.ts";
 
 const ascending = (a: number, b: number): number => a - b;
+const descending = (a: number, b: number): number => b - a;
 const sorted = (items: Iterable<number>, reverse = false): number[] =>
-	[...items].toSorted(reverse ? (a, b) => b - a : ascending);
-const drain = (h: Heap<number>): number[] => {
-	const out: number[] = [];
-	while (h.size) {
+	[...items].toSorted(reverse ? descending : ascending);
+const drain = <T>(h: Heap<T>): T[] => {
+	const out: T[] = [];
+	const size = h.size;
+	for (let i = 0; i < size; i++) {
 		const next = h.pop();
 		if (next === undefined) throw new Error("heap empty");
 		out.push(next);
 	}
+	expect(h.size).toBe(0);
 	return out;
 };
 
 describe("Heap", () => {
-	it("an empty heap has size 0 and peeks and pops undefined", () => {
-		const h = new Heap();
+	it("an empty heap peeks and pops undefined and reports no membership", () => {
+		const h = new Heap<number>();
 		expect(h.size).toBe(0);
 		expect(h.peek()).toBeUndefined();
 		expect(h.pop()).toBeUndefined();
 		expect(h.has(1)).toBe(false);
+		expect([...h]).toEqual([]);
+		const filled = new Heap([1, 2, 3]);
+		filled.clear();
+		expect(filled.size).toBe(0);
+		expect(filled.pop()).toBeUndefined();
 	});
 
-	it("rejects non-iterable array-likes", () => {
-		expect(() => new Heap({ length: 2 } as never)).toThrow(TypeError);
-	});
+	it("constructor treats omitted or null items as empty and copies its source", () => {
+		expect(new Heap(null).size).toBe(0);
+		expect(new Heap(undefined).size).toBe(0);
+		expect(drain(new Heap([2, 1], null))).toEqual([1, 2]);
 
-	it.each([false, true])("heapifies and pops in order (max=%s)", (max) => {
-		const arr = [7, 9, 3, 5, 8, 1, 2, 6, 4];
-		const h = new Heap(arr, max ? (a, b) => b - a : undefined);
-		for (const x of sorted(arr, max)) {
-			expect(h.has(x)).toBe(true);
-			expect(h.pop()).toBe(x);
-		}
-		expect(h.size).toBe(0);
-	});
-
-	it("no aliasing of source array", () => {
 		const arr = [3, 1, 2];
 		const h = new Heap(arr);
 		arr[0] = 99;
@@ -45,9 +43,53 @@ describe("Heap", () => {
 		expect(h.size).toBe(3);
 		expect(h.has(99)).toBe(false);
 		expect(sorted(h)).toEqual([1, 2, 3]);
+		expect(drain(new Heap(new Set([4, 2, 3])))).toEqual([2, 3, 4]);
 	});
 
-	it("push adds items and peek returns the smallest without removing it", () => {
+	it("rejects invalid constructor inputs with the documented error", () => {
+		const failures: [() => unknown, ErrorConstructor, string?][] = [
+			[() => new Heap({ length: 2 } as never), TypeError],
+			[
+				() => new Heap([], 1 as never),
+				TypeError,
+				"comparator must be a function",
+			],
+			[() => new Heap([{ n: 2 }, { n: 1 }]), TypeError],
+			[() => new Heap([undefined, 1]), TypeError],
+			[() => new Heap([null]), TypeError],
+			[() => new Heap([NaN]), RangeError],
+		];
+		for (const [make, error, message] of failures) {
+			expect(make).toThrow(error);
+			if (message !== undefined) expect(make).toThrow(message);
+		}
+	});
+
+	it("heapifies and pops in min or max order", () => {
+		const arr = [7, 9, 3, 5, 8, 1, 2, 6, 4];
+		const orders: [((a: number, b: number) => number) | undefined, number[]][] =
+			[
+				[undefined, sorted(arr)],
+				[descending, sorted(arr, true)],
+			];
+		for (const [compareFn, expected] of orders) {
+			const h = new Heap(arr, compareFn);
+			for (const x of expected) {
+				expect(h.has(x)).toBe(true);
+				expect(h.pop()).toBe(x);
+			}
+			expect(h.size).toBe(0);
+		}
+	});
+
+	it("orders primitives by default and objects with a custom comparator", () => {
+		expect(drain(new Heap(["b", "a", "c"]))).toEqual(["a", "b", "c"]);
+		expect(drain(new Heap([3n, 1, 2n]))).toEqual([1, 2n, 3n]);
+		const rows = new Heap([{ n: 2 }, { n: 1 }], (a, b) => a.n - b.n);
+		expect(rows.pop()).toEqual({ n: 1 });
+	});
+
+	it("push returns the new size, accepts no items, and peek leaves the heap intact", () => {
 		const h = new Heap([3, 2]);
 		expect(h.push(1)).toBe(3);
 		expect(h.peek()).toBe(1);
@@ -55,68 +97,23 @@ describe("Heap", () => {
 		expect(h.pop()).toBe(1);
 		expect(h.size).toBe(2);
 		expect(h.pop()).toBe(2);
+
+		const batch = new Heap<number>();
+		expect(batch.push(3, 1, 2)).toBe(3);
+		expect(batch.push()).toBe(3);
+		expect(batch.peek()).toBe(1);
+		expect(drain(batch)).toEqual([1, 2, 3]);
 	});
 
-	it("delete removes a middle element", () => {
-		const h = new Heap([7, 9, 3, 5, 8, 1, 2, 6, 4]);
-		expect(h.delete(5)).toBe(true);
-		expect(h.has(5)).toBe(false);
-		expect(h.size).toBe(8);
-		expect(h.delete(5)).toBe(false);
-		expect(sorted(h)).toEqual([1, 2, 3, 4, 6, 7, 8, 9]);
+	it("default comparator push errors leave the heap unchanged", () => {
+		const h = new Heap<unknown>([1]);
+		expect(() => h.push(undefined)).toThrow(TypeError);
+		expect(() => h.push(2, NaN)).toThrow(RangeError);
+		expect([...h]).toEqual([1]);
 	});
 
-	it("delete removes the top", () => {
-		const h = new Heap([1, 2, 3]);
-		expect(h.delete(1)).toBe(true);
-		expect(h.peek()).toBe(2);
-	});
-
-	it("delete removes the last element", () => {
-		const h = new Heap([1, 2, 3]);
-		const last = [...h.values()].at(-1);
-		if (last === undefined) throw new Error("heap empty");
-		expect(h.delete(last)).toBe(true);
-		expect([...h]).toEqual([1, 2]);
-		expect(h.has(3)).toBe(false);
-	});
-
-	it("deleting an interior value preserves pop order", () => {
-		const h = new Heap([0, 10, 1, 11, 12, 5, 3]);
-		expect(h.delete(11)).toBe(true);
-		expect(drain(h)).toEqual([0, 1, 3, 5, 10, 12]);
-	});
-
-	it("has and delete agree on NaN (SameValueZero)", () => {
-		const nanFirst = (a: number, b: number): number => {
-			if (Number.isNaN(a) && Number.isNaN(b)) return 0;
-			if (Number.isNaN(a)) return -1;
-			if (Number.isNaN(b)) return 1;
-			return a - b;
-		};
-		expect(() => new Heap([1, NaN, 2])).toThrow(RangeError);
-		const h = new Heap([1, NaN, 2], nanFirst);
-		expect(h.has(NaN)).toBe(true);
-		expect(h.delete(NaN)).toBe(true);
-		expect(h.has(NaN)).toBe(false);
-		expect(h.size).toBe(2);
-	});
-
-	it("has and delete treat 0 and -0 as equal", () => {
-		const h = new Heap([0, 1]);
-		expect(h.has(-0)).toBe(true);
-		expect(h.delete(-0)).toBe(true);
-		expect(h.has(0)).toBe(false);
-	});
-
-	it("removes one occurrence of a duplicate", () => {
-		const heap = new Heap([3, -1, 2, -1]);
-		expect(heap.delete(-1)).toBe(true);
-		expect(drain(heap)).toEqual([-1, 2, 3]);
-	});
-
-	it("throwing comparator on a push of several items adds none of them", () => {
-		const cmp = (a: number, b: number) => {
+	it("a throwing comparator on a batch push adds none of its items", () => {
+		const cmp = (a: number, b: number): number => {
 			if (a === 99 || b === 99) throw new Error("cmp boom");
 			return a - b;
 		};
@@ -130,7 +127,7 @@ describe("Heap", () => {
 		expect(drain(h)).toEqual([0, 1, 3, 5]);
 	});
 
-	it("keeps entries if a comparison fails during a pop or delete", () => {
+	it("a throwing comparator during pop or delete keeps every entry", () => {
 		let fail = false;
 		const heap = new Heap([1, 2, 3, 4], (a, b) => {
 			if (fail) throw new Error("comparison failed");
@@ -139,50 +136,62 @@ describe("Heap", () => {
 		fail = true;
 		expect(() => heap.pop()).toThrow("comparison failed");
 		expect(() => heap.delete(1)).toThrow("comparison failed");
+		expect(() => heap.delete(2)).toThrow("comparison failed");
 		fail = false;
 		expect(drain(heap)).toEqual([1, 2, 3, 4]);
 	});
 
-	it("push of several items returns the new size", () => {
-		const h = new Heap<number>();
-		expect(h.push(3, 1, 2)).toBe(3);
-		expect(h.push()).toBe(3);
-		expect(sorted(h)).toEqual([1, 2, 3]);
-		expect(h.peek()).toBe(1);
+	it("delete removes one occurrence and updates membership", () => {
+		const cases: [number[], number, boolean, boolean, number[]][] = [
+			[[1, 2, 3], 1, true, false, [2, 3]],
+			[[7, 9, 3, 5, 8, 1, 2, 6, 4], 5, true, false, [1, 2, 3, 4, 6, 7, 8, 9]],
+			[[0, 10, 1, 11, 12, 5, 3], 11, true, false, [0, 1, 3, 5, 10, 12]],
+			[[3, -1, 2, -1], -1, true, true, [-1, 2, 3]],
+			[[1, 2, 3], 4, false, false, [1, 2, 3]],
+		];
+		for (const [initial, target, deleted, hasAfter, remaining] of cases) {
+			const h = new Heap(initial);
+			expect(h.delete(target)).toBe(deleted);
+			expect(h.has(target)).toBe(hasAfter);
+			expect(drain(h)).toEqual(remaining);
+		}
+
+		const tail = new Heap([1, 2, 3]);
+		const last = [...tail.values()].at(-1);
+		if (last === undefined) throw new Error("heap empty");
+		expect(tail.delete(last)).toBe(true);
+		expect(tail.has(last)).toBe(false);
+		expect(drain(tail)).toEqual([1, 2, 3].filter((x) => x !== last));
 	});
 
-	it("null items and a null comparator mean omitted", () => {
-		expect(new Heap(null).size).toBe(0);
-		expect([...new Heap([2, 1], null)]).toEqual([1, 2]);
+	it("has and delete use SameValueZero for NaN and signed zero", () => {
+		const nanFirst = (a: number, b: number): number => {
+			if (Number.isNaN(a) && Number.isNaN(b)) return 0;
+			if (Number.isNaN(a)) return -1;
+			if (Number.isNaN(b)) return 1;
+			return a - b;
+		};
+		const withNaN = new Heap([1, NaN, 2], nanFirst);
+		expect(withNaN.has(NaN)).toBe(true);
+		expect(withNaN.delete(NaN)).toBe(true);
+		expect(withNaN.has(NaN)).toBe(false);
+		expect(drain(withNaN)).toEqual([1, 2]);
+
+		const zeros = new Heap([0, 1]);
+		expect(zeros.has(-0)).toBe(true);
+		expect(zeros.delete(-0)).toBe(true);
+		expect(zeros.has(0)).toBe(false);
 	});
 
-	it("clear empties the heap", () => {
-		const h = new Heap([1, 2, 3]);
-		h.clear();
-		expect(h.size).toBe(0);
-		expect(h.pop()).toBeUndefined();
-	});
-
-	it("orders primitives by default and asks for a comparator otherwise", () => {
-		expect(new Heap(["b", "a", "c"]).peek()).toBe("a");
-		expect(new Heap([3n, 1, 2n]).peek()).toBe(1);
-		expect(() => new Heap([{ n: 2 }, { n: 1 }])).toThrow(/pass a comparator/);
-		expect(() => new Heap([undefined, 1])).toThrow(TypeError);
-		expect(() => new Heap([NaN])).toThrow(RangeError);
-		expect(() => new Heap([null])).toThrow(TypeError);
-		expect(() => new Heap<unknown>().push(undefined)).toThrow(TypeError);
-		const h = new Heap<unknown>([1]);
-		expect(() => h.push(2, NaN)).toThrow(RangeError);
-		expect([...h]).toEqual([1]);
-		const rows = new Heap([{ n: 2 }, { n: 1 }], (a, b) => a.n - b.n);
-		expect(rows.pop()).toEqual({ n: 1 });
-	});
-
-	it("keys, entries and forEach follow Set", () => {
-		const h = new Heap([2, 1]);
-		expect([...h.keys()]).toEqual([...h.values()]);
+	it("keys, values, entries, forEach, spread, and toStringTag follow Set conventions", () => {
+		const h = new Heap([1, 3, 2]);
+		const heapOrder = [1, 3, 2];
+		expect([...h.keys()]).toEqual(heapOrder);
+		expect([...h.values()]).toEqual(heapOrder);
+		expect([...h]).toEqual(heapOrder);
 		expect([...h.entries()]).toEqual([
 			[1, 1],
+			[3, 3],
 			[2, 2],
 		]);
 		const seen: unknown[] = [];
@@ -191,17 +200,28 @@ describe("Heap", () => {
 		}, "ctx");
 		expect(seen).toEqual([
 			[1, 1, true, "ctx"],
+			[3, 3, true, "ctx"],
 			[2, 2, true, "ctx"],
 		]);
+		expect(Object.prototype.toString.call(h)).toBe("[object Heap]");
 	});
 
-	it("toStringTag is Heap", () => {
-		expect(Object.prototype.toString.call(new Heap())).toBe("[object Heap]");
-	});
-
-	it("rejects a comparator that is not a function", () => {
-		expect(() => new Heap([], 1 as never)).toThrow(
-			new TypeError("comparator must be a function"),
-		);
+	it("keeps its public method types", () => {
+		type H = Heap<number>;
+		expectTypeOf<H["size"]>().toEqualTypeOf<number>();
+		expectTypeOf<H["push"]>().returns.toEqualTypeOf<number>();
+		expectTypeOf<H["pop"]>().returns.toEqualTypeOf<number | undefined>();
+		expectTypeOf<H["peek"]>().returns.toEqualTypeOf<number | undefined>();
+		expectTypeOf<H["has"]>().returns.toEqualTypeOf<boolean>();
+		expectTypeOf<H["delete"]>().returns.toEqualTypeOf<boolean>();
+		expectTypeOf<H["clear"]>().returns.toEqualTypeOf<void>();
+		expectTypeOf<H["values"]>().returns.toEqualTypeOf<IteratorObject<number>>();
+		expectTypeOf<H["keys"]>().returns.toEqualTypeOf<IteratorObject<number>>();
+		expectTypeOf<H["entries"]>().returns.toEqualTypeOf<
+			IteratorObject<[number, number]>
+		>();
+		expectTypeOf<H[typeof Symbol.iterator]>().returns.toEqualTypeOf<
+			IteratorObject<number>
+		>();
 	});
 });
