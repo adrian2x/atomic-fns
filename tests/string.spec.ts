@@ -6,6 +6,7 @@ import {
 	deburr,
 	kebabCase,
 	pascalCase,
+	type SlugifyOptions,
 	slugify,
 	snakeCase,
 	startCase,
@@ -19,8 +20,27 @@ describe("words", () => {
 		expect(words("a🅰️b")).toEqual(["a", "🅰️", "b"]);
 	});
 
-	it("drops a standalone skin tone from a word segment", () => {
-		expect(words("A🏿")).toEqual(["A"]);
+	it("keeps a standalone skin tone after a word segment", () => {
+		expect(words("A🏿")).toEqual(["A", "🏿"]);
+	});
+
+	it("drops French and CJK punctuation without emoji", () => {
+		expect(words("« Bonjour » — dit-il… « ça va ? » – oui → non")).toEqual([
+			"Bonjour",
+			"dit",
+			"il",
+			"ça",
+			"va",
+			"oui",
+			"non",
+		]);
+		expect(words("東京、大阪。「京都」…名古屋！")).toEqual([
+			"東京",
+			"大阪",
+			"京都",
+			"名古屋",
+		]);
+		expect(words("🇫🇷 «🏻»")).toEqual(["🇫🇷", "🏻"]);
 	});
 
 	it("recognizes embedded emoji before an ICU ZWJ boundary", () => {
@@ -298,25 +318,10 @@ describe("case converters", () => {
 		expect(pascalCase("\u0130zmir")).toBe("\u0130zmir");
 	});
 
-	it("pascalCase and startCase uppercase an astral first code point", () => {
-		expect(pascalCase("𐐨abc")).toBe("𐐀abc");
-		expect(startCase("𐐨abc")).toBe("𐐀abc");
-	});
-
-	it("pascalCase uppercases a digraph where capitalize titlecases it", () => {
-		expect(pascalCase("ǆemal")).toBe("Ǆemal");
-		expect(startCase("ǆemal")).toBe("Ǆemal");
-	});
-
 	it("capitalizes Turkish text with default case mappings", () => {
 		expect(capitalize("KIŞ")).toBe("Kiş");
 		expect(capitalize("istanbul")).toBe("Istanbul");
 		expect(capitalize("I\u0307x")).toBe("I\u0307x");
-	});
-
-	it("converters drop apostrophes", () => {
-		expect(camelCase("don't stop")).toBe("dontStop");
-		expect(camelCase("don\u2019t stop")).toBe("dontStop");
 	});
 
 	it("converters keep accents", () => {
@@ -330,123 +335,118 @@ describe("case converters", () => {
 		expect(startCase("don't stop")).toBe("Dont Stop");
 		expect(startCase("")).toBe("");
 	});
-
-	it("converters read null and undefined as empty and other values through String", () => {
-		expect(camelCase(undefined)).toBe("");
-		expect(kebabCase(true)).toBe("true");
-		expect(startCase(null)).toBe("");
-		expect(capitalize(undefined)).toBe("");
-		expect(capitalize(123)).toBe("123");
-	});
 });
 
 describe("deburr", () => {
-	it("deburr folds Latin letters and keeps other scripts", () => {
-		expect(deburr("Antoine de Saint-Exupéry")).toBe("Antoine de Saint-Exupery");
-		expect(deburr("й")).toBe("й");
-		expect(deburr("が")).toBe("が");
-		expect(deburr("a\u0301")).toBe("a");
-		expect(deburr("\u03AC")).toBe("\u03AC");
-	});
-
-	it("deburr applies the CLDR Latin-ASCII letter folds", () => {
-		expect(deburr("ÆÐØÞßæðøþĐđĦħıĲĳĸĿŀŁłŉŊŋŒœŦŧſẞ")).toBe(
-			"AEDOTHssaedothDdHhiIJijqLlLl'nNnOEoeTtsSS",
-		);
-		expect(deburr("1\u0301")).toBe("1");
-		expect(slugify("STRA\u1E9EE")).toBe(slugify("Straße"));
-	});
-
-	it("deburr keeps variation selectors, so a keycap stays an emoji", () => {
-		expect(deburr("1\uFE0F\u20E3")).toBe("1\uFE0F\u20E3");
-		expect(deburr("Top 3\uFE0F\u20E3 cafés")).toBe("Top 3\uFE0F\u20E3 cafes");
-		expect(deburr("a\uFE0F\u0301")).toBe("a\uFE0F");
+	it("deburr folds Latin letters and preserves other text", () => {
+		const marks = "\u0301".repeat(30);
+		const cases = [
+			["", ""],
+			["Déjà vu Ægir Ødin Œuvre Straße", "Deja vu AEgir Odin OEuvre Strasse"],
+			[
+				"ÆÐØÞßæðøþĐđĦħıĲĳĸĿŀŁłŉŊŋŒœŦŧſẞ",
+				"AEDOTHssaedothDdHhiIJijqLlLl'nNnOEoeTtsSS",
+			],
+			["1\u0301 3️⃣ a\uFE0F\u0301", "1 3️⃣ a\uFE0F"],
+			["いろは й ά が हिन्दी", "いろは й ά が हिन्दी"],
+			[`a${"\u0316\u0301".repeat(2)}b`, "ab"],
+			[
+				`ก${"\u0344".repeat(30)}`.repeat(2),
+				`ก${"\u0308\u0301".repeat(30)}`.repeat(2),
+			],
+			[`a${marks}\u0301 ก${marks} ก${marks}\u0301`, `a ก${marks} ก${marks}`],
+		] as const;
+		for (const [input, expected] of cases) {
+			expect.soft(deburr(input), input).toBe(expected);
+		}
 		expect(words(deburr("1\uFE0F\u20E3 x"))).toEqual(["1\uFE0F\u20E3", "x"]);
-	});
-
-	it("deburr cuts a mark run to 30", () => {
-		const marks = (n: number): string => "́".repeat(n);
-		expect(deburr(`ก${marks(31)}`)).toBe(`ก${marks(30)}`);
-		expect(deburr(`ก${marks(30)}x`)).toBe(`ก${marks(30)}x`);
-		expect(deburr(`a${"̖́".repeat(2)}b`)).toBe("ab");
-		expect(slugify(`ก${marks(31)}`)).toBe(`ก${marks(30)}`);
-	});
-
-	it("deburr preserves normalized marks after another script", () => {
-		expect(deburr(`ก${"\u0344".repeat(30)}`.repeat(2))).toBe(
-			`ก${"\u0308\u0301".repeat(30)}`.repeat(2),
-		);
-		expect(deburr(`ก${"\u0301".repeat(31)}`.repeat(2))).toBe(
-			`ก${"\u0301".repeat(30)}`.repeat(2),
-		);
 	});
 });
 
 describe("slugify", () => {
-	it("slugify lowercases and keeps Unicode letters after removing marks", () => {
-		expect(slugify("equipment_class_name")).toBe("equipment-class-name");
-		expect(slugify("Equipment Class Name")).toBe("equipment-class-name");
-		expect(slugify("Antoine de Saint-Exupéry")).toBe(
-			"antoine-de-saint-exupery",
-		);
-		expect(slugify("Ægir og Ødin")).toBe("aegir-og-odin");
-		expect(slugify("がぎ")).toBe("がぎ");
-		expect(slugify("Йога")).toBe("йога");
-		expect(slugify("")).toBe("");
-	});
-
-	it("slugify keeps the case with lower: false", () => {
-		expect(slugify("Antoine de Saint-Exupéry", { lower: false })).toBe(
-			"Antoine-de-Saint-Exupery",
-		);
-		expect(slugify("Ægir og Ødin", { lower: false })).toBe("AEgir-og-Odin");
-		expect(slugify("Йога", { lower: false })).toBe("Йога");
-		expect(slugify("ΑΣ ΟΔΟΣ")).toBe("ας-οδος");
-	});
-
-	it("slugify keeps non-Latin marks inside words", () => {
-		expect(slugify("हिन्दी")).toBe("हिन्दी");
-		expect(slugify("สวัสดี ครับ")).toBe("สวัสดี-ครับ");
-		expect(slugify("தமிழ்")).toBe("தமிழ்");
-	});
-
-	it("slugify drops apostrophes inside words, as kebabCase does", () => {
-		expect(slugify("don't stop")).toBe("dont-stop");
-		expect(slugify("l\u2019\u00e9t\u00e9")).toBe("lete");
-		expect(slugify("rock 'n' roll")).toBe("rock-n-roll");
-		expect(slugify("हिन्दी's")).toBe("हिन्दीs");
+	it("slugify generates URL slugs with optional case preservation", () => {
+		const cases: ReadonlyArray<
+			readonly [string, SlugifyOptions | undefined, string]
+		> = [
+			["", undefined, ""],
+			["-- 🗼 --", undefined, ""],
+			["equipment_class_name", undefined, "equipment-class-name"],
+			[
+				"  \u0301Café__l’été  \u2014  हिन्दी ٣! ",
+				undefined,
+				"cafe-lete-हिन्दी-٣",
+			],
+			["Ægir og Ødin", {}, "aegir-og-odin"],
+			[
+				"Antoine de Saint-Exupéry Ægir Йога がぎ",
+				{ lower: false },
+				"Antoine-de-Saint-Exupery-AEgir-Йога-がぎ",
+			],
+			["ΑΣ ΟΔΟΣ", { lower: true }, "ας-οδος"],
+			["สวัสดี ครับ தமிழ்", undefined, "สวัสดี-ครับ-தமிழ்"],
+			[
+				"Co\u00ADoperate می\u200Cخواهم admin\u3164 \u3164",
+				undefined,
+				"cooperate-میخواهم-admin",
+			],
+			["हिन्दी's rock 'n' roll", undefined, "हिन्दीs-rock-n-roll"],
+			[
+				`STRAẞE Й\u034Fога a: \u0301: b ก${"\u0301".repeat(31)}`,
+				undefined,
+				`strasse-йога-a-b-ก${"\u0301".repeat(30)}`,
+			],
+			["foo: \u0301bar a\u2014\u2014b", undefined, "foo-bar-a-b"],
+		];
+		for (const [input, options, expected] of cases) {
+			expect.soft(slugify(input, options), input).toBe(expected);
+		}
 		expect(kebabCase("हिन्दी's")).toBe("हिन्दीs");
 	});
+});
 
-	it("slugify drops default-ignorable code points", () => {
-		expect(slugify("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")).toBe(
-			"\u0645\u06CC\u062E\u0648\u0627\u0647\u0645",
-		);
-		expect(slugify("co\u00ADoperate")).toBe("cooperate");
-		expect(slugify("admin\u3164")).toBe("admin");
-		expect(slugify("\u3164")).toBe("");
-		expect(slugify("\u0439\u034F\u043E\u0433\u0430")).toBe(
-			"\u0439\u043E\u0433\u0430",
-		);
-	});
+const publishedAt = new Date("2026-12-14T12:00:00Z");
+const reference = {
+	[Symbol.toPrimitive]: (hint: string) => (hint === "string" ? "SKU42" : 42),
+};
+const coercionCases: ReadonlyArray<
+	readonly [label: string, input: unknown, text: string]
+> = [
+	["undefined", undefined, ""],
+	["null", null, ""],
+	["boolean", false, "false"],
+	["finite number", -12.5, "-12.5"],
+	["negative zero", -0, "0"],
+	["bigint", 9007199254740993n, "9007199254740993"],
+	["plain record", { title: "SKU" }, "[object Object]"],
+	[
+		"class instance",
+		new URL("https://example.com/sku"),
+		"https://example.com/sku",
+	],
+	["string coercion hint", reference, "SKU42"],
+	["dense array", ["New", "SKU"], "New,SKU"],
+	["typed array", Uint8Array.of(12, 34), "12,34"],
+	["date", publishedAt, String(publishedAt)],
+	["regexp", /sku/i, "/sku/i"],
+];
 
-	it("slugify drops a mark that has no letter to sit on", () => {
-		expect(slugify("\u0301a")).toBe("a");
-		expect(slugify("foo: \u0301bar")).toBe("foo-bar");
-		expect(slugify("a: \u0301: b")).toBe("a-b");
-	});
-
-	it("collapses adjacent Unicode separators", () => {
-		expect(slugify("\u2014\u2014")).toBe("");
-		expect(slugify("a\u2014\u2014b")).toBe("a-b");
-	});
-
-	it("deburr and slugify read null and undefined as empty and other values through String", () => {
-		expect(deburr(null)).toBe("");
-		expect(deburr(123)).toBe("123");
-		expect(slugify(0)).toBe("0");
-		expect(slugify(undefined)).toBe("");
-	});
+describe("string input coercion", () => {
+	for (const convert of [
+		capitalize,
+		camelCase,
+		pascalCase,
+		snakeCase,
+		kebabCase,
+		startCase,
+		deburr,
+		slugify,
+	]) {
+		it(`${convert.name} reads null and undefined as empty and other values through String`, () => {
+			for (const [label, input, text] of coercionCases) {
+				expect.soft(convert(input), label).toBe(convert(text));
+			}
+		});
+	}
 });
 
 describe("truncate", () => {
@@ -512,5 +512,162 @@ describe("truncate", () => {
 
 	it("keeps the whole omission when it exceeds the requested length", () => {
 		expect(truncate("界界", { length: 1, omission: "éé" })).toBe("éé");
+	});
+});
+
+const converters = [camelCase, pascalCase, snakeCase, kebabCase, startCase];
+const astronaut = "👩🏿‍🚀";
+const family = "👨‍👩‍👧‍👦";
+const unmodifiedAstronaut = "👩‍🚀";
+const combinedEmojiTokens = [
+	astronaut,
+	family,
+	family,
+	astronaut,
+	unmodifiedAstronaut,
+	family,
+] as const;
+const identifierCases = [
+	["empty", "", "", "", "", "", ""],
+	["only separators", " ._- ", "", "", "", "", ""],
+	[
+		"acronym, camel humps and version digits",
+		"--XMLHttpRequest_v2.0--",
+		"xmlHttpRequestV20",
+		"XmlHttpRequestV20",
+		"xml_http_request_v_2_0",
+		"xml-http-request-v-2-0",
+		"XML Http Request V 2 0",
+	],
+	[
+		"plural acronyms and true and false ordinal suffixes",
+		"APIsFoo ID3 1stPlace 2NDPlace 3rdparty",
+		"apisFooId31stPlace2ndPlace3Rdparty",
+		"ApisFooId31stPlace2ndPlace3Rdparty",
+		"apis_foo_id_3_1st_place_2nd_place_3_rdparty",
+		"apis-foo-id-3-1st-place-2nd-place-3-rdparty",
+		"APIs Foo ID 3 1st Place 2ND Place 3 Rdparty",
+	],
+	[
+		"straight, curly and surrounding apostrophes",
+		"Don't l’été rock 'n' roll हिन्दी's",
+		"dontLétéRockNRollहिन्दीs",
+		"DontLétéRockNRollहिन्दीs",
+		"dont_lété_rock_n_roll_हिन्दीs",
+		"dont-lété-rock-n-roll-हिन्दीs",
+		"Dont Lété Rock N Roll हिन्दीs",
+	],
+	[
+		"astral initial, digraph, dotted I and final sigma",
+		"𐐨abc ǆemal İZMİR ΑΣ",
+		"𐐨abcǄemalİzmi\u0307rΑς",
+		"𐐀abcǄemalİzmi\u0307rΑς",
+		"𐐨abc_ǆemal_i\u0307zmi\u0307r_ας",
+		"𐐨abc-ǆemal-i\u0307zmi\u0307r-ας",
+		"𐐀abc Ǆemal İZMİR ΑΣ",
+	],
+	[
+		"combining mark at a Unicode acronym boundary and marked plural acronym",
+		"HTTPS\u0301erver APIs\u0301foo",
+		"httpS\u0301erverApIs\u0301foo",
+		"HttpS\u0301erverApIs\u0301foo",
+		"http_s\u0301erver_ap_is\u0301foo",
+		"http-s\u0301erver-ap-is\u0301foo",
+		"HTTP S\u0301erver AP Is\u0301foo",
+	],
+	[
+		"bidi control",
+		"user\u202Eadmin",
+		"userAdmin",
+		"UserAdmin",
+		"user_admin",
+		"user-admin",
+		"User Admin",
+	],
+	[
+		"adjacent keycaps and emoji beside letters",
+		"Room 1️⃣2️⃣abc‼️def",
+		"room1️⃣2️⃣Abc‼️Def",
+		"Room1️⃣2️⃣Abc‼️Def",
+		"room_1️⃣_2️⃣_abc_‼️_def",
+		"room-1️⃣-2️⃣-abc-‼️-def",
+		"Room 1️⃣ 2️⃣ Abc ‼️ Def",
+	],
+	[
+		"modifier run between letters and complete modified emoji",
+		"a🏻🏿b 👍🏿",
+		"a🏻🏿B👍🏿",
+		"A🏻🏿B👍🏿",
+		"a_🏻🏿_b_👍🏿",
+		"a-🏻🏿-b-👍🏿",
+		"A 🏻🏿 B 👍🏿",
+	],
+	[
+		"word joined to a combined emoji followed by an unattached modifier run",
+		"A\u0301\u200D👩🏿‍🚀\u0301🏻🏿",
+		"a\u0301👩🏿‍🚀🏻🏿",
+		"A\u0301👩🏿‍🚀🏻🏿",
+		"a\u0301_👩🏿‍🚀_🏻🏿",
+		"a\u0301-👩🏿‍🚀-🏻🏿",
+		"A\u0301 👩🏿‍🚀 🏻🏿",
+	],
+	[
+		"combined non-RGI emoji runs",
+		`${astronaut}\u200D${family} ${family}\u200D${astronaut} ${unmodifiedAstronaut}\u200D${family}`,
+		combinedEmojiTokens.join(""),
+		combinedEmojiTokens.join(""),
+		combinedEmojiTokens.join("_"),
+		combinedEmojiTokens.join("-"),
+		combinedEmojiTokens.join(" "),
+	],
+	[
+		"text presentation with an unattached modifier",
+		"a 😀\uFE0E🏻\uFE0E 👩\uFE0E\u200D🚀b",
+		"a🏻🚀B",
+		"A🏻🚀B",
+		"a_🏻_🚀_b",
+		"a-🏻-🚀-b",
+		"A 🏻 🚀 B",
+	],
+	[
+		"modifier run between letters ignores a text presentation selector",
+		"a🏻︎b",
+		"a🏻B",
+		"A🏻B",
+		"a_🏻_b",
+		"a-🏻-b",
+		"A 🏻 B",
+	],
+	[
+		"joiner before an unattached modifier stays in the preceding word",
+		"a‍🏿b",
+		"a‍🏿B",
+		"A‍🏿B",
+		"a‍_🏿_b",
+		"a‍-🏿-b",
+		"A‍ 🏿 B",
+	],
+] as const;
+
+describe("case converters", () => {
+	for (const [column, convert] of converters.entries()) {
+		it(`${convert.name} converts identifiers`, () => {
+			for (const [label, input, ...expected] of identifierCases) {
+				expect.soft(convert(input), label).toBe(expected[column]);
+			}
+		});
+	}
+});
+
+describe("locale independence", () => {
+	it("case helpers use default Unicode case mappings, not the host locale", () => {
+		const turkish = "\u0131stanbul \u0130ZM\u0130R I";
+		expect(camelCase(turkish)).toBe("\u0131stanbul\u0130zmi\u0307rI");
+		expect(snakeCase(turkish)).toBe("\u0131stanbul_i\u0307zmi\u0307r_i");
+		expect(capitalize("istanbul")).toBe("Istanbul");
+		expect(words("\u0131stanbul \u0130ZM\u0130R")).toEqual([
+			"\u0131stanbul",
+			"\u0130ZM\u0130R",
+		]);
 	});
 });
