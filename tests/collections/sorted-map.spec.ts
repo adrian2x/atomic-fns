@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { SortedMap } from "../../src/collections/index.ts";
 import { undefinedLast } from "../undefinedLast.ts";
 
@@ -9,8 +9,86 @@ const pairs = [
 ] as const;
 const makeMap = () => new SortedMap<number, string>(pairs);
 
+function checkMapTypes() {
+	const map = new SortedMap(pairs);
+	expectTypeOf(map).toEqualTypeOf<SortedMap<1 | 2 | 3, "a" | "b" | "c">>();
+	expectTypeOf(map.get(1)).toEqualTypeOf<"a" | "b" | "c" | undefined>();
+	const copy = makeMap().clone().set(4, "d");
+	expectTypeOf(copy).toEqualTypeOf<SortedMap<number, string>>();
+	expectTypeOf(copy.at(0)).toEqualTypeOf<[number, string] | undefined>();
+	expectTypeOf(copy.firstKey()).toEqualTypeOf<number | undefined>();
+	expectTypeOf(copy.entries(1)).toEqualTypeOf<
+		IteratorObject<[number, string]>
+	>();
+	expectTypeOf(copy.range(1, 3, { reverse: true })).toEqualTypeOf<
+		IteratorObject<[number, string]>
+	>();
+	expectTypeOf(copy.entriesBetween(1, 3, { limit: 1 })).toEqualTypeOf<
+		[number, string][]
+	>();
+}
+void checkMapTypes;
+
 describe("SortedMap", () => {
-	it("accepts readonly pairs, keeps the last duplicate and iterates in key order", () => {
+	it("constructs from iterable entry sources and keeps the last duplicate", () => {
+		const sources: [
+			string,
+			Iterable<readonly [number, string]> | null | undefined,
+			[number, string][],
+		][] = [
+			["undefined", undefined, []],
+			["null", null, []],
+			["empty array", [], []],
+			[
+				"unsorted Array",
+				[
+					[2, "b"],
+					[1, "a"],
+				],
+				[
+					[1, "a"],
+					[2, "b"],
+				],
+			],
+			[
+				"Map",
+				new Map([
+					[2, "b"],
+					[1, "a"],
+				]),
+				[
+					[1, "a"],
+					[2, "b"],
+				],
+			],
+			[
+				"Set of pairs",
+				new Set<[number, string]>([
+					[2, "b"],
+					[1, "a"],
+				]),
+				[
+					[1, "a"],
+					[2, "b"],
+				],
+			],
+			[
+				"generator",
+				(function* () {
+					yield [2, "b"] as const;
+					yield [1, "a"] as const;
+				})(),
+				[
+					[1, "a"],
+					[2, "b"],
+				],
+			],
+		];
+		for (const [label, entries, expected] of sources) {
+			const map = new SortedMap(entries);
+			expect(map.size, label).toBe(expected.length);
+			expect([...map], label).toEqual(expected);
+		}
 		const map = new SortedMap<number, string>([
 			[2, "old"],
 			[1, "old"],
@@ -32,6 +110,7 @@ describe("SortedMap", () => {
 			["c", 3, true, "ctx"],
 		]);
 		expect(Object.prototype.toString.call(map)).toBe("[object SortedMap]");
+		expect(() => map.forEach(null as never)).toThrow(TypeError);
 	});
 
 	it("distinguishes undefined values from missing keys through replacement, delete and clear", () => {
@@ -83,23 +162,45 @@ describe("SortedMap", () => {
 		expect(numeric.size).toBe(5);
 		expect(numeric.get(2n)).toBe("number two");
 		const before = [...numeric];
-		for (const key of [
-			"1",
-			{},
-			null,
-			undefined,
-			true,
-			Symbol("s"),
-			new Date(0),
-		]) {
-			expect(() => numeric.set(key as never, "x")).toThrow(TypeError);
-		}
+		expect(() => numeric.set("1" as never, "x")).toThrow(TypeError);
 		expect(() => numeric.set(NaN, "x")).toThrow(RangeError);
 		expect([...numeric]).toEqual(before);
 	});
 
+	it("pins default-comparator key rejections for every constructor and set", () => {
+		const cases: [unknown, typeof TypeError | typeof RangeError][] = [
+			[NaN, RangeError],
+			[null, TypeError],
+			[undefined, TypeError],
+			[true, TypeError],
+			[false, TypeError],
+			[Symbol("s"), TypeError],
+			[{}, TypeError],
+			[[], TypeError],
+			[new Date(0), TypeError],
+			[/x/, TypeError],
+			[new Map(), TypeError],
+			[() => 1, TypeError],
+		];
+		for (const [key, error] of cases) {
+			expect(() => new SortedMap([[key, "x"]] as never)).toThrow(error);
+			const map = new SortedMap<number>();
+			expect(() => map.set(key as never, "x")).toThrow(error);
+			expect(map.size).toBe(0);
+		}
+		expect(() => new SortedMap([["1", 1]]).set(1 as never, 2)).toThrow(
+			TypeError,
+		);
+		expect([
+			...new SortedMap<number | bigint, number>([
+				[1n, 1],
+				[1, 2],
+			]),
+		]).toEqual([[1, 2]]);
+	});
+
 	it("rejects malformed entries and comparators", () => {
-		for (const entries of [[1], ["ab"], "hey", [null]]) {
+		for (const entries of [[1], ["ab"], "hey", [null], 0, false, {}]) {
 			expect(() => new SortedMap(entries as never)).toThrow(TypeError);
 		}
 		expect([...new SortedMap([[1]] as never)]).toStrictEqual([[1, undefined]]);
@@ -139,7 +240,8 @@ describe("SortedMap", () => {
 			t.higher,
 		]) {
 			expect(() => probe.call(t, NaN)).toThrow(RangeError);
-			expect(() => probe.call(t, null)).toThrow(TypeError);
+			for (const invalid of [null, undefined, true, {}, Symbol("s")])
+				expect(() => probe.call(t, invalid)).toThrow(TypeError);
 		}
 		expect(() => t.entries(NaN).next()).toThrow(RangeError);
 		expect(() => t.entriesDescending(null).next()).toThrow(TypeError);
@@ -377,6 +479,7 @@ describe("SortedMap", () => {
 					TypeError,
 				);
 			expect(() => map[method](1, 3, null as never)).toThrow(TypeError);
+			expect(() => map[method](1, 3, 1 as never)).toThrow(TypeError);
 			expect(() => map[method](NaN, 3, { limit: 0 })).toThrow(RangeError);
 			expect(() => map[method](1, NaN)).toThrow(RangeError);
 			expect(() => map[method](1, null as never, { limit: 0 })).toThrow(
@@ -388,7 +491,11 @@ describe("SortedMap", () => {
 		expect(empty.entriesBetween(1, 3, { limit: 0 })).toEqual([]);
 		expect(() => empty.range(1, 3)).toThrow(TypeError);
 		expect(() => map.removeRange(1, 3, true as never)).toThrow(TypeError);
+		expect(() => map.removeRange(1, 3, null as never)).toThrow(TypeError);
 		expect(() => map.updateRange(1, 3, () => undefined, true as never)).toThrow(
+			TypeError,
+		);
+		expect(() => map.updateRange(1, 3, () => undefined, null as never)).toThrow(
 			TypeError,
 		);
 		expect([...map]).toEqual(pairs);
@@ -577,7 +684,8 @@ describe("SortedMap", () => {
 		const map: SortedMap<number, string> = new SortedMap<number, string>(
 			pairs,
 			(a, b) => {
-				if (removing && map.size === 2) throw new Error("comparison failed");
+				if (removing && a === 3 && b === 1)
+					throw new Error("comparison failed");
 				return a - b;
 			},
 		);
