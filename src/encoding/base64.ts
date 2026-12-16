@@ -1,9 +1,4 @@
-import { toBytes } from "../internal/bytes.ts";
-import {
-	type Base64Alphabet,
-	decodeBase64,
-	encodeBase64,
-} from "../internal/codec.ts";
+import { bufferBytes, encodeText, toBytes } from "../internal/bytes.ts";
 
 /**
  * Options for {@link toBase64}.
@@ -16,7 +11,7 @@ import {
 export interface ToBase64Options {
 	/** `'base64'` (`+` and `/`, the default) or `'base64url'` (`-` and `_`). */
 	alphabet?: "base64" | "base64url";
-	/** Omit the trailing `=` padding (default `false`). */
+	/** Only `true` omits the trailing `=` padding (default `false`). */
 	omitPadding?: boolean;
 }
 
@@ -33,18 +28,13 @@ export interface FromBase64Options {
 	alphabet?: "base64" | "base64url";
 }
 
-const nativeToBase64 = Uint8Array.prototype.toBase64;
-const nativeFromBase64 = Uint8Array.fromBase64;
-
-function alphabetOf(options: FromBase64Options | undefined): Base64Alphabet {
-	const alphabet = options?.alphabet ?? "base64";
-	if (alphabet === "base64" || alphabet === "base64url") return alphabet;
-	throw new TypeError("unknown base64 alphabet");
-}
+const url = Object.freeze({ alphabet: "base64url", omitPadding: false });
+const unpadded = Object.freeze({ alphabet: "base64", omitPadding: true });
+const urlUnpadded = Object.freeze({ alphabet: "base64url", omitPadding: true });
 
 /**
- * Base64 of a byte array, a buffer, or a string's UTF-8 bytes, with the `base64url` alphabet as an
- * option. Uses the native `Uint8Array.prototype.toBase64` where present.
+ * Base64 of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toBase64` directly
+ * on plain local `Uint8Array` instances and reads the byte range of other views from their properties.
  * @param data A `Uint8Array` (or other typed array or `DataView`), an `ArrayBuffer`, or a string.
  * @param options `alphabet` and `omitPadding`.
  * @returns The base64 text.
@@ -61,21 +51,29 @@ export function toBase64(
 	data: string | ArrayBuffer | ArrayBufferView,
 	options?: ToBase64Options,
 ): string {
-	const alphabet = alphabetOf(options);
-	const bytes = toBytes(data);
-	const omitPadding = options?.omitPadding === true;
-	if (nativeToBase64 !== undefined) {
-		return nativeToBase64.call(bytes, { alphabet, omitPadding });
+	if (options == null) {
+		if (typeof data === "string") return encodeText(data, "base64");
+		return bufferBytes(data).toBase64();
 	}
-	return encodeBase64(bytes, alphabet, omitPadding);
+	// Option getters can reenter the encoder. Keep these bytes independent of scratch.
+	const alphabet = options.alphabet ?? "base64";
+	if (alphabet === "base64url")
+		return toBytes(data).toBase64(
+			options.omitPadding === true ? urlUnpadded : url,
+		);
+	if (alphabet !== "base64") throw new TypeError("unknown base64 alphabet");
+	const bytes = toBytes(data);
+	return options.omitPadding === true
+		? bytes.toBase64(unpadded)
+		: bytes.toBase64();
 }
 
 /**
- * Bytes of base64 text, as `Uint8Array.fromBase64` reads it (native where present): ASCII
- * whitespace is skipped and padding is optional, while a character outside the alphabet or a
- * malformed last chunk throws `SyntaxError`. Decode the bytes to text with `TextDecoder`.
+ * Decodes base64 with `Uint8Array.fromBase64` in loose mode. ASCII whitespace is skipped and
+ * padding is optional. Invalid characters and malformed chunks throw `SyntaxError`.
+ * Non-string inputs throw a native `TypeError`. Decode the bytes to text with `TextDecoder`.
  * @param text Base64 text.
- * @param options `alphabet`.
+ * @param options Only `alphabet` is read. Other fields, including `lastChunkHandling`, are ignored.
  * @returns The decoded bytes.
  * @example
  * ```ts
@@ -87,11 +85,8 @@ export function fromBase64(
 	text: string,
 	options?: FromBase64Options,
 ): Uint8Array {
-	if (typeof text !== "string")
-		throw new TypeError("fromBase64 expects a string");
-	const alphabet = alphabetOf(options);
-	if (nativeFromBase64 !== undefined) {
-		return nativeFromBase64(text, { alphabet });
-	}
-	return decodeBase64(text, alphabet);
+	const alphabet = options?.alphabet ?? "base64";
+	return alphabet === "base64"
+		? Uint8Array.fromBase64(text)
+		: Uint8Array.fromBase64(text, { alphabet });
 }

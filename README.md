@@ -676,9 +676,10 @@ The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
 
 ### Encode bytes and UTF-8 strings
 
-`atomic-fns/encoding` provides base64, base64url and hex conversions. The encoders accept
-buffers, views and UTF-8 strings. The decoders return bytes and throw a SyntaxError for malformed
-text.
+`atomic-fns/encoding` uses the native `Uint8Array` methods for base64, base64url and hex.
+The encoders use UTF-8 for strings and read only the bytes covered by a buffer or view.
+The decoders return bytes and throw `SyntaxError` for malformed text. `fromBase64` skips ASCII
+whitespace and accepts padded and unpadded input with either alphabet.
 
 ```ts
 import { fromBase64, fromHex, toBase64, toHex } from "atomic-fns/encoding";

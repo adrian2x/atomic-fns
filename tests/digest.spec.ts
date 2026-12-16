@@ -76,6 +76,15 @@ describe("digest", () => {
 		);
 	});
 
+	it("snapshots an offset shared DataView before returning the promise", async () => {
+		const view = new DataView(shared.buffer.slice(0), 2, 4);
+		const result = digest("SHA-256", view);
+		view.setUint32(0, 0);
+		await expect(result).resolves.toBe(
+			"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",
+		);
+	});
+
 	it("hashes binary data without decoding it as UTF-8", async () => {
 		await expect(digest("SHA-256", new Uint8Array([255]))).resolves.toBe(
 			"a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89",

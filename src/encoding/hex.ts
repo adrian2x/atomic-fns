@@ -1,11 +1,8 @@
-import { bytesToHex, toBytes } from "../internal/bytes.ts";
-import { decodeHex } from "../internal/codec.ts";
-
-const nativeFromHex = Uint8Array.fromHex;
+import { bufferBytes, encodeText } from "../internal/bytes.ts";
 
 /**
- * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Uses the native
- * `Uint8Array.prototype.toHex` where present.
+ * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toHex` directly
+ * on plain local `Uint8Array` instances and reads the byte range of other views from their properties.
  * @param data A `Uint8Array` (or other typed array or `DataView`), an `ArrayBuffer`, or a string.
  * @returns Two hex digits per byte.
  * @example
@@ -15,12 +12,13 @@ const nativeFromHex = Uint8Array.fromHex;
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
-	return bytesToHex(toBytes(data));
+	if (typeof data === "string") return encodeText(data, "hex");
+	return bufferBytes(data).toHex();
 }
 
 /**
- * Bytes of hex text, as `Uint8Array.fromHex` reads it (native where present): only an even number
- * of upper- or lowercase hex digits; anything else throws `SyntaxError`.
+ * Converts an even number of upper- or lowercase hex digits with `Uint8Array.fromHex`.
+ * Malformed text throws `SyntaxError`. Non-string inputs throw a native `TypeError`.
  * @param text Hex text.
  * @returns The decoded bytes.
  * @example
@@ -29,6 +27,5 @@ export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
  * ```
  */
 export function fromHex(text: string): Uint8Array {
-	if (typeof text !== "string") throw new TypeError("fromHex expects a string");
-	return nativeFromHex !== undefined ? nativeFromHex(text) : decodeHex(text);
+	return Uint8Array.fromHex(text);
 }
