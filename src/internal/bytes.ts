@@ -1,5 +1,5 @@
 /**
- * Byte and text helpers shared by hashing, ids and encoding.
+ * Byte and text helpers shared by hashing and encoding.
  */
 
 import { hasSlot } from "./intrinsics.ts";
@@ -27,11 +27,6 @@ export function encodeText(text: string, format: "hex" | "base64"): string {
 	} finally {
 		bytes.fill(0);
 	}
-}
-
-/** Lowercase hex of `bytes`, two digits per byte. */
-export function bytesToHex(bytes: Uint8Array): string {
-	return bytes.toHex();
 }
 
 /** The bytes of a string (UTF-8), a buffer or a view, without copying a buffer or view. */

@@ -26,9 +26,3 @@ it("documents the bounded randomInt sampler fallback", () => {
 		/After 64 rejections\s+it returns the upper bound, which introduces bias toward that bound\./,
 	);
 });
-
-it("documents UUIDv7 creation order within one module instance", () => {
-	expect(readme).toMatch(
-		/`uuidv7` preserves creation order within one module instance/,
-	);
-});

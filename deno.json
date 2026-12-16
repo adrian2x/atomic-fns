@@ -11,7 +11,6 @@
 		"./string": "./src/string/index.ts",
 		"./number": "./src/number/index.ts",
 		"./random": "./src/random/index.ts",
-		"./id": "./src/id/index.ts",
 		"./hash": "./src/hash/index.ts",
 		"./encoding": "./src/encoding/index.ts",
 		"./is": "./src/is/index.ts",

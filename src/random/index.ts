@@ -2,7 +2,7 @@
  * Random numbers and draws: `random`, `randomInt`, `sample`, `sampleSize` and `shuffle`. Every
  * function uses `Math.random` unless passed `{ random }`, a function that returns numbers in
  * `[0, 1)`. `Math.random` is not cryptographically secure, so do not use it for tokens, keys or
- * anything secret; use `atomic-fns/id` or `crypto.getRandomValues` instead.
+ * anything secret; use `crypto.getRandomValues` instead.
  * @module random
  */
 import { values } from "../collections/entries.ts";
