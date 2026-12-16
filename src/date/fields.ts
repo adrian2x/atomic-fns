@@ -45,6 +45,69 @@ const singular = [
 ];
 const plural = singular.map((name) => `${name}s`);
 
+function readNumber(input: object, name: string): number {
+	const n: unknown = Object.getOwnPropertyDescriptor(input, name)?.value;
+	if (typeof n !== "number")
+		throw new TypeError(`Expected a number for ${name}`);
+	if (!Number.isSafeInteger(n))
+		throw new RangeError(`Expected a safe integer for ${name}`);
+	return n || 0;
+}
+
+export interface DateRecord {
+	year: number | undefined;
+	month: number | undefined;
+	day: number | undefined;
+	hour: number;
+	minute: number;
+	second: number;
+	millisecond: number;
+}
+
+// Same contract as readFields(input, false), returning one fixed-shape record
+// with clock fields defaulted to zero for the constructor hot path.
+export function readRecord(input: object): DateRecord {
+	const names = keys(input);
+	if (!names.length) throw new TypeError("Expected at least one field");
+	const record: DateRecord = {
+		year: undefined,
+		month: undefined,
+		day: undefined,
+		hour: 0,
+		minute: 0,
+		second: 0,
+		millisecond: 0,
+	};
+	for (const name of names) {
+		switch (name) {
+			case "year":
+				record.year = readNumber(input, name);
+				break;
+			case "month":
+				record.month = readNumber(input, name);
+				break;
+			case "day":
+				record.day = readNumber(input, name);
+				break;
+			case "hour":
+				record.hour = readNumber(input, name);
+				break;
+			case "minute":
+				record.minute = readNumber(input, name);
+				break;
+			case "second":
+				record.second = readNumber(input, name);
+				break;
+			case "millisecond":
+				record.millisecond = readNumber(input, name);
+				break;
+			default:
+				throw new TypeError(`Unknown date field: ${name}`);
+		}
+	}
+	return record;
+}
+
 // Snapshot only own enumerable data properties. Never call a field getter,
 // or let inherited values fill a missing component.
 export function readFields(
@@ -58,17 +121,13 @@ export function readFields(
 	for (const name of names) {
 		if (!(step ? plural : singular).includes(name))
 			throw new TypeError(`Unknown date field: ${name}`);
-		const n: unknown = Object.getOwnPropertyDescriptor(input, name)?.value;
-		if (typeof n !== "number")
-			throw new TypeError(`Expected a number for ${name}`);
-		if (!Number.isSafeInteger(n))
-			throw new RangeError(`Expected a safe integer for ${name}`);
+		const n = readNumber(input, name);
 		if (step && n !== 0) {
 			if (sign && sign !== Math.sign(n))
 				throw new RangeError("Cannot mix positive and negative amounts");
 			sign = Math.sign(n);
 		}
-		values[name] = n || 0;
+		values[name] = n;
 	}
 	return values;
 }
