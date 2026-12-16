@@ -2,22 +2,25 @@ import { unbox } from "../internal/intrinsics.ts";
 import { assertNotHugeSparse } from "../internal/sparse.ts";
 import { Ancestors, guardDepth } from "../internal/walk.ts";
 
-const isRawJSON = "isRawJSON" in JSON ? JSON.isRawJSON : undefined;
+const isRawJSON = (JSON as JSON & { isRawJSON(value: unknown): boolean })
+	.isRawJSON;
 
 /**
- * The value JSON writes for `holder[key]`, after `toJSON` and unboxing. JSON unboxes numbers,
+ * The value JSON writes after `toJSON` and unboxing. JSON unboxes numbers,
  * strings, booleans and bigints, but writes a boxed symbol as an object.
  */
-function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
-	let value = holder[key];
+function jsonValue(input: unknown, key: string | number): unknown {
+	let value = input;
 	if (
 		(typeof value === "object" && value !== null) ||
 		typeof value === "function" ||
 		typeof value === "bigint"
 	) {
 		const toJSON = (value as { toJSON?: unknown }).toJSON;
-		if (typeof toJSON === "function")
-			value = Reflect.apply(toJSON, value, [key]);
+		if (typeof toJSON === "function") {
+			const name = typeof key === "string" ? key : String(key);
+			value = Reflect.apply(toJSON, value, [name]);
+		}
 	}
 	if (typeof value !== "object" || value === null || Array.isArray(value))
 		return value;
@@ -28,36 +31,29 @@ function jsonValue(holder: Record<PropertyKey, unknown>, key: string): unknown {
 	return primitive;
 }
 
-function writeIfSerializable(
-	value: unknown,
+function stringify(
+	input: unknown,
+	key: string | number,
 	path: Ancestors,
-	out: string[],
-): boolean {
+): string | undefined {
+	const value = jsonValue(input, key);
 	switch (typeof value) {
 		case "string":
-			out.push(JSON.stringify(value));
-			return true;
+			return JSON.stringify(value);
 		case "number":
-			out.push(Number.isFinite(value) ? String(value) : "null");
-			return true;
+			return Number.isFinite(value) ? String(value) : "null";
 		case "boolean":
-			out.push(value ? "true" : "false");
-			return true;
+			return value ? "true" : "false";
 		case "bigint":
 			throw new TypeError("stableStringify cannot serialize a bigint");
 		case "object":
-			if (value === null) {
-				out.push("null");
-				return true;
-			}
+			if (value === null) return "null";
 			break;
 		default:
-			return false;
+			return undefined;
 	}
-	if (typeof isRawJSON === "function" && isRawJSON(value)) {
-		out.push(JSON.stringify(value));
-		return true;
-	}
+	if (isRawJSON(value)) return JSON.stringify(value);
+	// Siblings may share objects.
 	if (path.has(value))
 		throw new TypeError("stableStringify cannot serialize a cyclic structure");
 	path.enter(value);
@@ -65,29 +61,23 @@ function writeIfSerializable(
 		if (Array.isArray(value)) {
 			assertNotHugeSparse(value);
 			const length = value.length;
-			out.push("[");
+			let text = "[";
 			for (let i = 0; i < length; i++) {
-				if (i > 0) out.push(",");
-				const item = jsonValue(
-					value as unknown as Record<PropertyKey, unknown>,
-					String(i),
-				);
-				if (!writeIfSerializable(item, path, out)) out.push("null");
+				if (i > 0) text += ",";
+				text += stringify(value[i], i, path) ?? "null";
 			}
-			out.push("]");
-			return true;
+			return `${text}]`;
 		}
-		const record = value as Record<PropertyKey, unknown>;
-		out.push("{");
-		let first = true;
-		for (const key of Object.keys(record).sort()) {
-			const mark = out.length;
-			out.push(first ? "" : ",", JSON.stringify(key), ":");
-			if (writeIfSerializable(jsonValue(record, key), path, out)) first = false;
-			else out.length = mark;
+		const record = value as Record<string, unknown>;
+		let text = "{";
+		for (const name of Object.keys(record).sort()) {
+			const quoted = JSON.stringify(name);
+			const item = stringify(record[name], name, path);
+			if (item === undefined) continue;
+			if (text.length > 1) text += ",";
+			text += `${quoted}:${item}`;
 		}
-		out.push("}");
-		return true;
+		return `${text}}`;
 	} finally {
 		path.leave(value);
 	}
@@ -98,10 +88,11 @@ function writeIfSerializable(
  * (for cache keys, signatures and snapshots). Otherwise, it follows `JSON.stringify`. A value's own
  * or inherited `toJSON` is called with its key, following JSON's contract, so Dates serialize to
  * their ISO string and types such as `Decimal` produce their JSON form. Raw JSON is included
- * verbatim. Number, string, boolean and bigint wrappers serialize as primitive values.
- * `undefined`, functions and symbols are dropped from objects and become `null` in arrays;
- * and non-finite numbers become `null`. Cycles and bigints throw `TypeError`; nesting past 1000
- * levels and huge sparse arrays throw `RangeError`. As in JSON, a `Map`, a `Set` or a class
+ * verbatim. `stableStringify` unboxes number, string and boolean wrappers. It throws `TypeError`
+ * for primitive or boxed bigints unless a `toJSON` hook converts them. Object properties with
+ * `undefined`, function or symbol values are omitted. In arrays these values become `null`.
+ * Nonfinite numbers become `null`. Cycles throw `TypeError`. Nesting past 1000 levels and huge
+ * sparse arrays throw `RangeError`. As in JSON, a `Map`, a `Set` or a class
  * instance without `toJSON` writes only its own enumerable keys (often `'{}'`), so equal text does
  * not imply equal data for those kinds.
  * @param value Any value.
@@ -113,9 +104,5 @@ function writeIfSerializable(
  * ```
  */
 export function stableStringify(value: unknown): string | undefined {
-	const out: string[] = [];
-	const wrote = guardDepth(() =>
-		writeIfSerializable(jsonValue({ "": value }, ""), new Ancestors(), out),
-	);
-	return wrote ? out.join("") : undefined;
+	return guardDepth(() => stringify(value, "", new Ancestors()));
 }
