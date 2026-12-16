@@ -640,8 +640,8 @@ formatBytes(1536, { binary: true }); // "1.5 KiB"
 
 `random` and `randomInt` in `atomic-fns/random` draw numbers. `randomInt` samples an inclusive range
 of safe integers by rejection sampling. Accepted draws are uniform when the source provides
-independent, uniform draws in `[0, 1)` with at least 32 bits of precision. After 64 rejections
-it returns the upper bound, which introduces bias toward that bound. `sample`,
+independent, uniform draws in `[0, 1)` with at least 32 bits of precision. After 64 rejected
+candidates it throws a `RangeError` instead of returning a biased value. `sample`,
 `sampleSize` and `shuffle` draw from every collection shape. `sampleSize` chooses distinct
 positions; `shuffle` returns a new array.
 

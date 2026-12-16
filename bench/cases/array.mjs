@@ -135,6 +135,11 @@ export const cases = [
 		{ length: 4096, groups: 3072, start: 4 },
 	]),
 	setCase("repeated-three-lists", "xorBy", "record", repeatedThreeLists),
+	setCase("small-balanced", "xor", "number", balanced),
+	setCase("large-skewed", "xor", "number", [
+		{ length: 8, groups: 8 },
+		{ length: 4096, groups: 3072, start: 4 },
+	]),
 ];
 
 function random(seed, index) {
@@ -231,6 +236,7 @@ function expectedChunks(array, width) {
 function expectedSet({ api, value }, lists) {
 	let keyOf = (row) => row?.key;
 	if (value === "number") keyOf = Math.trunc;
+	if (api === "xor") keyOf = (item) => item;
 	if (value === "normalized-record") {
 		keyOf = (row) => row.label.toLowerCase().normalize("NFC");
 	}
@@ -244,6 +250,7 @@ function expectedSet({ api, value }, lists) {
 		const listCount = new Set(group.map(({ source }) => source)).size;
 		switch (api) {
 			case "uniqWith":
+			case "xor":
 			case "xorBy":
 				if (listCount === 1) expected.push(item);
 				break;
@@ -272,7 +279,8 @@ export function makeCase(entry, apiObject) {
 		throw new TypeError(`Missing array benchmark operation: ${entry.api}`);
 	}
 	const isChunk = entry.api === "chunk";
-	const callback = isChunk ? undefined : callbackFor(entry);
+	const hasCallback = !isChunk && entry.api !== "xor";
+	const callback = hasCallback ? callbackFor(entry) : undefined;
 	const streams = entry.lists?.some(({ input }) => input === "generator")
 		? new WeakMap()
 		: undefined;
@@ -295,7 +303,8 @@ export function makeCase(entry, apiObject) {
 		: (args) => operation(...args);
 
 	function inputLists(args) {
-		return args.slice(0, -1).map((input) => streams?.get(input) ?? input);
+		const lists = hasCallback ? args.slice(0, -1) : args;
+		return lists.map((input) => streams?.get(input) ?? input);
 	}
 
 	function checkResult(result, lists) {
@@ -329,7 +338,7 @@ export function makeCase(entry, apiObject) {
 					streams.set(iterator, list);
 					return iterator;
 				});
-				return [...inputs, callback];
+				return hasCallback ? [...inputs, callback] : inputs;
 			});
 		},
 		run,

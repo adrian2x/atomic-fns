@@ -39,7 +39,6 @@ export interface RandomNumberOptions extends RandomOptions {
 const TWO_32 = 2 ** 32;
 const TWO_53 = 2 ** 53;
 
-/** Maximum number of candidates before the sampler falls back to the upper bound. */
 const MAX_CANDIDATES = 64;
 
 /** Below this count, sampling a longer array reads only the selected positions. */
@@ -89,7 +88,9 @@ function uniformInt(min: number, max: number, source: () => number): number {
 		const value = min + top + (draw - (draw % bucket)) / bucket;
 		if (value <= max) return value;
 	}
-	return max;
+	throw new RangeError(
+		`Failed to draw an integer after ${MAX_CANDIDATES} rejected candidates`,
+	);
 }
 
 /** Moves `size` uniformly drawn items to the front of `items` using Fisher-Yates and keeps them. */
@@ -133,8 +134,7 @@ function drawPresentIndices(
  * Draws a random integer from `min` to `max` (inclusive), across any span of safe integers.
  * With an independent, uniform source of draws in [0, 1) with at least 32 bits of precision,
  * rejection sampling gives every accepted integer the same probability. Each candidate uses
- * one to three source draws, depending on the span. After 64 rejected candidates it returns
- * `max`, which biases the distribution toward that bound.
+ * one to three source draws, depending on the span.
  * @param min The lower bound (inclusive).
  * @param max The upper bound (inclusive).
  * @param options `random`, the source of randomness.
@@ -142,7 +142,7 @@ function drawPresentIndices(
  * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
  *   non-number.
  * @throws {RangeError} when a bound is not a safe integer, `max < min`, or `random` returns a
- *   number outside `[0, 1)`.
+ *   number outside `[0, 1)`. Also thrown after 64 rejected candidates.
  * @example
  * ```ts
  * randomInt(1, 6); // a die roll
@@ -174,7 +174,7 @@ export function randomInt(
  * @throws {TypeError} when a bound is not a number, or when `random` is not a function or returns a
  *   non-number.
  * @throws {RangeError} when a bound is not finite, `max < min`, or `random` returns a number
- *   outside `[0, 1)`.
+ *   outside `[0, 1)`. Integer sampling also throws after 64 rejected candidates.
  * @example
  * ```ts
  * random(5); // an integer from 0 to 5
@@ -238,7 +238,8 @@ export function random(
  * @param options `random`, the source of randomness.
  * @returns The value drawn.
  * @throws {TypeError} when `random` is not a function or returns a non-number.
- * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
+ * @throws {RangeError} when `random` returns a number outside `[0, 1)` or an index draw rejects
+ *   64 consecutive candidates.
  * @example
  * ```ts
  * sample([1, 2, 3]); // 1, 2 or 3
@@ -277,7 +278,7 @@ export function sample<C extends Collection>(
  * @throws {TypeError} when `n` is not a number, or when `random` is not a function or returns a
  *   non-number.
  * @throws {RangeError} when `n` is not a non-negative safe integer or `random` returns a number
- *   outside `[0, 1)`.
+ *   outside `[0, 1)`. Also thrown when an index draw rejects 64 consecutive candidates.
  * @example
  * ```ts
  * sampleSize([1, 2, 3], 2); // two of them, such as [3, 1]
@@ -317,7 +318,8 @@ export function sampleSize<C extends Collection>(
  * @param options `random`, the source of randomness.
  * @returns A new array of the values.
  * @throws {TypeError} when `random` is not a function or returns a non-number.
- * @throws {RangeError} when `random` returns a number outside `[0, 1)`.
+ * @throws {RangeError} when `random` returns a number outside `[0, 1)` or an index draw rejects
+ *   64 consecutive candidates.
  * @example
  * ```ts
  * shuffle([1, 2, 3, 4]); // such as [3, 1, 4, 2]

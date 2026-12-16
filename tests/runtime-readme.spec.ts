@@ -21,8 +21,9 @@ it("documents that retry jitter can round to the unscaled delay", () => {
 	);
 });
 
-it("documents the bounded randomInt sampler fallback", () => {
+it("documents that randomInt throws after its rejection bound", () => {
 	expect(readme).toMatch(
-		/After 64 rejections\s+it returns the upper bound, which introduces bias toward that bound\./,
+		/After 64 rejected\s+candidates it throws a `RangeError` instead of returning a biased value\./,
 	);
+	expect(readme).not.toMatch(/returns the upper bound/);
 });
