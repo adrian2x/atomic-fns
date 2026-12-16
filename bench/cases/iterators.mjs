@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom } from "./case-helpers.js";
 
 // Node 26.15.0 ships none of Iterator.prototype.includes, Iterator.prototype.chunks or
 // Iterator.zip, so expectations come from the plain references below. Builds without the lazy
@@ -192,12 +193,4 @@ export function makeCase(entry, apiObject) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find(({ id }) => id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

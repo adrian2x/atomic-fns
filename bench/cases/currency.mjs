@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import { createFrom, makeSeededCase } from "./case-helpers.js";
 
 export const cases = [
 	{
@@ -106,37 +106,12 @@ export function makeCase(entry, { Currency }) {
 	if (typeof Currency !== "function")
 		throw new TypeError(`Missing Currency export for ${entry.id}`);
 	const { input, run, expected } = entry.build(Currency);
-	const at = (seed, index) => ((seed % input.length) + index) % input.length;
-	return {
-		maxBatchSize: 4096,
-		prepare({ seed, offset, count }) {
-			return Array.from(
-				{ length: count },
-				(_, index) => input[at(seed, offset + index)],
-			);
-		},
+	return makeSeededCase(entry.id, {
+		input,
+		expected,
 		run: (value) => run(Currency, value),
-		validate(seed) {
-			const offset = seed >>> 16;
-			const values = this.prepare({ seed, offset, count: input.length });
-			for (const [index, value] of values.entries()) {
-				const message = `${entry.id}, seed ${seed}, index ${offset + index}`;
-				assert.deepEqual(
-					this.run(value),
-					expected[at(seed, offset + index)],
-					message,
-				);
-			}
-		},
-	};
+		maxBatchSize: 4096,
+	});
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

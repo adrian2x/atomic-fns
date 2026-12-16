@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom } from "./case-helpers.js";
 
 const sizes = [
 	["empty", 0],
@@ -443,12 +444,4 @@ export function makeCase(entry, { FrozenSet }) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

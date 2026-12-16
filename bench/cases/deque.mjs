@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom } from "./case-helpers.js";
 
 const sizes = [8, 128, 4096];
 const expectedThrow = Symbol("expected throw");
@@ -419,12 +420,4 @@ export function makeCase(entry, { Deque }) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

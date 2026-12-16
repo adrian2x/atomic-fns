@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mix32, wordAt } from "./case-helpers.js";
 
 const sizes = [8, 128, 4096, 100000];
 const lookups = ["has", "rank", "lower", "higher", "floor", "ceiling"];
@@ -122,15 +123,9 @@ export const cases = [
 	row("forEach", "invalid-callback", 8, { throws: "TypeError" }),
 ];
 
-function mix(value) {
-	value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
-	value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
-	return (value ^ (value >>> 16)) >>> 0;
-}
-
 function shuffle(values, seed) {
 	for (let i = values.length - 1; i > 0; i--) {
-		seed = mix(seed + 0x9e3779b9);
+		seed = mix32(seed + 0x9e3779b9);
 		const j = seed % (i + 1);
 		[values[i], values[j]] = [values[j], values[i]];
 	}
@@ -510,9 +505,9 @@ export function makeCase(entry, { SortedSet }) {
 		}
 		return Array.from({ length: count }, (_, i) => {
 			const absoluteIndex = offset + i;
-			const draw = mix(seed + Math.imul(absoluteIndex + 1, 0x9e3779b9));
+			const draw = wordAt(seed, absoluteIndex + 1);
 			const bucket = draw % fixtureCount;
-			const data = (fixtures[bucket] ??= fixture(entry, mix(seed + bucket)));
+			const data = (fixtures[bucket] ??= fixture(entry, mix32(seed + bucket)));
 			const { values, key, compare } = data;
 			if (construct) {
 				let items;

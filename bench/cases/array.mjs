@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom } from "./case-helpers.js";
 
 const balanced = [
 	{ length: 8, groups: 6 },
@@ -374,12 +375,4 @@ export function makeCase(entry, apiObject) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find(({ id }) => id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

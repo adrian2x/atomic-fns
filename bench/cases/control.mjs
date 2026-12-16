@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { createFrom } from "./case-helpers.js";
 
 const heldWait = 60_000;
 
@@ -336,12 +337,4 @@ export function makeCase(entry, apiObject) {
 	}
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

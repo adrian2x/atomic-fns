@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom, mix32 } from "./case-helpers.js";
 
 const UINT32 = 2 ** 32;
 const VARIANTS = 4;
@@ -25,17 +26,11 @@ export const cases = [
 	sampleCase("shuffle", "array", 10_000),
 ];
 
-function mix(word) {
-	word = Math.imul(word ^ (word >>> 16), 0x7feb352d);
-	word = Math.imul(word ^ (word >>> 15), 0x846ca68b);
-	return (word ^ (word >>> 16)) >>> 0;
-}
-
 function seededRandom(seed) {
 	let state = seed;
 	return () => {
 		state = (state + 0x9e3779b9) >>> 0;
-		return mix(state) / UINT32;
+		return mix32(state) / UINT32;
 	};
 }
 
@@ -104,11 +99,11 @@ export function makeCase(entry, apiObject) {
 			return Array.from({ length: count }, (_, i) => {
 				const index = offset + i;
 				const variant = index % VARIANTS;
-				const base = mix((seed + variant) >>> 0) % 500_000;
+				const base = mix32((seed + variant) >>> 0) % 500_000;
 				return {
 					base,
 					collection: (variants[variant] ??= collectionOf(entry, base)),
-					options: { random: seededRandom(mix((seed ^ index) >>> 0)) },
+					options: { random: seededRandom(mix32((seed ^ index) >>> 0)) },
 				};
 			});
 		},
@@ -145,12 +140,4 @@ export function makeCase(entry, apiObject) {
 	};
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find(({ id }) => id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);

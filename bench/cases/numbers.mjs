@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createFrom, mix32 } from "./case-helpers.js";
 
 const sizes = [8, 128, 4096];
 
@@ -111,12 +112,6 @@ export const cases = [
 	bytesEntry("invalid-locale", { locale: "" }, "RangeError"),
 ];
 
-function mix(value) {
-	value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
-	value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
-	return (value ^ (value >>> 16)) >>> 0;
-}
-
 function prepareBatch(seed, offset, count, inputAt) {
 	const inputs = [];
 	for (let i = 0; i < count; i++) inputs.push(inputAt(seed, offset + i));
@@ -129,7 +124,7 @@ function* generate(values, completed, index) {
 }
 
 function meanFixture({ shape, input, size }, seed, index, completed) {
-	const word = mix(seed + index);
+	const word = mix32(seed + index);
 	const center = (word % 1023) - 511;
 	const sign = word & 1 ? -1 : 1;
 	const tiny = Number.MIN_VALUE;
@@ -337,7 +332,7 @@ function leftToRight(values) {
 }
 
 function sumFixture({ shape, input, size }, seed, index, completed) {
-	const word = mix(seed + index);
+	const word = mix32(seed + index);
 	const center = (word % 1023) - 511;
 	const sign = word & 1 ? -1 : 1;
 	let values;
@@ -345,7 +340,7 @@ function sumFixture({ shape, input, size }, seed, index, completed) {
 		case "ordinary":
 			values = [];
 			for (let i = 0; i < size; i++) {
-				values.push((((mix(word + i) % 2047) - 1023) * (i + 1)) / 8 + center);
+				values.push((((mix32(word + i) % 2047) - 1023) * (i + 1)) / 8 + center);
 			}
 			break;
 		case "cancellation": {
@@ -431,7 +426,7 @@ export function exactSum(values) {
 }
 
 function preciseFixture({ shape, size }, seed, index) {
-	const word = mix(seed + index);
+	const word = mix32(seed + index);
 	const center = (word % 1023) - 511;
 	const sign = word & 1 ? -1 : 1;
 	const max = Number.MAX_VALUE;
@@ -440,7 +435,7 @@ function preciseFixture({ shape, size }, seed, index) {
 		case "ordinary":
 			values = [];
 			for (let i = 0; i < size; i++) {
-				values.push((((mix(word + i) % 2047) - 1023) * (i + 1)) / 8 + center);
+				values.push((((mix32(word + i) % 2047) - 1023) * (i + 1)) / 8 + center);
 			}
 			break;
 		case "cancellation": {
@@ -454,7 +449,7 @@ function preciseFixture({ shape, size }, seed, index) {
 		case "decimal-fractions":
 			values = [];
 			for (let i = 0; i < size; i++) {
-				values.push(((mix(word + i) % 100_001) - 50_000) / 100);
+				values.push(((mix32(word + i) % 100_001) - 50_000) / 100);
 			}
 			break;
 		case "empty":
@@ -485,7 +480,7 @@ function roundAdapter(entry, operation, ErrorType) {
 	const fixtureOf = roundFixtures[`${entry.api}/${entry.shape}`];
 	if (!fixtureOf) throw new RangeError(`Unknown rounding case: ${entry.id}`);
 	const fixtureAt = (seed, index) => {
-		const word = mix(seed + index);
+		const word = mix32(seed + index);
 		const magnitude = 1000 + (word % 999_000);
 		return fixtureOf(word & 1 ? -magnitude : magnitude);
 	};
@@ -565,7 +560,7 @@ function bytesAdapter(entry, formatBytes, ErrorType) {
 		? (value) => formatBytes(value, options)
 		: (value) => formatBytes(value);
 	const fixtureAt = (seed, index) =>
-		fixtures[(mix(seed) + index) % fixtures.length];
+		fixtures[(mix32(seed) + index) % fixtures.length];
 
 	return {
 		prepare({ seed, offset, count }) {
@@ -638,12 +633,4 @@ export function makeCase(entry, apiObject) {
 	}
 }
 
-export async function create({
-	caseId,
-	implementationUrl = new URL("../../dist/index.js", import.meta.url).href,
-}) {
-	return makeCase(
-		cases.find((entry) => entry.id === caseId),
-		await import(implementationUrl),
-	);
-}
+export const create = createFrom(cases, makeCase);
