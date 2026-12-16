@@ -520,7 +520,9 @@ saved; // ["Invoice draft"]
 
 `debounce` takes `leading`, `trailing` and `maxWait`. `throttle` takes `leading` and `trailing`,
 both on by default: it runs at the start of a window and once at the end if more calls arrived. Both
-return functions with `cancel`, `flush` and `pending`.
+return functions with `cancel`, `flush` and `pending`. Pass an `AbortSignal` as the fourth argument,
+after `options`, to stop either one for good: abort drops the pending call, later calls and `flush()`
+return the last result, and `pending()` is `false`.
 
 Both measure idle windows with `performance.now()` and don't hold a timer for them when `wait > 0`.
 Pending trailing calls use timers, and `wait === 0` keeps a timer until the next macrotask.
@@ -568,7 +570,8 @@ stops waiting, but doesn't cancel the work; pass the work its own signal to canc
 
 `retry` makes the first attempt plus up to `retries` more. Its backoff starts at `minDelay` (100 ms
 by default), then multiplies by `factor` (2) up to `maxDelay` (10 s, or `minDelay` if larger).
-`jitter` is on by default and scales each delay by a random factor from 0.5 up to 1.
+Negative `minDelay` and `maxDelay` count as 0. `jitter` is on by default and scales each delay by a
+random factor from 0.5 up to 1.
 Floating-point rounding can yield the unscaled delay.
 
 ```ts
@@ -584,7 +587,8 @@ await retry(
 ```
 
 `shouldRetry(error, attempt)` decides which errors get another attempt. On abort, `retry` rejects
-with `signal.reason` after any in-flight attempt or retry decision settles. Give each fetch its own
+with `signal.reason` after any in-flight attempt or retry decision settles. It checks the signal
+before `shouldRetry` and the retry limit, so an abort right after a failure wins. Give each fetch its own
 deadline to abort a slow attempt: `fetch(url, { signal: AbortSignal.timeout(5000) })`.
 
 ## Strings and numbers

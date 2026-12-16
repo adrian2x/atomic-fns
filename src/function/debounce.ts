@@ -64,6 +64,112 @@ interface HeldCall<F extends (...args: never[]) => unknown> {
 	args: Parameters<F>;
 }
 
+const abortedGetter = Object.getOwnPropertyDescriptor(
+	AbortSignal.prototype,
+	"aborted",
+)?.get as (this: AbortSignal) => boolean;
+
+/**
+ * Wraps the plain `create(run)` so `signal` can disable it. Listens on a private `AbortSignal.any`
+ * dependent, so a listener on `signal` that stops propagation cannot block the abort, and only while
+ * a call is pending, so a long-lived signal keeps no idle wrapper.
+ */
+function withSignal<F extends (...args: never[]) => unknown>(
+	fn: F,
+	signal: AbortSignal,
+	create: (run: F) => Debounced<F>,
+): Debounced<F> {
+	assertFunction(fn, "fn");
+	const inner = create(function (
+		this: unknown,
+		...args: Parameters<F>
+	): ReturnType<F> {
+		try {
+			return Reflect.apply(fn, this, args) as ReturnType<F>;
+		} finally {
+			track();
+		}
+	} as F);
+	try {
+		abortedGetter.call(signal);
+	} catch {
+		throw new TypeError("signal must be an AbortSignal");
+	}
+	const dependent = AbortSignal.any([signal]);
+	let listening = false;
+
+	function stopListening(): void {
+		if (!listening) return;
+		listening = false;
+		dependent.removeEventListener("abort", cancel);
+	}
+
+	function cancel(): void {
+		inner.cancel();
+		stopListening();
+	}
+
+	function track(): void {
+		if (dependent.aborted) cancel();
+		else if (!inner.pending()) stopListening();
+		else if (!listening) {
+			listening = true;
+			dependent.addEventListener("abort", cancel, { once: true });
+		}
+	}
+
+	function disabled(): ReturnType<F> | undefined {
+		cancel();
+		return inner.flush();
+	}
+
+	function signaled(
+		this: unknown,
+		...args: Parameters<F>
+	): ReturnType<F> | undefined {
+		if (dependent.aborted) return disabled();
+		try {
+			return Reflect.apply(inner, this, args);
+		} finally {
+			track();
+		}
+	}
+
+	signaled.cancel = cancel;
+
+	signaled.flush = (): ReturnType<F> | undefined =>
+		dependent.aborted ? disabled() : inner.flush();
+
+	signaled.pending = (): boolean => !dependent.aborted && inner.pending();
+
+	return signaled;
+}
+
+/**
+ * {@link debounce} that stops when `signal` aborts. Aborting drops the pending call and permanently
+ * disables the wrapper: calls and `flush()` then return the last result and `pending()` is `false`.
+ * An already aborted signal disables the wrapper from the start. `undefined` means no signal.
+ * @param fn The function to debounce.
+ * @param wait Milliseconds to wait after the last call.
+ * @param options `leading`, `trailing` and `maxWait`.
+ * @param signal Disables the wrapper when it aborts.
+ * @returns The debounced function with `cancel`, `flush` and `pending`.
+ * @throws {TypeError} If `signal` is defined and not an AbortSignal.
+ * @example
+ * ```ts
+ * const controller = new AbortController();
+ * const draft = debounce(console.log, 100, {}, controller.signal);
+ * draft("lost");
+ * controller.abort();
+ * draft.pending(); // => false
+ * ```
+ */
+export function debounce<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait: number | null | undefined,
+	options: DebounceOptions | undefined,
+	signal: AbortSignal | undefined,
+): Debounced<F>;
 /**
  * Creates a function that delays invoking `fn` with the latest arguments and `this` until `wait`
  * milliseconds have passed since the last call. With `maxWait`, a burst of calls also runs `fn` at
@@ -84,6 +190,23 @@ interface HeldCall<F extends (...args: never[]) => unknown> {
  * ```
  */
 export function debounce<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait?: number | null,
+	options?: DebounceOptions,
+): Debounced<F>;
+export function debounce<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait?: number | null,
+	options?: DebounceOptions,
+	signal?: AbortSignal,
+): Debounced<F> {
+	if (signal !== undefined) {
+		return withSignal(fn, signal, (run) => debounce(run, wait, options));
+	}
+	return createDebounce(fn, wait, options);
+}
+
+function createDebounce<F extends (...args: never[]) => unknown>(
 	fn: F,
 	wait?: number | null,
 	options?: DebounceOptions,
@@ -198,6 +321,29 @@ export function debounce<F extends (...args: never[]) => unknown>(
 }
 
 /**
+ * {@link throttle} that stops when `signal` aborts, with the same abort rules as the signal form of
+ * {@link debounce}.
+ * @param fn The function to throttle.
+ * @param wait Milliseconds per window.
+ * @param options `leading` and `trailing`.
+ * @param signal Disables the wrapper when it aborts.
+ * @returns The throttled function with `cancel`, `flush` and `pending`.
+ * @throws {TypeError} If `signal` is defined and not an AbortSignal.
+ * @example
+ * ```ts
+ * const controller = new AbortController();
+ * const report = throttle(console.log, 100, {}, controller.signal);
+ * controller.abort();
+ * report("ignored"); // => undefined, nothing logged
+ * ```
+ */
+export function throttle<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait: number | null | undefined,
+	options: ThrottleOptions | undefined,
+	signal: AbortSignal | undefined,
+): Debounced<F>;
+/**
  * Creates a function that invokes `fn` at most once per `wait` milliseconds: on the leading edge,
  * and once more at the end of the window with the latest arguments if calls arrived during the
  * window (matching Lodash's leading and trailing defaults). The window opens before `fn` runs, so a
@@ -216,6 +362,23 @@ export function debounce<F extends (...args: never[]) => unknown>(
  * ```
  */
 export function throttle<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait?: number | null,
+	options?: ThrottleOptions,
+): Debounced<F>;
+export function throttle<F extends (...args: never[]) => unknown>(
+	fn: F,
+	wait?: number | null,
+	options?: ThrottleOptions,
+	signal?: AbortSignal,
+): Debounced<F> {
+	if (signal !== undefined) {
+		return withSignal(fn, signal, (run) => throttle(run, wait, options));
+	}
+	return createThrottle(fn, wait, options);
+}
+
+function createThrottle<F extends (...args: never[]) => unknown>(
 	fn: F,
 	wait?: number | null,
 	options?: ThrottleOptions,
