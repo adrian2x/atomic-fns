@@ -161,12 +161,12 @@ function withSignal<F extends (...args: never[]) => unknown>(
  * `maxWait` less than `wait` is raised to `wait`. Idle windows use `performance.now()` and keep no
  * timer when `wait > 0`, so tests need fake timers that also advance `performance.now()`. Held
  * trailing calls use timers; `wait === 0` keeps a timer until the next macrotask. An aborted
- * `options.signal` disables the wrapper for good; `null` or `undefined` means no signal.
+ * `options.signal` disables the wrapper for good.
  * @param fn The function to debounce.
  * @param wait Milliseconds to wait after the last call.
  * @param options `leading`, `trailing`, `maxWait` and `signal`.
  * @returns The debounced function with `cancel`, `flush` and `pending`.
- * @throws {TypeError} If `options.signal` is not `null`, `undefined` or an AbortSignal.
+ * @throws {TypeError} If `options.signal` is an invalid `AbortSignal`.
  * @example
  * ```ts
  * const save = debounce((text: string) => console.log(text), 100);
@@ -317,7 +317,7 @@ function createDebounce<F extends (...args: never[]) => unknown>(
  * @param wait Milliseconds per window.
  * @param options `leading`, `trailing` and `signal`.
  * @returns The throttled function with `cancel`, `flush` and `pending`.
- * @throws {TypeError} If `options.signal` is not `null`, `undefined` or an AbortSignal.
+ * @throws {TypeError} If `options.signal` is an invalid `AbortSignal`.
  * @example
  * ```ts
  * const onScroll = throttle(() => console.log(window.scrollY), 100);
