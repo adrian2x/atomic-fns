@@ -100,7 +100,13 @@ The encoders accept buffers, views and UTF-8 strings, and Base64 supports the ba
 
 ### `atomic-fns/is`
 
-`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). Object-tag checks in `isError` can accept a spoofed error tag and miss `DOMException`. Plain `typeof` and `instanceof` checks are not re-exported.
+`isArrayLike`, `isError`, `isNil` and `isPlainObject` (also exported from `atomic-fns/object`). Plain `typeof` and `instanceof` checks are not re-exported.
+
+`isError` recognizes `Error`, its subclasses and `DOMException` across realms. It returns true for `DOMException` even on Bun 1.4.5, whose native [`Error.isError`](https://tc39.es/ecma262/#sec-error.iserror) incorrectly returns false.
+
+JavaScript cannot inspect the internal error slot directly. For `value instanceof Object`, `isError` checks `instanceof Error` or `instanceof DOMException`. These checks can trigger proxy `getPrototypeOf` traps and propagate their exceptions. A forged local prototype chain can pass even without a custom tag, and a reparented error can fail. For example, `Object.create(DOMException.prototype)` can pass `isError`, but `hash` or `isEqual` can throw a `TypeError` when reading its `name` or `message`.
+
+For other values, including cross-realm errors, `Object.prototype.toString` supplies the tag. A forged `"Error"` or `"DOMException"` tag can pass, a custom tag can hide an error, and a `Symbol.toStringTag` getter can run and throw.
 
 ## `atomic-fns/decimal`
 
