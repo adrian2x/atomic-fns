@@ -77,7 +77,7 @@ async function smokePage(page, url, path, isolated) {
 	});
 }
 
-async function smokeHttpUuid(page, url) {
+async function smokeHttpCrypto(page, url) {
 	// Loopback is trustworthy even over HTTP. Serve the same build at an ordinary origin.
 	await page.route("http://atomic.test/**", async (route) => {
 		const { pathname } = new URL(route.request().url());
@@ -87,13 +87,21 @@ async function smokeHttpUuid(page, url) {
 	await page.goto("http://atomic.test/");
 	await page.evaluate(async () => {
 		if (isSecureContext) throw new Error("Expected an insecure HTTP page");
-		const { uuid } = await import("/dist/index.js");
+		const { digest, uuid } = await import("/dist/index.js");
 		if (
 			!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
 				uuid(),
 			)
 		)
 			throw new Error("Expected a v4 UUID over HTTP");
+		await digest("SHA-256", "abc").then(
+			() => {
+				throw new Error("Expected digest to reject over HTTP");
+			},
+			(error) => {
+				if (!(error instanceof TypeError)) throw error;
+			},
+		);
 	});
 }
 
@@ -103,7 +111,7 @@ async function smoke(engine, url) {
 		const page = await browser.newPage();
 		await smokePage(page, url, fixture, false);
 		await smokePage(page, `${url}/isolated/`, isolatedFixture, true);
-		await smokeHttpUuid(page, url);
+		await smokeHttpCrypto(page, url);
 		console.log(`${engine.name()} page and worker smoke passed`);
 	} finally {
 		await browser.close();

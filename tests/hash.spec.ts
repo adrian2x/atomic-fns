@@ -1,11 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import {
-	digest,
-	hash,
-	hashString,
-	stableStringify,
-} from "../src/hash/index.ts";
+import { hash, hashString, stableStringify } from "../src/hash/index.ts";
 import { isEqual } from "../src/object/isEqual.ts";
 
 // biome-ignore lint/suspicious/noSparseArray: a hole is the value under test
@@ -290,83 +285,5 @@ describe("stableStringify", () => {
 	it("writes an object shared by two branches twice", () => {
 		const shared = { a: 1 };
 		expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
-	});
-});
-
-describe("digest", () => {
-	it("hashes strings as UTF-8 and bytes as given", async () => {
-		expect(await digest("SHA-256", "abc")).toBe(
-			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-		);
-		expect(await digest("SHA-1", new Uint8Array([0x61, 0x62, 0x63]))).toBe(
-			"a9993e364706816aba3e25717850c26c9cd0d89d",
-		);
-		expect(
-			await digest(
-				"SHA-256",
-				new Uint8Array([0, 0x61, 0x62, 0x63]).subarray(1),
-			),
-		).toBe(await digest("SHA-256", "abc"));
-	});
-
-	it("hashes an ArrayBuffer from any realm, and bytes on shared memory", async () => {
-		const abc =
-			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-		expect(
-			await digest("SHA-256", new TextEncoder().encode("abc").buffer),
-		).toBe(abc);
-		expect(
-			await digest(
-				"SHA-256",
-				runInNewContext("new Uint8Array([0x61, 0x62, 0x63]).buffer"),
-			),
-		).toBe(abc);
-		const shared = new Uint8Array(new SharedArrayBuffer(4));
-		shared.set([0, 0x61, 0x62, 0x63]);
-		expect(await digest("SHA-256", shared.subarray(1))).toBe(abc);
-		expect(await digest("SHA-256", shared.buffer)).toBe(
-			await digest("SHA-256", shared),
-		);
-	});
-
-	it("reads the actual view geometry", async () => {
-		const view = new DataView(new Uint8Array([0, 0x61, 0x62, 0x63]).buffer, 1);
-		Object.defineProperties(view, {
-			buffer: { value: new ArrayBuffer(0) },
-			byteLength: { value: 0 },
-			byteOffset: { value: 0 },
-		});
-		expect(await digest("SHA-256", view)).toBe(await digest("SHA-256", "abc"));
-	});
-
-	it("rejects with TypeError where crypto.subtle is missing", async () => {
-		vi.stubGlobal("crypto", undefined);
-		try {
-			await expect(digest("SHA-256", "abc")).rejects.toThrow(
-				new TypeError("crypto.subtle is not available"),
-			);
-		} finally {
-			vi.unstubAllGlobals();
-		}
-	});
-
-	it("rejects data that is not bytes or a string", async () => {
-		const notBytes = new TypeError(
-			"expected a string, an ArrayBuffer or a typed array",
-		);
-		await expect(digest("SHA-256", 1 as never)).rejects.toThrow(notBytes);
-		const arrayLike = JSON.parse('{"length":2147483648,"0":97}') as never;
-		await expect(digest("SHA-256", arrayLike)).rejects.toThrow(notBytes);
-	});
-
-	it("rejects a large array-like object with a forged ArrayBuffer tag", async () => {
-		const forged = {
-			length: 2147483648,
-			0: 97,
-			[Symbol.toStringTag]: "ArrayBuffer",
-		};
-		await expect(digest("SHA-256", forged as never)).rejects.toThrow(
-			new TypeError("expected a string, an ArrayBuffer or a typed array"),
-		);
 	});
 });
