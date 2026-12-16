@@ -303,7 +303,7 @@ export function makeCase(entry, apiObject) {
 		: (args) => operation(...args);
 
 	function inputLists(args) {
-		const lists = hasCallback ? args.slice(0, -1) : args;
+		const lists = hasCallback || isChunk ? args.slice(0, -1) : args;
 		return lists.map((input) => streams?.get(input) ?? input);
 	}
 
