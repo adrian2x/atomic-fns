@@ -47,6 +47,14 @@ describe("SortedSet", () => {
 		expect([...new SortedSet("😀a")]).toEqual(["a", "😀"]);
 	});
 
+	it("calls its comparator without a receiver", () => {
+		const set = new SortedSet<number>([1, 2], function (this: unknown, a, b) {
+			expect(this).toBeUndefined();
+			return a - b;
+		});
+		expect(set.rank(2)).toBe(1);
+	});
+
 	it("isolates writes to a set and its clone", () => {
 		const original = new SortedSet([1, 2]);
 		const copy = original.clone();
@@ -112,16 +120,60 @@ describe("SortedSet", () => {
 		expect(() => set.removeRange(NaN, "3")).toThrow(TypeError);
 	});
 
-	it("rolls back range removal after a comparison fails mid-delete", () => {
+	it("rolls back range removal when comparing its bounds fails", () => {
 		let removing = false;
 		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {
-			if (removing && a === 3 && b === 1) throw new Error("comparison failed");
+			if (removing && a === 1 && b === 3) throw new Error("comparison failed");
 			return a - b;
 		});
 		removing = true;
 		expect(() => set.removeRange(1, 3)).toThrow("comparison failed");
 		expect(set.size).toBe(3);
 		expect([...set]).toEqual([1, 2, 3]);
+	});
+
+	it.each([
+		["lower", 2, 1],
+		["upper", 3, 3],
+	])(
+		"aborts after comparator mutation during the %s boundary search",
+		(_, left, right) => {
+			let set: SortedSet<number>;
+			let mutateAt: readonly [number, number] | undefined;
+			let calls = 0;
+			let callsAfterMutation = 0;
+			set = new SortedSet([1, 2, 3], (a, b) => {
+				calls++;
+				if (mutateAt?.[0] === a && mutateAt[1] === b) {
+					mutateAt = undefined;
+					set.add(4);
+					callsAfterMutation = calls;
+				}
+				return a - b;
+			});
+			const snapshot = set.clone();
+			mutateAt = [left, right];
+			expect(() => set.removeRange(1, 3)).toThrow(TypeError);
+			expect(calls).toBe(callsAfterMutation);
+			expect([...set]).toEqual([1, 2, 3, 4]);
+			expect([...snapshot]).toEqual([1, 2, 3]);
+		},
+	);
+
+	it("removes a 4,095-entry multilevel range with correct ranks and clone isolation", () => {
+		const set = new SortedSet(
+			Array.from({ length: 4097 }, (_, value) => value),
+		);
+		expect(set.removeRange(1, 4096)).toBe(4095);
+		expect([...set]).toEqual([0, 4096]);
+		expect([set.rank(0), set.rank(1), set.rank(4096), set.rank(4097)]).toEqual([
+			0, 1, 1, 2,
+		]);
+		const snapshot = set.clone();
+		set.add(2048);
+		snapshot.add(-1);
+		expect([...set]).toEqual([0, 2048, 4096]);
+		expect([...snapshot]).toEqual([-1, 0, 4096]);
 	});
 
 	it("stores positive zero and passes signed probes and bounds to a custom comparator", () => {
