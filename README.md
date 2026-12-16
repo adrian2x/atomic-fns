@@ -153,8 +153,8 @@ tuple of individual top-level keys without `.`, `[` or `]`. Union keys and non-t
 keys give partial results; other calls return `Partial<T>`.
 
 `merge` changes its target, merging plain objects and arrays by key. `defaults` fills missing
-values, and `defaultsDeep` fills them recursively. Both read own enumerable string and symbol keys
-from each source.
+values, and `defaultsDeep` fills them recursively. All three read own enumerable string and symbol
+keys from each source. When writing a symbol key, they call an own setter and skip inherited setters.
 
 ```ts
 import { merge } from "atomic-fns/object";
