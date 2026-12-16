@@ -1,0 +1,21 @@
+# atomic-fns
+
+> README links follow main and may include unreleased changes.
+
+## Install and import
+
+- [npm and JSR setup](https://github.com/adrian2x/atomic-fns/blob/main/README.md#install-and-import): Install with `npm install atomic-fns` or follow the JSR setup to use `import { groupBy } from "atomic-fns"`.
+- [Runtime support](https://unpkg.com/atomic-fns/package.json): Check `engines.node` for the latest npm release and the README installation section for other runtimes and TypeScript.
+
+## API reference
+
+- [JSR documentation](https://jsr.io/@atomic-stack/atomic-fns/doc): Browse exports by module and select the release that matches your project.
+- [Published declarations](https://unpkg.com/atomic-fns/dist/index.d.ts): Follow the latest npm root re-exports or use the `types` entry for your subpath in the installed package's export map.
+
+## Examples by task
+
+- [Group tickets by status](https://github.com/adrian2x/atomic-fns/blob/main/README.md#iterate-group-and-sort)
+- [Read and write nested values](https://github.com/adrian2x/atomic-fns/blob/main/README.md#read-and-write-object-paths)
+- [Keep keys ordered](https://github.com/adrian2x/atomic-fns/blob/main/README.md#ordered-maps-and-sets)
+- [Calculate exact sums](https://github.com/adrian2x/atomic-fns/blob/main/README.md#exact-arithmetic)
+- [Retry async work](https://github.com/adrian2x/atomic-fns/blob/main/README.md#wait-time-out-and-retry)

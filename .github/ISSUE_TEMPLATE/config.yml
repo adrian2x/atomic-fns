@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/adrian2x/atomic-fns/discussions/categories/q-a
+    about: Get help using atomic-fns in Discussions.
+  - name: Share an idea
+    url: https://github.com/adrian2x/atomic-fns/discussions/categories/ideas
+    about: Discuss a new API or change before opening a feature request.
+  - name: Report a security vulnerability
+    url: https://github.com/adrian2x/atomic-fns/security/policy
+    about: Read how to report privately.

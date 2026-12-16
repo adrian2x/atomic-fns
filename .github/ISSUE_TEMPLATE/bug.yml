@@ -1,0 +1,41 @@
+name: Bug report
+description: Show a runtime or TypeScript result that differs from what you expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected vulnerability, follow the
+        [security policy](https://github.com/adrian2x/atomic-fns/security/policy).
+  - type: input
+    id: package
+    attributes:
+      label: Package and exact version
+      description: Include the registry (npm or JSR).
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Runtime and version
+      description: Include the TypeScript version for type errors.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Paste the smallest failing example, including the import and how to run it.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true

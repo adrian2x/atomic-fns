@@ -1,0 +1,34 @@
+name: Feature or API proposal
+description: Show where a new helper or change to an existing one is needed.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [design guide](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md)
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Real call site
+      description: Show the code you write today.
+    validations:
+      required: true
+  - type: textarea
+    id: native
+    attributes:
+      label: Native alternative
+      description: Which built-in JavaScript API comes closest? Where does it fall short in your runtime?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API and types
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Give an example input and the exact output or error a test should expect.
+    validations:
+      required: true
