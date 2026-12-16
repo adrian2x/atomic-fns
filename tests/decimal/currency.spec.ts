@@ -1,6 +1,12 @@
 import { inspect } from "node:util";
-import { describe, expect, it } from "vitest";
-import { Currency, Decimal } from "../../src/decimal/index.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+	Currency,
+	Decimal,
+	type DecimalInput,
+	type DivideOptions,
+	type RoundingMode,
+} from "../../src/decimal/index.ts";
 import { curry } from "../../src/function/index.ts";
 
 const usd = (amount: string | number) => new Currency(amount, "USD");
@@ -32,15 +38,40 @@ describe("Currency", () => {
 			"1.5",
 		);
 		expect(new Currency(10n, "JPY").toString()).toBe("10 JPY");
+		for (const [amount, code, expected] of [
+			[new Decimal("19.990"), "uSd", "19.99 USD"],
+			[0.1, "eur", "0.1 EUR"],
+			[9007199254740993n, "JPY", "9007199254740993 JPY"],
+			["-0", "zzz", "0 ZZZ"],
+		] as const) {
+			expect(new Currency(amount, code).toString(), code).toBe(expected);
+		}
 	});
 
 	it("refuses a malformed code or amount", () => {
-		for (const code of ["US", "USDX", "U$D", "", "１２３"]) {
+		for (const code of [
+			"US",
+			"USDX",
+			"U$D",
+			"",
+			"１２３",
+			" US",
+			"USD ",
+			"US1",
+			"ÅBC",
+			"A😀",
+		]) {
 			expect(() => new Currency(1, code), code).toThrow(RangeError);
 		}
-		expect(() => new Currency(1, 5 as never)).toThrow(TypeError);
+		for (const code of [5, null, ["USD"]]) {
+			expect(() => new Currency(1, code as never), String(code)).toThrow(
+				TypeError,
+			);
+		}
 		expect(() => new Currency("abc", "USD")).toThrow(RangeError);
+		expect(() => new Currency("2 dollars", "USD")).toThrow(RangeError);
 		expect(() => new Currency(null as never, "USD")).toThrow(TypeError);
+		expect(() => new Currency(false as never, "USD")).toThrow(TypeError);
 	});
 
 	it("repeats at most 40 units of a malformed code", () => {
@@ -63,6 +94,11 @@ describe("Currency", () => {
 	it("adds and subtracts amounts of the same currency exactly", () => {
 		expect(usd("0.1").add(usd("0.2")).toString()).toBe("0.3 USD");
 		expect(usd(10).subtract(usd("2.5")).toString()).toBe("7.5 USD");
+		const augend = usd("0.1");
+		const addend = new Currency("0.2", "usd");
+		expect(augend.add(addend).toString()).toBe("0.3 USD");
+		expect(augend.toString()).toBe("0.1 USD");
+		expect(addend.toString()).toBe("0.2 USD");
 	});
 
 	it("flips and drops the sign", () => {
@@ -72,6 +108,12 @@ describe("Currency", () => {
 
 	it("multiplies by a plain factor", () => {
 		expect(usd("19.99").multiply(3).toString()).toBe("59.97 USD");
+		expect(usd("19.99").multiply(3n).toString()).toBe("59.97 USD");
+	});
+
+	it("refuses a Currency as factor or divisor", () => {
+		expect(() => usd(1).multiply(usd(2) as never)).toThrow(TypeError);
+		expect(() => usd(1).divide(usd(2) as never)).toThrow(TypeError);
 	});
 
 	it("divides by a plain divisor to 34 significant digits", () => {
@@ -80,7 +122,22 @@ describe("Currency", () => {
 			usd(10).divide(3, { precision: 3, roundingMode: "ceil" }).toString(),
 		).toBe("3.34 USD");
 		expect(usd(10).divide(3).round().toString()).toBe("3.33 USD");
+		expect(usd(1).divide("3").toString()).toBe(`0.${"3".repeat(34)} USD`);
+		expect(usd("1.30").divide(2, { precision: 1 }).toString()).toBe("0.6 USD");
+		expect(
+			usd(2)
+				.divide(new Decimal(3), { precision: 2, roundingMode: "trunc" })
+				.toString(),
+		).toBe("0.66 USD");
+		expect(
+			usd(1)
+				.divide(3, { precision: null, roundingMode: null } as never)
+				.toString(),
+		).toBe(`0.${"3".repeat(34)} USD`);
 		expect(() => usd(1).divide(0)).toThrow(RangeError);
+		expect(() =>
+			usd(1).divide(3, { roundingMode: "halfUp" as RoundingMode }),
+		).toThrow(RangeError);
 	});
 
 	it("rounds to the ISO 4217 minor unit by default, half to even", () => {
@@ -95,6 +152,13 @@ describe("Currency", () => {
 		expect(usd("2.665").round(undefined, "halfExpand").toString()).toBe(
 			"2.67 USD",
 		);
+		expect(usd("-0.005").round().toString()).toBe("0 USD");
+		expect(new Currency("1.2345", "IQD").round().toString()).toBe("1.234 IQD");
+		expect(new Currency(1250, "ZZZ").round(-2, "halfFloor").toString()).toBe(
+			"1200 ZZZ",
+		);
+		expect(() => usd(1).round(10_001)).toThrow(RangeError);
+		expect(() => usd(1).round(null as never)).toThrow(RangeError);
 	});
 
 	it("rounds by ISO 4217, not by the digits Intl displays", () => {
@@ -123,13 +187,30 @@ describe("Currency", () => {
 			() => usd(10).subtract(eur),
 			() => usd(10).compare(eur),
 			() => usd(10).lessThan(eur),
+			() => usd(10).lessThanOrEqual(eur),
+			() => usd(10).greaterThan(eur),
 			() => usd(10).greaterThanOrEqual(eur),
 			() => Currency.compare(usd(10), eur),
 		]) {
-			expect(op).toThrow("currency mismatch: USD and EUR");
+			expect(op).toThrow(new RangeError("currency mismatch: USD and EUR"));
 		}
+		expect(() => Currency.compare(eur, usd(10))).toThrow(
+			new RangeError("currency mismatch: EUR and USD"),
+		);
+		const amount = new Decimal(10) as never;
+		for (const method of [
+			"add",
+			"subtract",
+			"compare",
+			"lessThan",
+			"lessThanOrEqual",
+			"greaterThan",
+			"greaterThanOrEqual",
+		] as const) {
+			expect(() => usd(10)[method](amount), method).toThrow(TypeError);
+		}
+		expect(() => Currency.compare(usd(10), amount)).toThrow(TypeError);
 		expect(() => usd(10).add(10 as never)).toThrow(TypeError);
-		expect(() => usd(10).compare(new Decimal(10) as never)).toThrow(TypeError);
 		const lookalike = { compare: () => 0 };
 		expect(() => Currency.compare(lookalike as never, usd(10))).toThrow(
 			TypeError,
@@ -152,6 +233,21 @@ describe("Currency", () => {
 		}
 		const sorted = [usd(5), usd("-1"), usd("2.5")].toSorted(Currency.compare);
 		expect(sorted.map(String)).toEqual(["-1 USD", "2.5 USD", "5 USD"]);
+		const exact = usd("9007199254740993");
+		expect(exact.compare(new Currency("9007199254740992", "usd"))).toBe(1);
+		expect(exact.equals(new Currency("9007199254740993.0", "usd"))).toBe(true);
+	});
+
+	it("sorts by amount, not by an overridden compare", () => {
+		class Tied extends Currency {
+			override compare(): 0 {
+				return 0;
+			}
+		}
+		const sorted = [new Tied(4, "USD"), new Tied(3, "USD")].toSorted(
+			Currency.compare,
+		);
+		expect(sorted.map(String)).toEqual(["3 USD", "4 USD"]);
 	});
 
 	it("is equal only to the same amount in the same currency", () => {
@@ -178,6 +274,7 @@ describe("Currency", () => {
 	it("refuses implicit conversion", () => {
 		const price: unknown = usd(5);
 		expect(() => usd(5).valueOf()).toThrow(TypeError);
+		expect(() => Number(price)).toThrow(TypeError);
 		expect(() => (price as number) + 1).toThrow(TypeError);
 		expect(() => (price as number) < 6).toThrow(TypeError);
 	});
@@ -206,6 +303,9 @@ describe("Currency format", () => {
 		expect(() =>
 			amount.format("en-US", { roundingMode: "invalid" as never }),
 		).toThrow(RangeError);
+		expect(usd("1.123456789012345678905").format("en-US")).toBe(
+			"$1.12345678901234567891",
+		);
 	});
 
 	it("keeps the amount exact, up to 20 fraction digits", () => {
@@ -245,6 +345,12 @@ describe("Currency format", () => {
 		);
 		const wide = { minimumFractionDigits: 25 };
 		expect(usd(1).format("en-US", wide)).toBe(formatEnUS("USD", wide, 1));
+		expect(
+			usd("1234.5678").format("en-US", { maximumSignificantDigits: 3 }),
+		).toBe("$1,230");
+		expect(usd(1).format("en-US", { minimumSignificantDigits: 4 })).toBe(
+			"$1.000",
+		);
 	});
 
 	it("leaves rounding increments, notation and significant digits to Intl", () => {
@@ -288,6 +394,11 @@ describe("Currency format", () => {
 		expect(
 			usd("2.5").toLocaleString("en-US", { maximumFractionDigits: 0 }),
 		).toBe(usd("2.5").format("en-US", { maximumFractionDigits: 0 }));
+		expect(
+			new Currency("2.5", "GBP").toLocaleString(new Intl.Locale("en-GB"), {
+				maximumFractionDigits: 0,
+			}),
+		).toBe("£3");
 	});
 
 	it("refuses amounts Intl would show as infinity, and overlong locales", () => {
@@ -297,5 +408,77 @@ describe("Currency format", () => {
 		expect(() => usd("1e309").format("en-US")).toThrow(RangeError);
 		expect(() => usd("-1e400").toLocaleString()).toThrow(RangeError);
 		expect(() => usd(1).format("a".repeat(256))).toThrow(/255/);
+		expect(() => usd(1).format(Array<string>(257))).toThrow(RangeError);
+		expect(() => usd(1).format("en_US")).toThrow(RangeError);
+		expect(() => usd("1e-400").toLocaleString("en-US")).toThrow(RangeError);
+	});
+});
+
+describe("fresh results", () => {
+	class Tagged extends Currency {
+		tag = "operand";
+	}
+	const tagged = new Tagged("2.5", "USD");
+	const zero = new Tagged(0, "USD");
+	it.each([
+		["add zero", () => tagged.add(usd(0)), "2.5 USD"],
+		["add to zero", () => zero.add(tagged), "2.5 USD"],
+		["subtract zero", () => tagged.subtract(zero), "2.5 USD"],
+		["abs", () => tagged.abs(), "2.5 USD"],
+		["round unchanged", () => tagged.round(), "2.5 USD"],
+		["multiply by one", () => tagged.multiply(1), "2.5 USD"],
+		["divide zero", () => zero.divide(3), "0 USD"],
+		["negate zero", () => zero.negate(), "0 USD"],
+	])(
+		"%s returns a base Currency with a base Decimal",
+		(_name, run, expected) => {
+			const result = run();
+			expect(result).not.toBe(run());
+			expect(result).not.toBe(tagged);
+			expect(result).not.toBe(zero);
+			expect(Object.getPrototypeOf(result)).toBe(Currency.prototype);
+			expect(Object.getPrototypeOf(result.amount)).toBe(Decimal.prototype);
+			expect(result.amount).not.toBe(tagged.amount);
+			expect(result.amount).not.toBe(zero.amount);
+			expect(Object.hasOwn(result, "tag")).toBe(false);
+			expect(result.toString()).toBe(expected);
+		},
+	);
+});
+
+describe("types", () => {
+	it("exposes the Currency signatures", () => {
+		expectTypeOf(Currency).constructorParameters.toEqualTypeOf<
+			[DecimalInput, string]
+		>();
+		expectTypeOf<Pick<Currency, "amount" | "currency">>().toEqualTypeOf<{
+			readonly amount: Decimal;
+			readonly currency: string;
+		}>();
+		expectTypeOf(Currency.compare).toEqualTypeOf<
+			(a: Currency, b: Currency) => -1 | 0 | 1
+		>();
+		expectTypeOf<Currency["compare"]>().toEqualTypeOf<
+			(other: Currency) => -1 | 0 | 1
+		>();
+		expectTypeOf<Currency["add" | "subtract"]>().toEqualTypeOf<
+			(other: Currency) => Currency
+		>();
+		expectTypeOf<Currency["multiply"]>().toEqualTypeOf<
+			(factor: DecimalInput) => Currency
+		>();
+		expectTypeOf<Currency["divide"]>().toEqualTypeOf<
+			(divisor: DecimalInput, options?: DivideOptions) => Currency
+		>();
+		expectTypeOf<Currency["round"]>().toEqualTypeOf<
+			(digits?: number, mode?: RoundingMode) => Currency
+		>();
+		expectTypeOf<Currency["format" | "toLocaleString"]>().toEqualTypeOf<
+			(
+				locales?: Intl.LocalesArgument,
+				options?: Intl.NumberFormatOptions,
+			) => string
+		>();
+		expectTypeOf<Currency["valueOf"]>().returns.toEqualTypeOf<never>();
 	});
 });

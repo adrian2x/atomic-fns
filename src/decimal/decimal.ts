@@ -47,7 +47,8 @@ const ROUNDING_MODES: Readonly<Record<RoundingMode, true>> = {
 };
 
 /**
- * Options for {@link Decimal.divide} and {@link Decimal.sqrt}.
+ * Options for {@link Decimal.divide} and {@link Decimal.sqrt}. A field uses its default when
+ * omitted or `undefined`. At runtime, `null` also selects the default.
  * @example
  * ```ts
  * const options: DivideOptions = { precision: 3, roundingMode: "trunc" };
@@ -286,6 +287,9 @@ function assertExponent(e: number): void {
  * for each operation grows with the number of digits in its operands, so limit the size of
  * untrusted lists before summing them.
  *
+ * Arithmetic and rounding always return a fresh base Decimal without operand annotations,
+ * even when the value is unchanged.
+ *
  * @example
  * ```ts
  * const total = new Decimal("0.1").add("0.2");
@@ -343,6 +347,12 @@ export class Decimal {
 	 * ```
 	 */
 	constructor(value: DecimalInput) {
+		if (value === 0n) {
+			this.#i = 0n;
+			this.#e = 0;
+			this.#digits = 0;
+			return;
+		}
 		const parsed = Decimal.#parse(value);
 		const digits = digitLength(parsed.i);
 		assertDigitsBound(digits);
@@ -444,6 +454,10 @@ export class Decimal {
 		return d;
 	}
 
+	#copy(): Decimal {
+		return Decimal.#of(this.#i, this.#e, this.#digits);
+	}
+
 	/** Rounds `(n / d) * 10^e` to `fractionDigits` fractional digits. */
 	static #scaleRound(
 		n: bigint,
@@ -468,17 +482,20 @@ export class Decimal {
 	 * ```
 	 */
 	add(other: DecimalInput): Decimal {
-		return this.#add(Decimal.#from(other));
+		return this.#add(other, false);
 	}
 
-	#add(other: Decimal): Decimal {
-		if (this.#i === 0n) return other;
-		if (other.#i === 0n) return this;
-		const e = Math.min(this.#e, other.#e);
-		return Decimal.#fromIE(
-			this.#i * pow10(this.#e - e) + other.#i * pow10(other.#e - e),
-			e,
-		);
+	#add(other: DecimalInput, subtract: boolean): Decimal {
+		const b = Decimal.#from(other);
+		if (this.#i === 0n) {
+			if (subtract) return b.#negate();
+			return b === other ? b.#copy() : b;
+		}
+		if (b.#i === 0n) return this.#copy();
+		const e = Math.min(this.#e, b.#e);
+		const left = this.#i * pow10(this.#e - e);
+		const right = b.#i * pow10(b.#e - e);
+		return Decimal.#fromIE(subtract ? left - right : left + right, e);
 	}
 
 	/**
@@ -489,7 +506,7 @@ export class Decimal {
 	 * ```
 	 */
 	subtract(other: DecimalInput): Decimal {
-		return this.#add(Decimal.#from(other).#negate());
+		return this.#add(other, true);
 	}
 
 	/**
@@ -523,7 +540,7 @@ export class Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		const b = Decimal.#from(other);
 		if (b.#i === 0n) throw new RangeError("division by zero");
-		if (this.#i === 0n) return this;
+		if (this.#i === 0n) return new Decimal(0n);
 		// The quotient's order of magnitude is the difference between the operands' orders of magnitude,
 		// or one less.
 		const dividendMantissa = {
@@ -594,7 +611,7 @@ export class Decimal {
 	 * ```
 	 */
 	abs(): Decimal {
-		return this.#i < 0n ? this.#negate() : this;
+		return Decimal.#of(absBig(this.#i), this.#e, this.#digits);
 	}
 
 	/**
@@ -612,7 +629,8 @@ export class Decimal {
 	 * ```
 	 */
 	round(digits = 0, roundingMode: RoundingMode = "halfEven"): Decimal {
-		return this.#round(digits, roundingMode);
+		const rounded = this.#round(digits, roundingMode);
+		return rounded === this ? this.#copy() : rounded;
 	}
 
 	#round(digits: number, roundingMode: RoundingMode): Decimal {
@@ -638,7 +656,7 @@ export class Decimal {
 	sqrt(options?: DivideOptions): Decimal {
 		const { precision, mode } = readDivideOptions(options);
 		if (this.#i < 0n) throw new RangeError("square root of a negative number");
-		if (this.#i === 0n) return this;
+		if (this.#i === 0n) return new Decimal(0n);
 		// The root's order of magnitude is half this value's, rounded down.
 		const fractionDigits =
 			precision - 1 - Math.floor((this.#e + this.#digits - 1) / 2);
@@ -785,6 +803,7 @@ export class Decimal {
 	 * Plain notation with exactly `digits` fractional digits. Ties round half away from zero
 	 * (`'halfExpand'`), matching `Number.prototype.toFixed` rather than {@link Decimal.round}'s
 	 * default of half to even; pass `roundingMode` to choose another.
+	 * A negative nonzero value keeps its minus sign when rounded to zero. Exact zero is unsigned.
 	 * @param digits Fractional digits, from 0 to `Decimal.MAX_PRECISION` (default 0).
 	 * @param roundingMode How the last digit rounds (default `'halfExpand'`).
 	 * @throws {RangeError} for `digits` out of range or an unknown mode.
@@ -793,14 +812,17 @@ export class Decimal {
 	 * new Decimal("2.5").toFixed(); // "3"
 	 * new Decimal("1.005").toFixed(2); // "1.01"
 	 * new Decimal("3").toFixed(2); // "3.00"
+	 * new Decimal("-0.004").toFixed(2); // "-0.00"
 	 * ```
 	 */
 	toFixed(digits = 0, roundingMode: RoundingMode = "halfExpand"): string {
 		assertIntegerIn("digits", digits, 0, MAX_PRECISION);
-		const [whole, fraction = ""] = this.#round(digits, roundingMode)
-			.#toPlainString()
-			.split(".");
-		return digits === 0 ? whole : `${whole}.${fraction.padEnd(digits, "0")}`;
+		const rounded = this.#round(digits, roundingMode);
+		const sign = rounded.#i === 0n && this.#i < 0n ? "-" : "";
+		const [whole, fraction = ""] = rounded.#toPlainString().split(".");
+		return digits === 0
+			? `${sign}${whole}`
+			: `${sign}${whole}.${fraction.padEnd(digits, "0")}`;
 	}
 
 	/**
