@@ -347,6 +347,12 @@ export class Decimal {
 	 * ```
 	 */
 	constructor(value: DecimalInput) {
+		if (value === 0n) {
+			this.#i = 0n;
+			this.#e = 0;
+			this.#digits = 0;
+			return;
+		}
 		const parsed = Decimal.#parse(value);
 		const digits = digitLength(parsed.i);
 		assertDigitsBound(digits);
@@ -605,7 +611,7 @@ export class Decimal {
 	 * ```
 	 */
 	abs(): Decimal {
-		return this.#i < 0n ? this.#negate() : this.#copy();
+		return Decimal.#of(absBig(this.#i), this.#e, this.#digits);
 	}
 
 	/**
