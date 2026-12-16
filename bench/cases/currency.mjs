@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 export const cases = [
 	{
 		id: "currency/construct/usd",
+		api: "construct",
 		build: () => ({
 			input: [
 				["12.50", "usd"],
@@ -14,6 +15,7 @@ export const cases = [
 	},
 	{
 		id: "currency/add/usd",
+		api: "add",
 		build: (Currency) => ({
 			input: [[new Currency("0.1", "USD"), new Currency("0.2", "USD")]],
 			run: (_, [left, right]) => left.add(right).toString(),
@@ -22,6 +24,7 @@ export const cases = [
 	},
 	{
 		id: "currency/multiply/price-quantity",
+		api: "multiply",
 		build: (Currency) => ({
 			input: [[new Currency("19.99", "USD"), 3]],
 			run: (_, [price, quantity]) => price.multiply(quantity).toString(),
@@ -30,6 +33,7 @@ export const cases = [
 	},
 	{
 		id: "currency/divide-round/split",
+		api: "divide-round",
 		build: (Currency) => ({
 			input: [[new Currency(10, "USD"), 3]],
 			run: (_, [total, parts]) => total.divide(parts).round().toString(),
@@ -38,6 +42,7 @@ export const cases = [
 	},
 	{
 		id: "currency/round/minor-units",
+		api: "round",
 		build: (Currency) => ({
 			input: [
 				[new Currency("2.675", "USD"), undefined],
@@ -50,6 +55,7 @@ export const cases = [
 	},
 	{
 		id: "currency/compare/sort",
+		api: "compare",
 		build: (Currency) => ({
 			input: [["5", "2", "3.5", "2.00"].map((v) => new Currency(v, "EUR"))],
 			run: (_, list) =>
@@ -62,6 +68,7 @@ export const cases = [
 	},
 	{
 		id: "currency/format/en-US",
+		api: "format",
 		build: (Currency) => ({
 			input: [new Currency("59.97", "USD"), new Currency("1234.5", "USD")],
 			run: (_, amount) => amount.format("en-US"),
@@ -70,6 +77,7 @@ export const cases = [
 	},
 	{
 		id: "currency/format/de-DE",
+		api: "format",
 		build: (Currency) => ({
 			input: [new Currency("1234.5", "EUR")],
 			run: (_, amount) => amount.format("de-DE"),
@@ -78,6 +86,7 @@ export const cases = [
 	},
 	{
 		id: "currency/toJSON/raw",
+		api: "toJSON",
 		build: (Currency) => ({
 			input: [
 				{

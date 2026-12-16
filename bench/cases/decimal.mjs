@@ -18,6 +18,7 @@ const priceTexts = prices.map(centsText);
 export const cases = [
 	{
 		id: "decimal/parse/ledger",
+		api: "parse",
 		build: () => ({
 			input: ["12345.67", "-0.05", "1000000.00", "3.14159"],
 			run: (Decimal, value) => new Decimal(value).toString(),
@@ -26,6 +27,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/add/ledger",
+		api: "add",
 		build: (Decimal) => ({
 			input: [[new Decimal("12345.67"), "12.34"]],
 			run: (_, [left, right]) => left.add(right).toString(),
@@ -34,6 +36,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/subtract/ledger",
+		api: "subtract",
 		build: (Decimal) => ({
 			input: [[new Decimal("12345.67"), "12.34"]],
 			run: (_, [left, right]) => left.subtract(right).toString(),
@@ -42,6 +45,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/multiply/price-quantity",
+		api: "multiply",
 		build: (Decimal) => ({
 			input: [[new Decimal("19.99"), 3]],
 			run: (_, [left, right]) => left.multiply(right).toString(),
@@ -50,6 +54,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/divide/default",
+		api: "divide",
 		build: (Decimal) => ({
 			input: [[new Decimal(1), 3]],
 			run: (_, [left, right]) => left.divide(right).toString(),
@@ -58,6 +63,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/divide/options",
+		api: "divide",
 		build: (Decimal) => ({
 			input: [[new Decimal(2), 3]],
 			run: (_, [left, right]) =>
@@ -67,6 +73,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/abs/ledger",
+		api: "abs",
 		build: (Decimal) => ({
 			input: [new Decimal("-12345.67"), new Decimal("12345.67")],
 			run: (_, value) => value.abs().toString(),
@@ -75,6 +82,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/round/half-even",
+		api: "round",
 		build: (Decimal) => ({
 			input: [
 				new Decimal("2.675"),
@@ -87,6 +95,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/toFixed/half-expand",
+		api: "toFixed",
 		build: (Decimal) => ({
 			input: [
 				new Decimal("2.665"),
@@ -99,6 +108,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/compare/static",
+		api: "compare",
 		build: () => ({
 			input: [
 				["1.10", "1.1"],
@@ -111,6 +121,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/sum/prices",
+		api: "sum",
 		build: () => ({
 			input: [priceTexts],
 			run: (Decimal, values) =>
@@ -122,6 +133,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/toJSON/raw",
+		api: "toJSON",
 		build: (Decimal) => ({
 			input: [{ total: new Decimal("12345.67"), fee: new Decimal("-0.05") }],
 			run: (_, record) => JSON.stringify(record),
@@ -130,6 +142,7 @@ export const cases = [
 	},
 	{
 		id: "decimal/sqrt/options",
+		api: "sqrt",
 		build: (Decimal) => ({
 			input: [new Decimal(2)],
 			run: (_, value) => value.sqrt({ precision: 10 }).toString(),
