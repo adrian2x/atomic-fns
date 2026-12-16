@@ -1,4 +1,4 @@
-import { bufferBytes, encodeText } from "../internal/bytes.ts";
+import { toBytes } from "../internal/bytes.ts";
 
 /**
  * Lowercase hex of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toHex` directly
@@ -12,8 +12,7 @@ import { bufferBytes, encodeText } from "../internal/bytes.ts";
  * ```
  */
 export function toHex(data: string | ArrayBuffer | ArrayBufferView): string {
-	if (typeof data === "string") return encodeText(data, "hex");
-	return bufferBytes(data).toHex();
+	return toBytes(data).toHex();
 }
 
 /**
