@@ -298,7 +298,6 @@ function fixtureValue(seed, variant) {
 
 function expectedClone(fixture, original) {
 	if (fixture === "enumerable-symbol") return { id: original.id };
-	if (fixture === "holey-array") return Array.from(original);
 	return original;
 }
 
