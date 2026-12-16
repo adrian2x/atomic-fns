@@ -206,7 +206,43 @@ describe("Heap", () => {
 		expect(Object.prototype.toString.call(h)).toBe("[object Heap]");
 	});
 
-	it("keeps its public method types", () => {
+	it("calls the comparator without a receiver during construction, push and delete", () => {
+		const receivers: unknown[] = [];
+		const heap = new Heap(
+			[1, 2, 3],
+			function (this: unknown, a: number, b: number): number {
+				receivers.push(this);
+				return a - b;
+			},
+		);
+		expect(receivers.length).toBeGreaterThan(0);
+		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
+		receivers.length = 0;
+		expect(heap.delete(2)).toBe(true);
+		expect(receivers.length).toBeGreaterThan(0);
+		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
+		expect([...heap]).toEqual([1, 3]);
+		receivers.length = 0;
+		heap.push(0);
+		expect(heap.peek()).toBe(0);
+		expect(receivers.every((receiver) => receiver === undefined)).toBe(true);
+	});
+
+	it("treats numeric NaN comparator results like zero during both sifts", () => {
+		const outcomes = [0, NaN].map((tie) => {
+			const compare = (a: number, b: number) =>
+				Math.floor(a / 10) - Math.floor(b / 10) || tie;
+			const pushed = new Heap([11], compare);
+			pushed.push(12);
+			const popped = new Heap([1, 11, 12], compare);
+			expect(popped.pop()).toBe(1);
+			expect([...popped].sort(ascending)).toEqual([11, 12]);
+			return [pushed.peek(), popped.peek()];
+		});
+		expect(outcomes[1]).toEqual(outcomes[0]);
+	});
+
+	it("keeps public method types", () => {
 		type H = Heap<number>;
 		expectTypeOf<H["size"]>().toEqualTypeOf<number>();
 		expectTypeOf<H["push"]>().returns.toEqualTypeOf<number>();
