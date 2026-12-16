@@ -1,5 +1,6 @@
 {
 	"name": "@atomic-stack/atomic-fns",
+	"version": "2.2.0",
 	"license": "Apache-2.0",
 	"exports": {
 		".": "./src/index.ts",
