@@ -230,6 +230,22 @@ it("isEqual and isEqualWith compare error details and ignore engine locations", 
 	]);
 });
 
+it("isEqual and isEqualWith compare tagged foreign errors and reparented errors by content", () => {
+	const tagged = (message: string) =>
+		runInNewContext(`(() => {
+			class Fault extends Error { get [Symbol.toStringTag]() { return "Fault"; } }
+			return new Fault(${JSON.stringify(message)});
+		})()`);
+	const reparented = (message: string) =>
+		Object.setPrototypeOf(new TypeError(message), Object.prototype);
+	compare([
+		["tagged foreign errors", tagged("x"), tagged("x"), true],
+		["tagged foreign messages", tagged("x"), tagged("y"), false],
+		["reparented errors", reparented("x"), reparented("x"), true],
+		["reparented messages", reparented("x"), reparented("y"), false],
+	]);
+});
+
 it("isEqual and isEqualWith distinguish foreign content from identity", () => {
 	const foreign = runInNewContext(`({
 		record: { a: [1] }, date: new Date(5), error: new RangeError("x"),
