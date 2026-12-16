@@ -20,7 +20,7 @@ function siftUp<T>(
 	let pos = start;
 	while (pos > 0) {
 		const parent = Math.floor((pos - 1) / 2);
-		if (compareFn(heap[parent], item) <= 0) break;
+		if (!(compareFn(heap[parent], item) > 0)) break;
 		pos = parent;
 	}
 	let hole = start;
@@ -61,7 +61,7 @@ function siftDown<T>(
 		let child = pos * 2 + 1;
 		const right = child + 1;
 		if (right < end && compareFn(heap[child], heap[right]) > 0) child = right;
-		if (compareFn(heap[child], item) >= 0) break;
+		if (!(compareFn(heap[child], item) < 0)) break;
 		steps++;
 		pos = child;
 	}
@@ -79,11 +79,12 @@ function siftDown<T>(
 
 /**
  * A binary min-heap: `peek` and `pop` return the smallest item according to the comparator, so a
- * reversed comparator creates a max-heap. Iteration follows heap order, not sorted order. `has`
- * and `delete` use SameValueZero, like `Set`. If the comparator throws, the heap is left
- * unchanged: a `push` of several items then adds none of them. With the default comparator, items
- * are numbers, bigints or strings, checked as they enter: `NaN` throws `RangeError`, while `null`,
- * `undefined` and other values throw `TypeError`; pass a comparator to order them.
+ * reversed comparator creates a max-heap. Extraction order among ties is unspecified. Iteration
+ * follows heap order, not sorted order. `has` and `delete` use SameValueZero, like `Set`.
+ * If the comparator throws, the heap is left unchanged: a `push` of several items then adds none
+ * of them. With the default comparator, items are numbers, bigints or strings, checked as they
+ * enter: `NaN` throws `RangeError`, while `null`, `undefined` and other values throw `TypeError`;
+ * pass a comparator to order them.
  *
  * @example
  * ```ts
@@ -101,7 +102,8 @@ export class Heap<T> {
 	/**
 	 * Build a heap from `items` in linear time.
 	 * @param items Initial items, copied. `null` means none.
-	 * @param compareFn Comparator; the smallest item comes out first. Defaults to the primitive
+	 * @param compareFn Called as `compareFn(a, b)`. A negative result orders `a` first, a positive
+	 * result orders `b` first, and zero or numeric `NaN` means a tie. Defaults to the primitive
 	 * order (numbers, bigints and strings).
 	 * @throws {TypeError} when `items` is not iterable, `compareFn` is not a function, or the default
 	 * comparator cannot order an item.
@@ -200,9 +202,10 @@ export class Heap<T> {
 		if (index < end) {
 			const last = heap[end];
 			const parent = Math.floor((index - 1) / 2);
-			if (this.#compare(heap[parent], last) > 0)
-				siftUp(heap, index, last, this.#compare);
-			else siftDown(heap, index, end, last, this.#compare);
+			const compareFn = this.#compare;
+			if (compareFn(heap[parent], last) > 0)
+				siftUp(heap, index, last, compareFn);
+			else siftDown(heap, index, end, last, compareFn);
 		}
 		heap.pop();
 		return true;

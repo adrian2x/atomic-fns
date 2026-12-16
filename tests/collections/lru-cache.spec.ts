@@ -133,16 +133,33 @@ describe("LRUCache", () => {
 		expect([...cache.keys()]).toStrictEqual([2, 3, 1]);
 	});
 
-	it("forEach passes value, key and cache with thisArg, oldest first", () => {
-		const cache = new LRUCache<string, number>(3).set("a", 1).set("b", 2);
+	it("forEach visits the original pairs despite callback mutations", () => {
+		const cache = new LRUCache<string, number | undefined>(3)
+			.set("a", 1)
+			.set("b", undefined)
+			.set("c", 3);
 		cache.get("a");
-		const seen: unknown[] = [];
-		cache.forEach(function (this: unknown, value, key, c) {
-			seen.push([value, key, c === cache, this]);
-		}, "ctx");
-		expect(seen).toEqual([
-			[2, "b", true, "ctx"],
-			[1, "a", true, "ctx"],
+		const context = {};
+		const seen: [string, number | undefined][] = [];
+		cache.forEach(function (this: unknown, value, key, receiver) {
+			expect(this).toBe(context);
+			expect(receiver).toBe(cache);
+			seen.push([key, value]);
+			if (key === "b") {
+				receiver.set("c", 30);
+				receiver.delete("a");
+				receiver.set("d", 4);
+			}
+		}, context);
+		expect(seen).toStrictEqual([
+			["b", undefined],
+			["c", 3],
+			["a", 1],
+		]);
+		expect([...cache]).toStrictEqual([
+			["b", undefined],
+			["c", 30],
+			["d", 4],
 		]);
 		expect(() => cache.forEach(undefined as never)).toThrow(
 			new TypeError("callback must be a function"),
