@@ -115,7 +115,7 @@ export const cases = [
 		throws: "RangeError",
 	}),
 	row("removeRange", "comparison-error", 128, {
-		comparator: "reject-interior",
+		comparator: "reject-bounds",
 		range: "full",
 		throws: "TypeError",
 	}),
@@ -175,15 +175,13 @@ function fixture(entry, seed) {
 				return a - b;
 			};
 			break;
-		case "reject-interior": {
-			const interior = key(Math.floor(size / 2));
+		case "reject-bounds": {
+			const lower = key(-1);
 			const upper = key(size);
-			const failure = new TypeError(
-				"Cannot compare interior key to upper bound",
-			);
+			const failure = new TypeError("Cannot compare range bounds");
 			data.failure = failure;
 			compare = (a, b) => {
-				if ((a === interior && b === upper) || (a === upper && b === interior))
+				if ((a === lower && b === upper) || (a === upper && b === lower))
 					throw failure;
 				return a - b;
 			};
