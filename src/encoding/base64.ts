@@ -30,7 +30,7 @@ export interface FromBase64Options {
 
 /**
  * Base64 of a byte array, a buffer, or a string's UTF-8 bytes. Calls `toBase64` directly
- * on plain local `Uint8Array` instances and reads the byte range of other views from their properties.
+ * on plain local `Uint8Array` instances.
  * @param data A `Uint8Array` (or other typed array or `DataView`), an `ArrayBuffer`, or a string.
  * @param options `alphabet` and `omitPadding`.
  * @returns The base64 text.

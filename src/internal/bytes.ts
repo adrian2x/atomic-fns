@@ -6,6 +6,8 @@ import {
 	hasSlot,
 	typedArrayElementCount,
 	typedArrayName,
+	viewBuffer,
+	viewBytes,
 } from "./intrinsics.ts";
 
 const utf8 = new TextEncoder();
@@ -23,8 +25,7 @@ export function bufferBytes(
 	data: ArrayBuffer | SharedArrayBuffer | ArrayBufferView,
 ): Uint8Array {
 	if (ArrayBuffer.isView(data)) {
-		if (isPlainBytes(data)) return data;
-		return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+		return isPlainBytes(data) ? data : viewBytes(data);
 	}
 	checkBuffer(data);
 	return new Uint8Array(data);
@@ -55,7 +56,7 @@ export function digestSource(
 ): BufferSource {
 	if (typeof data === "string") return utf8.encode(data);
 	const bytes = bufferBytes(data);
-	if (hasSlot(bytes.buffer, "[object ArrayBuffer]"))
+	if (hasSlot(viewBuffer(bytes), "[object ArrayBuffer]"))
 		return bytes as Uint8Array<ArrayBuffer>;
 	// Copy only the visible bytes. A view's own slice method can alias shared memory.
 	return new Uint8Array(bytes);

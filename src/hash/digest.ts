@@ -14,7 +14,7 @@ export type DigestAlgorithm = "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512";
  * Cryptographic digest of `data` as a lowercase hex string, via `crypto.subtle.digest`. Strings are
  * hashed as UTF-8, replacing each lone surrogate with U+FFFD just as `TextEncoder` does, so
  * `'\uD800'` and `'\uDFFF'` produce the same hash. Bytes in shared memory are copied first, since
- * `crypto.subtle` does not accept them. Views must expose their original buffer and byte range.
+ * `crypto.subtle` does not accept them.
  * Rejects with `TypeError` in insecure browser contexts or for data that is neither a string nor
  * bytes. Error messages come from the runtime.
  * @param algorithm `'SHA-1'`, `'SHA-256'`, `'SHA-384'` or `'SHA-512'`.

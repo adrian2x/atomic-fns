@@ -117,6 +117,49 @@ it("encodes the bytes of a DataView with an own constructor property", () => {
 	expect(toBase64(view)).toBe("AP8=");
 });
 
+const withOwn = <T extends object>(view: T, key: string, value: unknown) =>
+	Object.defineProperty(view, key, { value });
+
+it.each<[string, () => Input]>([
+	[
+		"null-prototype Uint8Array",
+		() => Object.setPrototypeOf(new Uint8Array([0, 255]), null),
+	],
+	[
+		"null-prototype DataView",
+		() => Object.setPrototypeOf(new DataView(padded.buffer, 2, 2), null),
+	],
+	[
+		"DataView with a lying prototype",
+		() =>
+			Object.setPrototypeOf(new DataView(padded.buffer, 2, 2), {
+				buffer: new ArrayBuffer(5),
+				byteOffset: 0,
+				byteLength: 5,
+			}),
+	],
+	[
+		"DataView with an own byteOffset",
+		() => withOwn(new DataView(padded.buffer, 2, 2), "byteOffset", 0),
+	],
+	[
+		"DataView with an own byteLength",
+		() => withOwn(new DataView(padded.buffer, 2, 2), "byteLength", 3),
+	],
+	[
+		"Uint16Array with an own buffer",
+		() =>
+			withOwn(
+				new Uint16Array(padded.buffer, 2, 1),
+				"buffer",
+				new ArrayBuffer(5),
+			),
+	],
+])("toBase64 and toHex read the native byte range of a %s", (_, view) => {
+	expect(toBase64(view())).toBe("AP8=");
+	expect(toHex(view())).toBe("00ff");
+});
+
 it("encoders reject an object that only inherits from ArrayBuffer", () => {
 	const counterfeit = Object.create(ArrayBuffer.prototype) as ArrayBuffer;
 	expect(() => toHex(counterfeit)).toThrow(TypeError);
