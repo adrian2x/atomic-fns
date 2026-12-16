@@ -8,8 +8,9 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node: [24.22.3, 26.13.1, 26]
+        node: ['26.15.0', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -17,10 +18,22 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: ${{ matrix.node == '26' }}
           cache: ${{ github.event_name != 'release' && 'npm' || '' }}
           package-manager-cache: false
+      - name: Verify Node version
+        env:
+          COMPARISON: ${{ matrix.node == '26' && 'ge' || 'eq' }}
+        run: |
+          node -p 'process.versions.node' | {
+            read -r version
+            echo "Node $version"
+            [[ "$version" == 26.* ]]
+            dpkg --compare-versions "$version" "$COMPARISON" 26.15.0
+          }
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - run: node tests/scripts/runtime-smoke.mjs
   consumer:
     permissions:
       contents: read
@@ -47,31 +60,68 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node: [24.22.3, 26.13.1]
+        tier: [minimum, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version-file: .nvmrc
           cache: ${{ github.event_name != 'release' && 'npm' || '' }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: node tests/scripts/runtime-smoke.mjs
-      - name: Verify Deno 2.9.6
-        run: node_modules/.bin/deno run tests/scripts/runtime-smoke.mjs
-      - continue-on-error: true
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+      - name: Verify Deno 2.9.9
+        if: matrix.tier == 'minimum'
+        run: |
+          node_modules/.bin/deno --version
+          node_modules/.bin/deno eval 'if (Deno.version.deno !== "2.9.9") Deno.exit(1)'
+          node_modules/.bin/deno task smoke
+      - if: matrix.tier == 'latest'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
-          bun-version: latest
+          deno-version: latest
+      - name: Verify latest Deno
+        if: matrix.tier == 'latest'
+        run: |
+          deno eval 'console.log(Deno.version.deno)' | {
+            read -r version
+            echo "Deno $version"
+            dpkg --compare-versions "$version" ge 2.9.9
+          }
+          deno run tests/scripts/runtime-smoke.mjs
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: ${{ matrix.tier == 'minimum' && '1.4.5' || 'latest' }}
       - name: Verify Bun
-        continue-on-error: true
-        run: bun tests/scripts/runtime-smoke.mjs
+        env:
+          COMPARISON: ${{ matrix.tier == 'minimum' && 'eq' || 'ge' }}
+        run: |
+          bun --version | {
+            read -r version
+            echo "Bun $version"
+            dpkg --compare-versions "$version" "$COMPARISON" 1.4.5
+          }
+          bun tests/scripts/runtime-smoke.mjs
+  browser:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: ${{ github.event_name != 'release' && 'npm' || '' }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
       - name: Verify browser and worker runtimes
-        continue-on-error: true
         working-directory: tests/scripts/browser-smoke
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --omit=optional
@@ -87,7 +137,7 @@ jobs:
           persist-credentials: false
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
-          deno-version: 2.9.6
+          deno-version: 2.9.9
       - run: npm run jsr
   workflows:
     permissions:

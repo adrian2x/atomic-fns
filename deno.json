@@ -19,5 +19,11 @@
 	},
 	"publish": {
 		"include": ["LICENSE", "README.md", "src/**/*.ts"]
+	},
+	"tasks": {
+		"smoke": {
+			"description": "Check the build on Deno 2.9.9 and newer",
+			"command": "deno run tests/scripts/runtime-smoke.mjs"
+		}
 	}
 }

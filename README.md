@@ -26,8 +26,12 @@ Every export is available from both the root and its area subpath. The [API
 design](https://github.com/adrian2x/atomic-fns/blob/main/docs/design.md) covers the full API and its
 rules.
 
-The package uses no Node APIs. It supports Node `^24.22.3 || >=26.13.1`, Deno, Bun, browsers at
-Baseline and workers. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
+For security fixes, 2.2 raises the runtime minimums to Node `>=26.15.0`,
+Deno 2.9.9 or later and Bun 1.4.5 or later. This ends support for Node 24. Browser pages and workers
+need Baseline Newly available features through December 15, 2026. Shared memory requires cross-origin
+isolation. In browsers, `digest()` requires a secure context, while `uuid()` works on ordinary HTTP pages.
+
+The package uses no Node APIs. Published types support TypeScript 6.0 and later. The `1.x` line lives on the
 [`1.x` branch](https://github.com/adrian2x/atomic-fns/tree/1.x).
 
 ## Collections and objects
@@ -328,8 +332,7 @@ isError(new TypeError("Invalid invoice")); // true, including errors from anothe
 isNil(undefined); // true
 ```
 
-`isError` uses `Error.isError` when available. Its object-tag fallback can accept a spoofed error
-tag and misses `DOMException`.
+Object-tag checks in `isError` can accept a spoofed error tag and miss `DOMException`.
 
 ## Sorted collections and other data structures
 
@@ -669,15 +672,13 @@ first < second; // true
 It advances the timestamp by one millisecond when the sequence fills. A timestamp above the
 48-bit limit of `2 ** 48 - 1` milliseconds throws `RangeError` before updating the ordering state.
 
-`uuid` uses `crypto.randomUUID` when available and falls back to `crypto.getRandomValues` in
-insecure contexts. The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
+The UUID helpers throw `TypeError` when the required Web Crypto API is missing.
 
 ### Encode bytes and UTF-8 strings
 
 `atomic-fns/encoding` provides base64, base64url and hex conversions. The encoders accept
 buffers, views and UTF-8 strings. The decoders return bytes and throw a SyntaxError for malformed
-text. Each helper uses the native Uint8Array codec where available and a portable fallback
-elsewhere.
+text.
 
 ```ts
 import { fromBase64, fromHex, toBase64, toHex } from "atomic-fns/encoding";
@@ -841,7 +842,7 @@ or [find examples for using the library](https://raw.githubusercontent.com/adria
 ## Development
 
 ```sh
-npm install
+npm ci --ignore-scripts
 npm run check
 ```
 
@@ -852,9 +853,10 @@ npm run check
 checks, `publint`, Are the Types Wrong? (`attw`), `deno doc --lint`, rendered example coverage
 and a JSR dry run.
 
-CI runs the full check on Node 24.22.3, Node 26.13.1 and the latest Node 26. The packed consumer
-runs on TypeScript 6.0.3 and 7.0.2. Runtime smoke checks also cover Deno 2.9.6, Bun, and browser
-pages and workers in Chromium, Firefox and WebKit.
+Develop on Node 26.15.0. CI runs the full check and runtime smoke tests on that version and the
+latest Node 26 release. It checks the packed consumer with TypeScript 6.0.3 and 7.0.2. Required
+smoke tests cover Deno 2.9.9, Bun 1.4.5 and their latest releases. Chromium, Firefox and WebKit
+run the tests in pages and dedicated workers with and without cross-origin isolation.
 
 ## License
 

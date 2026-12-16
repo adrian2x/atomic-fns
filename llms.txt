@@ -5,7 +5,7 @@
 ## Install and import
 
 - [npm and JSR setup](https://github.com/adrian2x/atomic-fns/blob/main/README.md#install-and-import): Install with `npm install atomic-fns` or follow the JSR setup to use `import { groupBy } from "atomic-fns"`.
-- [Runtime support](https://unpkg.com/atomic-fns/package.json): Check `engines.node` for the latest npm release and the README installation section for other runtimes and TypeScript.
+- [Runtime support](https://unpkg.com/atomic-fns/package.json): Check `engines` for Node, Deno and Bun in the latest npm release and the [README](https://github.com/adrian2x/atomic-fns/blob/main/README.md#install-and-import) for browser and TypeScript support.
 
 ## API reference
 
