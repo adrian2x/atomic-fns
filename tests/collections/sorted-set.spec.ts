@@ -1,8 +1,52 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { SortedSet } from "../../src/collections/index.ts";
 import { undefinedLast } from "../undefinedLast.ts";
 
+function checkSetTypes() {
+	const set = new SortedSet([3, 1, 2]);
+	expectTypeOf(set).toEqualTypeOf<SortedSet<number>>();
+	expectTypeOf(set.clone().add(4)).toEqualTypeOf<SortedSet<number>>();
+	expectTypeOf(set.first()).toEqualTypeOf<number | undefined>();
+	expectTypeOf(set.values()).toEqualTypeOf<IteratorObject<number>>();
+	expectTypeOf(set.entries()).toEqualTypeOf<IteratorObject<[number, number]>>();
+	expectTypeOf(set.valuesBetween(1, 3, { limit: 1 })).toEqualTypeOf<number[]>();
+	expectTypeOf(set.has(2)).toEqualTypeOf<boolean>();
+	expectTypeOf(set.removeRange(1, 3)).toEqualTypeOf<number>();
+}
+void checkSetTypes;
+
 describe("SortedSet", () => {
+	it("constructs from iterable value sources in sorted order", () => {
+		const sources: [
+			string,
+			Iterable<number> | string | null | undefined,
+			number[],
+		][] = [
+			["undefined", undefined, []],
+			["null", null, []],
+			["empty array", [], []],
+			["empty string", "", []],
+			["unsorted array", [5, 4, 3, 1, 2], [1, 2, 3, 4, 5]],
+			["Set", new Set([2, 1]), [1, 2]],
+			["typed array", new Uint8Array([2, 1]), [1, 2]],
+			[
+				"generator",
+				(function* () {
+					yield 2;
+					yield 1;
+				})(),
+				[1, 2],
+			],
+		];
+		for (const [label, values, expected] of sources) {
+			const set = new SortedSet<number | string>(values);
+			expect(set.size, label).toBe(expected.length);
+			expect([...set], label).toEqual(expected);
+		}
+		expect([...new SortedSet("ba")]).toEqual(["a", "b"]);
+		expect([...new SortedSet("😀a")]).toEqual(["a", "😀"]);
+	});
+
 	it("isolates writes to a set and its clone", () => {
 		const original = new SortedSet([1, 2]);
 		const copy = original.clone();
@@ -51,6 +95,7 @@ describe("SortedSet", () => {
 		expect(set.removeRange(3, 3, { inclusiveEnd: 1 as never })).toBe(0);
 		expect(() => set.removeRange(NaN, 3)).toThrow(RangeError);
 		expect(() => set.removeRange(1, 3, null as never)).toThrow(TypeError);
+		expect(() => set.removeRange(1, 3, true as never)).toThrow(TypeError);
 	});
 
 	it("removes nothing when the bounds are reversed", () => {
@@ -70,7 +115,7 @@ describe("SortedSet", () => {
 	it("rolls back range removal after a comparison fails mid-delete", () => {
 		let removing = false;
 		const set: SortedSet<number> = new SortedSet<number>([1, 2, 3], (a, b) => {
-			if (removing && set.size === 2) throw new Error("comparison failed");
+			if (removing && a === 3 && b === 1) throw new Error("comparison failed");
 			return a - b;
 		});
 		removing = true;
@@ -100,11 +145,39 @@ describe("SortedSet", () => {
 		expect(s.valuesBetween(1, 2, { limit: 0 })).toEqual([]);
 	});
 
-	it("validates empty default-order probes", () => {
+	it("rejects invalid valuesBetween options, limits and bounds", () => {
+		const s = new SortedSet([10, 20, 30]);
+		for (const limit of [-1, 1.5, NaN])
+			expect(() => s.valuesBetween(10, 30, { limit })).toThrow(RangeError);
+		for (const limit of ["1", null, 3n])
+			expect(() => s.valuesBetween(10, 30, { limit: limit as never })).toThrow(
+				TypeError,
+			);
+		expect(() => s.valuesBetween(10, 30, null as never)).toThrow(TypeError);
+		expect(() => s.valuesBetween(10, 30, true as never)).toThrow(TypeError);
+		expect(() => s.valuesBetween(NaN, 30)).toThrow(RangeError);
+		expect(() => s.valuesBetween(10, null as never)).toThrow(TypeError);
+		expect([...s]).toEqual([10, 20, 30]);
+	});
+
+	it("validates default-order probes on an empty set", () => {
 		const s = new SortedSet<unknown>();
-		expect(() => s.has(NaN)).toThrow(RangeError);
-		expect(() => s.rank(NaN)).toThrow(RangeError);
-		expect(() => s.has(null)).toThrow(TypeError);
+		for (const probe of [
+			s.has,
+			s.delete,
+			s.rank,
+			s.lower,
+			s.higher,
+			s.floor,
+			s.ceiling,
+		]) {
+			expect(() => probe.call(s, NaN)).toThrow(RangeError);
+			for (const invalid of [null, undefined, true, {}, Symbol("s")])
+				expect(() => probe.call(s, invalid)).toThrow(TypeError);
+		}
+		expect(() => s.add(NaN)).toThrow(RangeError);
+		expect(() => s.add(null)).toThrow(TypeError);
+		expect(s.size).toBe(0);
 	});
 
 	it("validates empty custom-order probes", () => {
@@ -121,8 +194,9 @@ describe("SortedSet", () => {
 			"higher",
 			"floor",
 			"ceiling",
+			"add",
 		] as const) {
-			expect(() => custom[method]({})).toThrow(rejected);
+			expect(() => custom[method]({} as never)).toThrow(rejected);
 		}
 		expect(custom.has(1)).toBe(false);
 		expect(custom.rank(1)).toBe(0);
@@ -139,12 +213,6 @@ describe("SortedSet", () => {
 		expect([...s]).toEqual([]);
 		expect(s.first()).toBeUndefined();
 		expect(s.last()).toBeUndefined();
-	});
-
-	it("initialized values stay ordered", () => {
-		const s = new SortedSet([5, 4, 3, 1, 2]);
-		expect(s.size).toBe(5);
-		expect([...s.values()]).toEqual([1, 2, 3, 4, 5]);
 	});
 
 	it("add, delete and clear keep size, membership, first and last in step", () => {
@@ -188,9 +256,29 @@ describe("SortedSet", () => {
 		expect([...new SortedSet<number>().valuesDescending()]).toEqual([]);
 	});
 
-	it("the default comparator rejects null and NaN", () => {
-		expect(() => new SortedSet<number | null>([1, null])).toThrow(TypeError);
-		expect(() => new SortedSet([1, Number.NaN])).toThrow(RangeError);
+	it("the default comparator rejects invalid value types", () => {
+		const cases: [unknown, typeof TypeError | typeof RangeError][] = [
+			[NaN, RangeError],
+			[null, TypeError],
+			[undefined, TypeError],
+			[true, TypeError],
+			[false, TypeError],
+			[Symbol("s"), TypeError],
+			[{}, TypeError],
+			[[], TypeError],
+			[new Date(0), TypeError],
+			[/x/, TypeError],
+			[new Map(), TypeError],
+			[() => 1, TypeError],
+		];
+		for (const [value, error] of cases) {
+			expect(() => new SortedSet<unknown>([value])).toThrow(error);
+			const s = new SortedSet<unknown>();
+			expect(() => s.add(value)).toThrow(error);
+			expect(s.size).toBe(0);
+		}
+		expect(() => new SortedSet<number | string>([1, "1"])).toThrow(TypeError);
+		expect([...new SortedSet<number | bigint>([1n, 1])]).toEqual([1n]);
 	});
 
 	it("an undefined value needs a comparator that orders it", () => {
@@ -216,13 +304,19 @@ describe("SortedSet", () => {
 		}
 	});
 
-	it("treats only null and undefined as no values, as native Set does", () => {
-		expect(new SortedSet<number>(null).size).toBe(0);
-		expect(new SortedSet("").size).toBe(0);
-		for (const notIterable of [0, false, { length: 1 }]) {
-			expect(() => new SortedSet(notIterable as never)).toThrow(
-				"expected an iterable",
-			);
+	it("rejects non-iterable non-nullish values as native Set does", () => {
+		for (const notIterable of [
+			0,
+			false,
+			true,
+			1n,
+			Symbol("s"),
+			{ length: 1 },
+			{},
+			() => 1,
+			new Date(0),
+		]) {
+			expect(() => new SortedSet(notIterable as never)).toThrow(TypeError);
 		}
 	});
 
@@ -240,10 +334,7 @@ describe("SortedSet", () => {
 			20, 30, 40,
 		]);
 		expect(s.valuesBetween(20, 40, { limit: 1 })).toEqual([20]);
-		expect(() => s.valuesBetween(20, 40, { limit: "1" as never })).toThrow(
-			TypeError,
-		);
-		expect(() => s.valuesBetween(20, 40, { limit: -1 })).toThrow(RangeError);
+		expect(s.valuesBetween(40, 20)).toEqual([]);
 	});
 
 	it("keeps the first of two values the comparator calls equal", () => {
@@ -283,6 +374,7 @@ describe("SortedSet", () => {
 		]);
 		expect(new Set(s)).toEqual(new Set(["a", "b"]));
 		expect(Object.prototype.toString.call(s)).toBe("[object SortedSet]");
+		expect(() => s.forEach(null as never)).toThrow(TypeError);
 	});
 
 	it("reads an array through its own Symbol.iterator", () => {
