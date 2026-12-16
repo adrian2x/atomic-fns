@@ -843,8 +843,7 @@ describe("debounce and throttle signal", () => {
 					return x;
 				},
 				40,
-				{ leading: false },
-				controller.signal,
+				{ leading: false, signal: controller.signal },
 			);
 			wrapped(1);
 			expect(wrapped.pending()).toBe(true);
@@ -861,12 +860,10 @@ describe("debounce and throttle signal", () => {
 
 	it.each(wrappers)("%s keeps the last result after abort", (_, wrap) => {
 		const controller = new AbortController();
-		const wrapped = wrap(
-			(x: number) => x * 10,
-			40,
-			{ leading: true },
-			controller.signal,
-		);
+		const wrapped = wrap((x: number) => x * 10, 40, {
+			leading: true,
+			signal: controller.signal,
+		});
 		expect(wrapped(1)).toBe(10);
 		controller.abort();
 		expect(wrapped(2)).toBe(10);
@@ -875,7 +872,7 @@ describe("debounce and throttle signal", () => {
 
 	it.each(wrappers)("%s never runs with a pre-aborted signal", (_, wrap) => {
 		const fn = vi.fn((x: number) => x);
-		const wrapped = wrap(fn, 0, { leading: true }, AbortSignal.abort());
+		const wrapped = wrap(fn, 0, { leading: true, signal: AbortSignal.abort() });
 		expect(wrapped(1)).toBeUndefined();
 		expect(wrapped.pending()).toBe(false);
 		expect(vi.getTimerCount()).toBe(0);
@@ -887,7 +884,7 @@ describe("debounce and throttle signal", () => {
 		"%s without a signal keeps working after cancel",
 		(_, wrap) => {
 			const fn = vi.fn((x: number) => x);
-			const wrapped = wrap(fn, 40, { leading: false }, undefined);
+			const wrapped = wrap(fn, 40, { leading: false, signal: undefined });
 			wrapped(1);
 			wrapped.cancel();
 			wrapped(2);
@@ -905,8 +902,7 @@ describe("debounce and throttle signal", () => {
 					seen.push(this.value);
 				},
 				40,
-				{ leading: false },
-				new AbortController().signal,
+				{ leading: false, signal: new AbortController().signal },
 			),
 		};
 		target.run();
@@ -914,10 +910,37 @@ describe("debounce and throttle signal", () => {
 		expect(seen).toStrictEqual([7]);
 	});
 
-	it.each(wrappers)("%s old arity ignores extra option fields", (_, wrap) => {
+	it.each(wrappers)("%s keeps .length at 3", (_, wrap) => {
+		expect(wrap.length).toBe(3);
+	});
+
+	it.each(wrappers)("%s reads the signal from options", (_, wrap) => {
 		const fn = vi.fn((x: number) => x);
 		const options = { leading: false, signal: AbortSignal.abort(), extra: 1 };
 		const wrapped = wrap(fn, 40, options);
+		wrapped(1);
+		vi.advanceTimersByTime(40);
+		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it.each(wrappers)(
+		"%s ignores a fourth argument, including null",
+		(_, wrap) => {
+			const fn = vi.fn((x: number) => x);
+			const call = wrap as (...args: unknown[]) => Debounced<typeof fn>;
+			for (const extra of [AbortSignal.abort(), null, 1]) {
+				const wrapped = call(fn, 40, { leading: false }, extra);
+				wrapped(1);
+				vi.advanceTimersByTime(40);
+			}
+			expect(fn.mock.calls).toStrictEqual([[1], [1], [1]]);
+		},
+	);
+
+	it.each(wrappers)("%s treats a null signal as absent", (_, wrap) => {
+		const fn = vi.fn((x: number) => x);
+		const options = { signal: null } as unknown as DebounceOptions;
+		const wrapped = wrap(fn, 40, { leading: false, ...options });
 		wrapped(1);
 		vi.advanceTimersByTime(40);
 		expect(fn.mock.calls).toStrictEqual([[1]]);
@@ -928,7 +951,7 @@ describe("debounce and throttle signal", () => {
 		(_, wrap) => {
 			const nop = (): undefined => undefined;
 			const fake = { aborted: false } as unknown as AbortSignal;
-			expect(() => wrap(nop, 40, {}, fake)).toThrowError(
+			expect(() => wrap(nop, 40, { signal: fake })).toThrowError(
 				new TypeError("signal must be an AbortSignal"),
 			);
 		},
@@ -942,7 +965,10 @@ describe("debounce and throttle signal", () => {
 			controller.signal.addEventListener("abort", (event) => {
 				event.stopImmediatePropagation();
 			});
-			const wrapped = wrap(fn, 40, { leading: false }, controller.signal);
+			const wrapped = wrap(fn, 40, {
+				leading: false,
+				signal: controller.signal,
+			});
 			wrapped(1);
 			controller.abort();
 			expect(wrapped.pending()).toBe(false);
@@ -961,7 +987,10 @@ describe("debounce and throttle signal", () => {
 			controller.signal.addEventListener("abort", () => {
 				inListener.push(wrapped.pending(), wrapped.flush());
 			});
-			const wrapped = wrap(fn, 40, { leading: false }, controller.signal);
+			const wrapped = wrap(fn, 40, {
+				leading: false,
+				signal: controller.signal,
+			});
 			wrapped(1);
 			controller.abort();
 			expect(inListener).toStrictEqual([false, undefined]);
@@ -976,12 +1005,10 @@ describe("debounce and throttle signal", () => {
 			const add = vi.spyOn(EventTarget.prototype, "addEventListener");
 			const remove = vi.spyOn(EventTarget.prototype, "removeEventListener");
 			try {
-				const wrapped = wrap(
-					(x: number) => x,
-					40,
-					{ leading: false },
-					new AbortController().signal,
-				);
+				const wrapped = wrap((x: number) => x, 40, {
+					leading: false,
+					signal: new AbortController().signal,
+				});
 				expect(add).not.toHaveBeenCalled();
 				wrapped(1);
 				expect(add).toHaveBeenCalledTimes(1);
@@ -1002,26 +1029,26 @@ describe("debounce and throttle signal", () => {
 		"%s rejects an object that only inherits from AbortSignal",
 		(_, wrap) => {
 			const fake = Object.create(AbortSignal.prototype) as AbortSignal;
-			expect(() => wrap((): undefined => undefined, 40, {}, fake)).toThrowError(
-				new TypeError("signal must be an AbortSignal"),
-			);
+			expect(() =>
+				wrap((): undefined => undefined, 40, { signal: fake }),
+			).toThrowError(new TypeError("signal must be an AbortSignal"));
 		},
 	);
 
-	it("types keep the old arity and options and add the signal arity", () => {
+	it("types keep the 2.1 arity and add the signal option", () => {
 		const nop = (x: number): string => String(x);
 		expectTypeOf(debounce(nop)).toEqualTypeOf<Debounced<typeof nop>>();
 		expectTypeOf(
-			debounce(nop, 1, { maxWait: 2 }, new AbortController().signal),
+			debounce(nop, 1, { maxWait: 2, signal: new AbortController().signal }),
 		).toEqualTypeOf<Debounced<typeof nop>>();
 		expectTypeOf(
-			throttle(nop, 1, undefined, new AbortController().signal),
+			throttle(nop, 1, { signal: new AbortController().signal }),
 		).toEqualTypeOf<Debounced<typeof nop>>();
 		expectTypeOf<keyof DebounceOptions>().toEqualTypeOf<
-			"leading" | "trailing" | "maxWait"
+			"leading" | "trailing" | "maxWait" | "signal"
 		>();
 		expectTypeOf<keyof ThrottleOptions>().toEqualTypeOf<
-			"leading" | "trailing"
+			"leading" | "trailing" | "signal"
 		>();
 		expectTypeOf<Parameters<typeof debounce>>().toEqualTypeOf<
 			[
