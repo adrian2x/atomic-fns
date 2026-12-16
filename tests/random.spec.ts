@@ -11,6 +11,17 @@ import { sparse } from "./sparse.ts";
 const LAST_DRAW = 1 - 2 ** -53;
 const fixed = (draw: number) => () => draw;
 
+// Mulberry32: a seeded source with 32-bit precision.
+const seeded = (seed: number) => {
+	let state = seed;
+	return () => {
+		state = (state + 0x6d2b79f5) | 0;
+		let t = Math.imul(state ^ (state >>> 15), 1 | state);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+	};
+};
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -19,7 +30,7 @@ describe("randomInt", () => {
 	it("reaches both ends of the inclusive range", () => {
 		expect(randomInt(1, 6, { random: fixed(0) })).toBe(1);
 		expect(randomInt(1, 6, { random: fixed(0.5) })).toBe(4);
-		expect(randomInt(1, 6, { random: fixed(LAST_DRAW) })).toBe(6);
+		expect(randomInt(1, 6, { random: fixed(0.99) })).toBe(6);
 		expect(randomInt(3, 3)).toBe(3);
 	});
 
@@ -35,16 +46,23 @@ describe("randomInt", () => {
 		).toBe(Number.MIN_SAFE_INTEGER);
 	});
 
-	it("retries rejected draws and returns max after 64 rejected candidates", () => {
+	it("retries rejected draws and throws after 64 rejected candidates", () => {
 		const retry = vi.fn(fixed(0)).mockReturnValueOnce(LAST_DRAW);
 		expect(randomInt(0, 2, { random: retry })).toBe(0);
+		const error = new RangeError(
+			"Failed to draw an integer after 64 rejected candidates",
+		);
 		const rejected = vi.fn(fixed(LAST_DRAW));
-		expect(randomInt(0, 2, { random: rejected })).toBe(2);
+		expect(() => randomInt(0, 2, { random: rejected })).toThrow(error);
 		expect(rejected).toHaveBeenCalledTimes(64);
-		const max = Number.MAX_SAFE_INTEGER - 1;
-		expect(
-			randomInt(Number.MIN_SAFE_INTEGER, max, { random: fixed(LAST_DRAW) }),
-		).toBe(max);
+		expect(() =>
+			randomInt(Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER - 1, {
+				random: fixed(LAST_DRAW),
+			}),
+		).toThrow(error);
+		expect(() => sample([1, 2, 3], { random: fixed(LAST_DRAW) })).toThrow(
+			error,
+		);
 	});
 
 	it("uses Math.random by default", () => {
@@ -108,7 +126,7 @@ describe("random", () => {
 	it("returns integers with both bounds included, as lodash does", () => {
 		expect(random({ random: fixed(LAST_DRAW) })).toBe(1);
 		expect(random({ random: fixed(0) })).toBe(0);
-		expect(random(5, { random: fixed(LAST_DRAW) })).toBe(5);
+		expect(random(5, { random: fixed(0.99) })).toBe(5);
 		expect(random(2, 4, { random: fixed(0.5) })).toBe(3);
 	});
 
@@ -217,7 +235,7 @@ describe("sample", () => {
 
 	it("draws one value, or undefined when there are none", () => {
 		expect(sample([1, 2, 3], { random: fixed(0) })).toBe(1);
-		expect(sample([1, 2, 3], { random: fixed(LAST_DRAW) })).toBe(3);
+		expect(sample([1, 2, 3], { random: fixed(0.99) })).toBe(3);
 		expect(sample("ab", { random: fixed(0.5) })).toBe("b");
 		expect(sample([])).toBeUndefined();
 		expect(sample({})).toBeUndefined();
@@ -257,14 +275,7 @@ describe("sampleSize", () => {
 	});
 
 	it("keeps seeded draws from dense arrays unchanged", () => {
-		// Mulberry32 with the original seed and 32-bit precision.
-		let state = 17;
-		const random = () => {
-			state = (state + 0x6d2b79f5) | 0;
-			let t = Math.imul(state ^ (state >>> 15), 1 | state);
-			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-			return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-		};
+		const random = seeded(17);
 		const source = [10, 20, 30, 40, 50];
 
 		expect([
@@ -329,6 +340,64 @@ describe("sampleSize", () => {
 				new RangeError("n must be a non-negative safe integer"),
 			);
 		}
+	});
+});
+
+describe("sampling distribution", () => {
+	it("gives every permutation of three values an even share", () => {
+		const random = seeded(3);
+		const counts = new Map<string, number>();
+		for (let round = 0; round < 600; round++) {
+			const key = shuffle([0, 1, 2], { random }).join("");
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+
+		expect(counts.size).toBe(6);
+		for (const count of counts.values()) {
+			expect(count).toBeGreaterThan(70);
+			expect(count).toBeLessThan(130);
+		}
+	});
+
+	it("selects every position evenly for single and partial samples", () => {
+		const random = seeded(5);
+		const single = [0, 0, 0, 0, 0];
+		const partial = [0, 0, 0, 0, 0];
+		for (let round = 0; round < 500; round++) {
+			single[sample([0, 1, 2, 3, 4], { random }) as number]++;
+			for (const value of sampleSize([0, 1, 2, 3, 4], 2, { random }))
+				partial[value]++;
+		}
+
+		for (const count of single) {
+			expect(count).toBeGreaterThan(70);
+			expect(count).toBeLessThan(130);
+		}
+		for (const count of partial) {
+			expect(count).toBeGreaterThan(160);
+			expect(count).toBeLessThan(240);
+		}
+	});
+
+	it.each([1, 4, 5, 6, 8])(
+		"draws the same seeded values from an array and its iterator for n = %i",
+		(n) => {
+			const values = [10, 20, 30, 40, 50, 60, 70, 80, 90];
+			const fromArray = sampleSize(values, n, { random: seeded(11) });
+			const fromIterator = sampleSize(values.values(), n, {
+				random: seeded(11),
+			});
+
+			expect(fromArray).toStrictEqual(fromIterator);
+			expect(new Set(fromArray).size).toBe(n);
+		},
+	);
+
+	it("keeps undefined values at present positions", () => {
+		expect(
+			sampleSize([undefined, 1, undefined], 3, { random: fixed(0) }),
+		).toStrictEqual([undefined, 1, undefined]);
+		expect(sample([undefined, 1], { random: fixed(0) })).toBeUndefined();
 	});
 });
 

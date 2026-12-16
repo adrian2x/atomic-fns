@@ -17,6 +17,15 @@ function splitLast<T, F>(
 	return [rest.slice(0, -1) as Iterable<T>[], fn as F];
 }
 
+// The types say Iterable, but xor and xorBy also accept array-likes without an iterator at runtime.
+function iterableOf<T>(input: Iterable<T>): Iterable<T> {
+	return typeof (input as { [Symbol.iterator]?: unknown } | null | undefined)?.[
+		Symbol.iterator
+	] === "function"
+		? input
+		: Array.from(input as unknown as ArrayLike<T>);
+}
+
 function keepFirstByKey<T>(
 	lists: Iterable<Iterable<T>>,
 	keyOf: (value: T) => unknown,
@@ -264,18 +273,23 @@ export function xorBy<T>(
 	...rest: [...arrays: Iterable<T>[], keyOf: (value: T) => unknown]
 ): T[] {
 	const [arrays, keyOf] = splitLast<T, KeyOf<T>>(rest, "a key function");
-	const lists = arrays.map((array) =>
-		Array.from(array, (value) => [value, keyOf(value)] as const),
-	);
-	const keyOfPair = ([, key]: readonly [T, unknown]) => key;
-	const holderCount = new Map<unknown, number>();
-	for (const list of lists) {
-		for (const key of keySet(list, keyOfPair))
-			holderCount.set(key, (holderCount.get(key) ?? 0) + 1);
+	const firstByKey = new Map<
+		unknown,
+		{ arrayIndex: number; value: T } | null
+	>();
+	for (let arrayIndex = 0; arrayIndex < arrays.length; arrayIndex++) {
+		for (const value of iterableOf(arrays[arrayIndex])) {
+			const key = keyOf(value);
+			const first = firstByKey.get(key);
+			if (first === undefined) firstByKey.set(key, { arrayIndex, value });
+			// null keeps an excluded key so a later array cannot reintroduce it.
+			else if (first !== null && first.arrayIndex !== arrayIndex)
+				firstByKey.set(key, null);
+		}
 	}
-	return keepFirstByKey(
-		lists,
-		keyOfPair,
-		(key) => holderCount.get(key) === 1,
-	).map(([value]) => value);
+	const out: T[] = [];
+	for (const first of firstByKey.values()) {
+		if (first !== null) out.push(first.value);
+	}
+	return out;
 }

@@ -310,6 +310,71 @@ describe("xor", () => {
 		expect(xorBy([2.1, 1.2], [2.3, 3.4], floor)).toEqual([1.2, 3.4]);
 		expect(calls).toBe(4);
 	});
+
+	it("keeps first-appearance order and excludes keys shared by later arrays", () => {
+		expect(xor([3, 1, 3], [2, 1], [4, 2, 5])).toEqual([3, 4, 5]);
+		expect(xor([Number.NaN, 0], [-0], [Number.NaN])).toEqual([]);
+		expect(xorBy([1.5, 2.5], [1.9], [2.1, 3.3], Math.floor)).toEqual([3.3]);
+		expect(xor()).toEqual([]);
+	});
+
+	it("projects each value once in input order and keeps the first value per key", () => {
+		const visited: number[] = [];
+		const result = xorBy(
+			Object.freeze([2.1, 1.2, 1.7, 3.1]),
+			new Set([3.8, 4.2, 2.3]),
+			[2.9, 5.2].values(),
+			(value: number) => {
+				visited.push(value);
+				return Math.floor(value);
+			},
+		);
+		expect(result).toStrictEqual([1.2, 4.2, 5.2]);
+		expect(visited).toStrictEqual([
+			2.1, 1.2, 1.7, 3.1, 3.8, 4.2, 2.3, 2.9, 5.2,
+		]);
+		const first = { name: "a" };
+		const byName = xorBy([first, { name: "a" }], (value) => value.name);
+		expect(byName).toStrictEqual([first]);
+		expect(byName[0]).toBe(first);
+		expect(xor(sparse(2, { 1: 1 }), [1])).toStrictEqual([undefined]);
+	});
+
+	it("counts repeated inputs by position", () => {
+		const repeated = [NaN, 1];
+		expect(xor([-0, 0, NaN], repeated, repeated)).toEqual([-0]);
+		expect(xor([NaN, NaN])).toEqual([NaN]);
+		function* values() {
+			yield 1;
+			yield 2;
+			yield 1;
+		}
+		const input = values();
+		expect(xor(input, [2, 3], input)).toEqual([1, 3]);
+	});
+
+	it("closes a generator when the key function throws", () => {
+		let closed = false;
+		function* values() {
+			try {
+				yield 1;
+				yield 2;
+			} finally {
+				closed = true;
+			}
+		}
+		const error = new Error("key failed");
+		expect(() =>
+			xorBy(values(), () => {
+				throw error;
+			}),
+		).toThrow(error);
+		expect(closed).toBe(true);
+	});
+
+	it("still accepts array-likes without an iterator", () => {
+		expect(xor({ length: 2, 0: 1, 1: 2 } as never, [2, 3])).toEqual([1, 3]);
+	});
 });
 
 describe("the By and With forms", () => {

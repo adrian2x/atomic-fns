@@ -87,7 +87,7 @@ When cancelled, `retry` rejects with the abort reason after an in-flight attempt
 
 `random(min?, max?, { float })`, `randomInt(min, max)`, `sample`, `sampleSize` and `shuffle`. These helpers use `Math.random` unless given `{ random }`.
 
-The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampling over an inclusive range of safe integers. After 64 rejected draws it returns the upper bound, introducing bias toward that bound even with a uniform source.
+The random source returns numbers in `[0, 1)`. `randomInt` uses rejection sampling over an inclusive range of safe integers. After 64 rejected candidates it throws a `RangeError` instead of returning a biased value; `random` in integer mode, `sample`, `sampleSize` and `shuffle` share this sampler.
 
 ### `atomic-fns/hash`
 
