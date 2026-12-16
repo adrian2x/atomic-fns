@@ -188,9 +188,15 @@ function viewsEqual(
 	if (length !== typedArrayElementCount(b)) return false;
 	const left = a as TypedView;
 	const right = b as TypedView;
-	if (session.customizer !== undefined) {
+	const customizer = session.customizer;
+	if (customizer !== undefined) {
 		for (let i = 0; i < length; i++) {
-			if (!equalValues(left[i], right[i], i, session)) return false;
+			const x = left[i];
+			const y = right[i];
+			const answer = customizer(x, y, i);
+			if (answer !== undefined) {
+				if (!answer) return false;
+			} else if (x !== y && !(x !== x && y !== y)) return false;
 		}
 		return true;
 	}
