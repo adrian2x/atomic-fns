@@ -28,6 +28,8 @@ interface WalkState {
 	readonly pairs: WeakMap<object, WeakSet<object>>;
 	/** Shared across all source arguments in a single call. */
 	readonly budget: RevisitBudget;
+	/** Whether an existing-child descent rebinds the active source path. */
+	readonly preserveExisting: boolean;
 }
 
 /** Marks the pair as walked and returns true if it was already marked. */
@@ -67,7 +69,8 @@ function walkInto(
 	state.budget.note(s, keys.length);
 	enterDepth();
 	const previous = state.copies.get(s);
-	if (previous === undefined) state.copies.set(s, t);
+	const ownsBinding = previous === undefined || state.preserveExisting;
+	if (ownsBinding) state.copies.set(s, t);
 	try {
 		if (Array.isArray(s)) {
 			assertNotHugeSparse(s);
@@ -79,7 +82,10 @@ function walkInto(
 		}
 		for (const key of keys) writeEntry(t, s, key, state);
 	} finally {
-		if (previous === undefined) state.copies.delete(s);
+		if (ownsBinding) {
+			if (previous === undefined) state.copies.delete(s);
+			else state.copies.set(s, previous);
+		}
 		exitDepth();
 	}
 }
@@ -112,6 +118,12 @@ function isReadOnly(desc: PropertyDescriptor | undefined): boolean {
 	);
 }
 
+function writeValue(target: object, key: PropertyKey, value: unknown): void {
+	if (typeof key === "symbol" && Object.hasOwn(target, key))
+		(target as Record<symbol, unknown>)[key] = value;
+	else writeKey(target, key, value);
+}
+
 function mergeKey(
 	t: object,
 	s: object,
@@ -137,7 +149,7 @@ function mergeKey(
 	if (sv === undefined && (special ? Object.hasOwn(t, key) : key in t)) return;
 	const svArray = Array.isArray(sv);
 	if (!svArray && !isPlainObject(sv)) {
-		writeKey(t, key, sv);
+		writeValue(t, key, sv);
 		return;
 	}
 	const source = sv as object;
@@ -152,7 +164,7 @@ function mergeKey(
 		walkInto(tv as object, source, state, "existing", mergeKey);
 		return;
 	}
-	writeKey(t, key, active ?? copyContainer(source, state, mergeKey));
+	writeValue(t, key, active ?? copyContainer(source, state, mergeKey));
 }
 
 /**
@@ -163,7 +175,9 @@ function mergeKey(
  * `undefined` source value skips keys already on the target or its prototype. The keys
  * `__proto__`, `constructor`, and `prototype` are defined as own data properties, even when
  * their source value is `undefined` and the target only inherits the key. Ordinary string keys
- * use assignment, so setters run.
+ * and own symbol keys use assignment, so setters run; existing own symbol data properties keep
+ * their descriptors, and new symbol keys are defined as own enumerable data properties. A
+ * read-only target key throws a `TypeError`.
  * Replacing an own `constructor` function with an object is refused. Cycles point back to the
  * corresponding target container. When multiple keys share a source object outside a cycle, each
  * key gets its own copy if a new container is needed.
@@ -189,7 +203,12 @@ export function merge<T extends object>(target: T, ...sources: unknown[]): T {
 			walkInto(
 				target,
 				source,
-				{ copies: new WeakMap(), pairs: new WeakMap(), budget },
+				{
+					copies: new WeakMap(),
+					pairs: new WeakMap(),
+					budget,
+					preserveExisting: false,
+				},
 				"existing",
 				mergeKey,
 			);
@@ -206,9 +225,14 @@ function needsDefault(
 	target: object,
 	key: PropertyKey,
 	value: unknown,
+	own: PropertyDescriptor | undefined,
 ): boolean {
+	if (own !== undefined) {
+		if ("get" in own && own.set === undefined) return false;
+		return value === undefined;
+	}
 	for (
-		let owner: object | null = target;
+		let owner = Object.getPrototypeOf(target) as object | null;
 		owner !== null;
 		owner = Object.getPrototypeOf(owner) as object | null
 	) {
@@ -217,7 +241,7 @@ function needsDefault(
 		if ("get" in desc && desc.set === undefined) return false;
 		return (
 			value === undefined ||
-			(typeof key === "string" && owner !== target && isObjectPrototype(owner))
+			(typeof key === "string" && isObjectPrototype(owner))
 		);
 	}
 	return value === undefined;
@@ -227,46 +251,19 @@ function skipsProto(target: object, key: PropertyKey): boolean {
 	return key === "__proto__" && Object.getPrototypeOf(target) !== null;
 }
 
-function writeDefault(target: object, key: PropertyKey, value: unknown): void {
-	if (DANGEROUS_KEYS.has(key)) {
-		const own = Object.getOwnPropertyDescriptor(target, key);
-		if (
-			own?.configurable &&
-			own.writable === false &&
-			own.value === undefined
-		) {
-			Object.defineProperty(target, key, {
-				value,
-				enumerable: true,
-				writable: true,
-				configurable: true,
-			});
-			return;
-		}
-	}
-	const desc =
-		typeof key === "symbol"
-			? Object.getOwnPropertyDescriptor(target, key)
-			: undefined;
-	if (desc && "value" in desc) {
-		(target as Record<PropertyKey, unknown>)[key] = value;
-	} else {
-		writeKey(target, key, value);
-	}
-}
-
 /**
  * Fills each key on `target` that reads as `undefined` with the value from the first source that
  * has it, and returns `target`, like lodash's `defaults`. A string key inherited only from
  * `Object.prototype` (such as `toString`) also counts as missing, whereas one inherited from a
  * class does not. Keys on `target` that have only a getter are left alone. Only the own enumerable
- * string and symbol keys of each source are considered. Existing own symbol data properties keep
- * their descriptors when filled.
+ * string and symbol keys of each source are considered. Own symbol keys use assignment, so their
+ * setters run; existing own symbol data properties keep their descriptors when filled, and new
+ * symbol keys are defined as own enumerable data properties.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
  * @returns `target`.
- * @throws {TypeError} when `target` is not an object.
+ * @throws {TypeError} when `target` is not an object, or when filling a read-only property.
  * @throws {RangeError} for an array index past the end of an array `target`.
  * @example
  * ```ts
@@ -284,10 +281,11 @@ export function defaults<T extends object>(
 		for (const key of enumerableKeys(record)) {
 			if (skipsProto(target, key)) continue;
 			const current = (target as Record<PropertyKey, unknown>)[key];
-			if (!needsDefault(target, key, current)) continue;
+			const own = Object.getOwnPropertyDescriptor(target, key);
+			if (!needsDefault(target, key, current, own)) continue;
 			const value = record[key];
 			assertArrayInRange(target, key, value);
-			writeDefault(target, key, value);
+			writeValue(target, key, value);
 		}
 	}
 	return target;
@@ -305,15 +303,15 @@ function fillKey(
 		own !== undefined && !("value" in own) && DANGEROUS_KEYS.has(key);
 	if (specialAccessor && own.set === undefined) return;
 	const tv = (t as Record<PropertyKey, unknown>)[key];
-	if (needsDefault(t, key, tv)) {
+	if (needsDefault(t, key, tv, own)) {
 		const sv = (s as Record<PropertyKey, unknown>)[key];
-		if (sv === undefined) return;
+		if (sv === undefined && key in t) return;
 		assertArrayInRange(t, key, sv);
 		const value =
 			Array.isArray(sv) || isPlainObject(sv)
 				? (state.copies.get(sv) ?? copyContainer(sv, state, fillKey))
 				: sv;
-		writeDefault(t, key, value);
+		writeValue(t, key, value);
 		return;
 	}
 	if (own === undefined || specialAccessor) return;
@@ -321,26 +319,27 @@ function fillKey(
 	if (!tvArray && !isPlainObject(tv)) return;
 	const sv = (s as Record<PropertyKey, unknown>)[key];
 	const sameKind = tvArray ? Array.isArray(sv) : isPlainObject(sv);
-	if (!sameKind) return;
-	const source = sv as object;
-	const active = state.copies.get(source);
-	if (active === undefined || isReadOnly(own))
-		walkInto(tv as object, source, state, "existing", fillKey);
-	else if (active !== tv) writeDefault(t, key, active);
+	if (!sameKind || state.copies.get(sv as object) === tv) return;
+	walkInto(tv as object, sv as object, state, "existing", fillKey);
 }
 
 /**
  * {@link defaults}, recursively: when `target` and a source both have a plain object (or both have
  * an array) at a key, the source fills the missing keys inside it. A filled plain object or array
- * is copied with its prototype so `target` never shares it with a source. Cycles point back to
- * the corresponding target container. Filling `__proto__` requires a null-prototype target.
- * `constructor` and `prototype` are filled as own data properties, and inherited values are never
- * descended into. Only own enumerable string and symbol keys of each source are considered.
+ * is copied with its prototype so `target` never shares it with a source. An explicit `undefined`
+ * source value fills only a key missing from `target`; keys already present, including read-only
+ * properties and inherited `Object.prototype` keys, are left untouched. A cycle points back to
+ * the nearest target container being filled for that source at that depth. Filling `__proto__`
+ * requires a null-prototype target. `constructor` and `prototype` are filled as own data
+ * properties, and inherited values are never descended into. Own symbol keys use assignment, so
+ * their setters run; existing own symbol data properties keep their descriptors when filled, and
+ * new symbol keys are defined as own enumerable data properties. Only own enumerable string and
+ * symbol keys of each source are considered.
  * @param target The object to fill.
  * @param sources Objects to read defaults from, left to right; sources that are not objects are
  * skipped.
  * @returns `target`.
- * @throws {TypeError} when `target` is not an object.
+ * @throws {TypeError} when `target` is not an object, or when filling a read-only property.
  * @throws {RangeError} if nesting exceeds 1000 levels, an index is past the end of an array, a
  * source is a huge sparse array, or copying shared objects would exceed 500000 units of work.
  * @example
@@ -361,6 +360,7 @@ export function defaultsDeep<T extends object>(
 				copies: new WeakMap(),
 				pairs: new WeakMap(),
 				budget,
+				preserveExisting: true,
 			};
 			walkInto(target, source, state, "existing", fillKey);
 		}
