@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { SortedSet } from "../../src/collections/index.ts";
+import { invalidOrderKeys } from "../invalidOrderKeys.ts";
 import { undefinedLast } from "../undefinedLast.ts";
 
 function checkSetTypes() {
@@ -309,21 +310,7 @@ describe("SortedSet", () => {
 	});
 
 	it("the default comparator rejects invalid value types", () => {
-		const cases: [unknown, typeof TypeError | typeof RangeError][] = [
-			[NaN, RangeError],
-			[null, TypeError],
-			[undefined, TypeError],
-			[true, TypeError],
-			[false, TypeError],
-			[Symbol("s"), TypeError],
-			[{}, TypeError],
-			[[], TypeError],
-			[new Date(0), TypeError],
-			[/x/, TypeError],
-			[new Map(), TypeError],
-			[() => 1, TypeError],
-		];
-		for (const [value, error] of cases) {
+		for (const [value, error] of invalidOrderKeys()) {
 			expect(() => new SortedSet<unknown>([value])).toThrow(error);
 			const s = new SortedSet<unknown>();
 			expect(() => s.add(value)).toThrow(error);
