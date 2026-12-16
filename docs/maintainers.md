@@ -12,4 +12,4 @@ Type labels include `bug`, `enhancement`, `documentation`, `question`.
 
 When filtering by area helps, use the label for the affected directory under [src](../src/).
 
-`area/array`, `area/collections`, `area/object`, `area/decimal`, `area/number`, `area/random`, `area/encoding`, `area/hash`, `area/id`, `area/string`, `area/async`, `area/function`, `area/is`, `area/date`, `area/internal`.
+`area/array`, `area/collections`, `area/object`, `area/decimal`, `area/number`, `area/random`, `area/encoding`, `area/hash`, `area/string`, `area/async`, `area/function`, `area/is`, `area/date`, `area/internal`.
