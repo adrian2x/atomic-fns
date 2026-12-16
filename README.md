@@ -103,9 +103,8 @@ Every callback is a function. Replace lodash's `'name'` shorthand with `(user) =
 
 ### Read and write object paths
 
-`get`, `set`, `has` and `unset` in `atomic-fns/object` take dotted paths, bracket paths, arrays of
-keys or a single number or symbol. A number names one key, so `1.5` selects the property
-`"1.5"` and `-0` selects `"0"`. `set` changes the object and returns it.
+`get`, `set`, `has` and `unset` in `atomic-fns/object` take dotted paths, bracket paths or arrays of
+keys. `set` changes the object and returns it.
 
 ```ts
 import { get, has, set, unset } from "atomic-fns/object";
@@ -131,8 +130,7 @@ It returns `true` for a missing index.
 
 ### Pick, copy, merge and match
 
-`pick` and `omit` keep or remove paths. Both also accept a single number or symbol as a key
-and return `Partial<T>` for that call. `pickBy` and `omitBy` select properties by a predicate.
+`pick` and `omit` keep or remove paths. `pickBy` and `omitBy` select properties by a predicate.
 
 ```ts
 import { omit, pick } from "atomic-fns/object";

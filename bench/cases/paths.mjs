@@ -33,10 +33,8 @@ export const cases = [
 		row(api, "dotted-deep"),
 		row(api, "indexed-dense"),
 		row(api, "indexed-hole"),
-		row(api, "numeric-key"),
 		row(api, "quoted-literal"),
 		row(api, "tuple-literal"),
-		row(api, "symbol-key"),
 		row(api, "missing-branch"),
 		row(api, "null-prototype"),
 	]),
@@ -135,21 +133,12 @@ function accessFixture(shape, n) {
 			const key = 1 + (n % 126);
 			return { source: { items: target }, path: ["items", key], target, key };
 		}
-		case "numeric-key": {
-			const target = [n, n + 1, n + 2];
-			const key = n % target.length;
-			return { source: target, path: key, target, key };
-		}
 		case "quoted-literal":
 		case "tuple-literal": {
 			const target = { "delivery.zone": n, delivery: { zone: n + 1 } };
 			const path =
 				shape === "quoted-literal" ? "['delivery.zone']" : ["delivery.zone"];
 			return { source: target, path, target, key: "delivery.zone" };
-		}
-		case "symbol-key": {
-			const target = { value: n, [region]: n + 1 };
-			return { source: target, path: region, target, key: region };
 		}
 		case "missing-branch": {
 			const target = { orderId: n, status: "pending" };

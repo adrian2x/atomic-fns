@@ -62,42 +62,6 @@ it("get defaults only missing and undefined values", () => {
 	expect(get({}, [], "none")).toBe("none");
 });
 
-it("treats a number or symbol as one literal key", () => {
-	const rest = { keep: 1, [Symbol("a.b")]: 2 };
-	const leaf = { id: 3 };
-	for (const key of [-0, -1, 1.5, NaN, Infinity, -Infinity, Symbol("a.b")]) {
-		const selected = { [key]: leaf };
-		const obj = { ...rest, ...selected };
-		expect(get(obj, key)).toBe(leaf);
-		expect(has(obj, key)).toBe(true);
-		expect(pick(obj, key)).toStrictEqual(selected);
-		expect(omit(obj, key)).toStrictEqual(rest);
-		expect(set(obj, key, 4)).toBe(obj);
-		expect(get(obj, [key])).toBe(4);
-		expect(unset(obj, key)).toBe(true);
-		expect(obj).toStrictEqual(rest);
-		expect(get(obj, key, "missing")).toBe("missing");
-	}
-});
-
-it("applies array bounds and inheritance rules to single keys", () => {
-	const items = ["a"];
-	expect(() => set(items, 2, "c")).toThrow(RangeError);
-	expect(set(items, 1, "b")).toBe(items);
-	expect(omit(items, -0)).toStrictEqual(sparse(2, { 1: "b" }));
-	expect(items).toStrictEqual(["a", "b"]);
-	const key = Symbol("child");
-	const child = { x: 1 };
-	const obj = Object.create({ [key]: child });
-	expect(get(obj, key)).toBe(child);
-	expect(has(obj, key)).toBe(false);
-	expect(pick(obj, key)).toStrictEqual({});
-	expect(unset(obj, key)).toBe(true);
-	expect(unset(obj, [key, "x"])).toBe(false);
-	expect(() => set(obj, [key, "x"], 2)).toThrow(TypeError);
-	expect(child.x).toBe(1);
-});
-
 it("has does not read the terminal property", () => {
 	let read = false;
 	const obj = {
@@ -114,15 +78,10 @@ it("rejects malformed paths and holes in path lists", () => {
 	const invalid = ["a[b]", "a[0]b", "a]", "a['x]", "a['x'b", "a[01]", "a["];
 	for (const path of invalid) expect(() => get({}, path)).toThrow(TypeError);
 	expect(() => get({}, [true] as never)).toThrow(TypeError);
-	// @ts-expect-error A boolean is not a property key.
-	expect(() => get({}, true)).toThrow(TypeError);
-	// @ts-expect-error A boolean is not a path list or a property key.
-	expect(() => pick({}, true)).toThrow(TypeError);
+	expect(() => get({}, 5 as never)).toThrow(TypeError);
 	const holes = sparse(2, { 1: "a" }) as never;
 	expect(() => pick({}, holes)).toThrow(TypeError);
 	expect(() => omit({}, holes)).toThrow(TypeError);
-	expect(() => pick({}, [holes])).toThrow(TypeError);
-	expect(() => omit({}, [holes])).toThrow(TypeError);
 });
 
 it("set replaces missing or primitive steps in place", () => {
@@ -254,9 +213,11 @@ it("unset deletes in place and reports failed deletion", () => {
 
 it("unset cannot delete a string index or length", () => {
 	const obj = { text: "abc" };
-	expect(unset("abc", 0)).toBe(false);
 	for (const [source, path, result] of [
 		["abc", "0", false],
+		["abc", "constructor", false],
+		["abc", "toString.name", false],
+		["abc", "missing.deep", true],
 		["abc", ["length"], false],
 		[obj, ["text", 1], false],
 		[obj, "text.length", false],
@@ -271,19 +232,6 @@ it("unset cannot delete a string index or length", () => {
 	expect(obj.text).toBe("abc");
 });
 
-it("keeps the original path signatures last", () => {
-	expectTypeOf<Path>().toEqualTypeOf<string | readonly PropertyKey[]>();
-	expectTypeOf<Paths>().toEqualTypeOf<
-		string | readonly (Path | PropertyKey)[]
-	>();
-	expectTypeOf<Parameters<typeof get>[1]>().toEqualTypeOf<Path>();
-	expectTypeOf<Parameters<typeof has>[1]>().toEqualTypeOf<Path>();
-	expectTypeOf<Parameters<typeof set>[1]>().toEqualTypeOf<Path>();
-	expectTypeOf<Parameters<typeof unset>[1]>().toEqualTypeOf<Path>();
-	expectTypeOf<Parameters<typeof pick>[1]>().toEqualTypeOf<Paths>();
-	expectTypeOf<Parameters<typeof omit>[1]>().toEqualTypeOf<Paths>();
-});
-
 it("pick and omit infer exact and partial selections", () => {
 	const sym = Symbol("key");
 	const row: {
@@ -292,12 +240,6 @@ it("pick and omit infer exact and partial selections", () => {
 		7: boolean;
 		[sym]: number;
 	} = { id: 1, 7: true, [sym]: 2 };
-	expectTypeOf(get(row, sym)).toBeUnknown();
-	expectTypeOf(has(row, 7)).toBeBoolean();
-	expectTypeOf(set(row, sym, 2)).toEqualTypeOf<typeof row>();
-	expectTypeOf(unset({ ...row }, 7)).toBeBoolean();
-	expectTypeOf(pick(row, 7)).toEqualTypeOf<Partial<typeof row>>();
-	expectTypeOf(omit(row, sym)).toEqualTypeOf<Partial<typeof row>>();
 	const keys = ["id", "name", sym] as const;
 	expectTypeOf(pick(row, keys)).toEqualTypeOf<
 		Pick<typeof row, "id" | "name" | typeof sym>

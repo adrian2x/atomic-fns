@@ -53,15 +53,12 @@ export type PickedBy<T> = T extends readonly unknown[]
 	? Record<string, T[number]>
 	: Partial<T>;
 
-function toPathList(paths: Paths | number | symbol): PropertyKey[][] {
+function toPathList(paths: Paths): PropertyKey[][] {
 	if (typeof paths === "string") return [parsePath(paths)];
-	if (!Array.isArray(paths)) {
-		if (typeof paths === "number" || typeof paths === "symbol")
-			return [parsePath(paths)];
+	if (!Array.isArray(paths))
 		throw new TypeError(
 			`expected a path or a list of paths, got ${typeof paths}`,
 		);
-	}
 	assertNotHugeSparse(paths as unknown[]);
 	return Array.from(paths as readonly unknown[], (path) =>
 		typeof path === "string" || Array.isArray(path)
@@ -102,8 +99,7 @@ function nodeAt(root: Trie, parts: readonly PropertyKey[]): Trie {
  * and are not copied. Tuples of individual plain keys produce precise result types; union keys and
  * index signatures produce partial results.
  * @param obj The object to read.
- * @param paths A string path, a single number or symbol, or a list of paths or keys.
- * Each number names one key, even when its string form contains a dot.
+ * @param paths A path, or a list of paths or keys.
  * @returns A new object.
  * @throws {TypeError} for a malformed path.
  * @example
@@ -134,11 +130,9 @@ export function pick<T extends object, const P extends readonly PlainKey<T>[]>(
 			}[number]
 		? Partial<T>
 		: Pick<T, P[number]>;
-/** {@link pick} with one numeric or symbol key returns a partial result. */
-export function pick<T>(obj: T, paths: number | symbol): Partial<T>;
 /** {@link pick} with paths or keys that cannot determine an exact set of properties. */
 export function pick<T>(obj: T, paths: Paths): Partial<T>;
-export function pick<T>(obj: T, paths: Paths | number | symbol): Partial<T> {
+export function pick<T>(obj: T, paths: Paths): Partial<T> {
 	const list = toPathList(paths);
 	const root: Trie = { out: {} };
 	const selected: { parts: PropertyKey[]; nodes: Trie[]; value: unknown }[] =
@@ -265,8 +259,7 @@ function omitStep(value: unknown, trie: Trie): unknown {
  * individual plain keys produce precise result types; union keys and index signatures produce
  * partial results.
  * @param obj A plain object or array.
- * @param paths A string path, a single number or symbol, or a list of paths or keys.
- * Each number names one key, even when its string form contains a dot.
+ * @param paths A path, or a list of paths or keys.
  * @returns A new plain object or array.
  * @throws {TypeError} when `obj` or any value a path traverses is not a plain object or array, or
  * has an own `toJSON` function or accessor. Copying a class instance into a plain object would lose
@@ -299,11 +292,6 @@ export function omit<T extends object, const P extends readonly PlainKey<T>[]>(
 			}[number]
 		? Partial<T>
 		: Omit<T, P[number]>;
-/** {@link omit} with one numeric or symbol key returns a partial result. */
-export function omit<T extends object>(
-	obj: T | null | undefined,
-	paths: number | symbol,
-): Partial<T>;
 /** {@link omit} with paths or keys that cannot determine an exact set of properties. */
 export function omit<T extends object>(
 	obj: T | null | undefined,
@@ -311,7 +299,7 @@ export function omit<T extends object>(
 ): Partial<T>;
 export function omit<T extends object>(
 	obj: T | null | undefined,
-	paths: Paths | number | symbol,
+	paths: Paths,
 ): Partial<T> {
 	const list = toPathList(paths);
 	if (obj === null || obj === undefined) return {} as Partial<T>;
