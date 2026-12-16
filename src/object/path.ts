@@ -175,6 +175,7 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
 
 /**
  * Deletes the property at `path` in `obj`, as lodash's `unset` does.
+ * String indices and `length` cannot be deleted, so `unset` returns `false` for them.
  * @param obj The object to modify.
  * @param path A dot-notation string with `[0]` and `['key']` segments, or an array of keys.
  * @returns `true` when the property is removed (or was never there); `false` when it could not be
@@ -187,6 +188,7 @@ export function set<T>(obj: T, path: Path, value: unknown): T {
  * const obj = { a: { b: 1, c: 2 } };
  * unset(obj, "a.b"); // true
  * obj; // { a: { c: 2 } }
+ * unset("abc", "0"); // false
  * ```
  */
 export function unset(obj: unknown, path: Path): boolean {
@@ -194,14 +196,16 @@ export function unset(obj: unknown, path: Path): boolean {
 	if (segments.length === 0) return true;
 	let cur: unknown = obj;
 	for (let i = 0; i < segments.length - 1; i++) {
-		if (!isObjectOrFunction(cur)) return true;
 		const key = segments[i];
+		if (typeof cur === "string") cur = Object(cur);
+		if (!isObjectOrFunction(cur)) return true;
 		if (isUnsafeWrite(cur, key)) return false;
 		if (!Object.hasOwn(cur, key)) return !(key in cur);
 		cur = (cur as Record<PropertyKey, unknown>)[key];
 	}
-	if (!isObjectOrFunction(cur)) return true;
 	const key = segments[segments.length - 1];
+	if (typeof cur === "string") cur = Object(cur);
+	if (!isObjectOrFunction(cur)) return true;
 	if (isUnsafeWrite(cur, key)) return false;
 	return Reflect.deleteProperty(cur, key);
 }

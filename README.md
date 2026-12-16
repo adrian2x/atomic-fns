@@ -125,6 +125,9 @@ property is an own data property on a plain object or array. Both also refuse in
 segments. A final `constructor` or `prototype` segment is an exception for `set`: it writes an own
 data property, but refuses an existing own accessor or non-writable property.
 
+`unset` returns `false` for an existing string index or a string's `length`, even inside an object.
+It returns `true` for a missing index.
+
 ### Pick, copy, merge and match
 
 `pick` and `omit` keep or remove paths. `pickBy` and `omitBy` select properties by a predicate.

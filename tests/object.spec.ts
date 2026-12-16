@@ -211,6 +211,27 @@ it("unset deletes in place and reports failed deletion", () => {
 	}
 });
 
+it("unset cannot delete a string index or length", () => {
+	const obj = { text: "abc" };
+	for (const [source, path, result] of [
+		["abc", "0", false],
+		["abc", "constructor", false],
+		["abc", "toString.name", false],
+		["abc", "missing.deep", true],
+		["abc", ["length"], false],
+		[obj, ["text", 1], false],
+		[obj, "text.length", false],
+		[obj, "text[0].length", false],
+		[obj, "text[3]", true],
+		[obj, "text.01", true],
+		["", "length", false],
+		["", [0], true],
+	] as const) {
+		expect(unset(source, path)).toBe(result);
+	}
+	expect(obj.text).toBe("abc");
+});
+
 it("pick and omit infer exact and partial selections", () => {
 	const sym = Symbol("key");
 	const row: {
